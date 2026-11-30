@@ -9,6 +9,9 @@
    tables pas encore installées. etat.avantEcriture(table, ligne) : appelé
    juste avant une écriture, pour glisser l'écriture d'un « autre appareil ». */
 function fauxSupabase(etat) {
+  // dans les navigateurs de test, les « Autres outils » de l'écran du plan sont dépliés (les anciens parcours les utilisent) ;
+  // etat.guideSeul = true les laisse repliés, comme pour un vrai utilisateur
+  try { if (typeof localStorage !== 'undefined' && !etat.guideSeul && localStorage.getItem('releve:outilsAvances') === null) localStorage.setItem('releve:outilsAvances', '1'); } catch (e) { /* sans stockage */ }
   etat.lignes = etat.lignes || {};
   etat.fichiers = etat.fichiers || {};
   etat.ecritures = etat.ecritures || 0;
