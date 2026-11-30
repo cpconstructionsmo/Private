@@ -822,3 +822,10 @@ L'étape « Scan » devient « Le plan » : à gauche 4 gros boutons, au centre 
 Les anciens outils (scan iPhone, plans RDC / étages, annotations, avant/après annoté) restent sous « Autres outils » (replié ;
 `releve:outilsAvances` garde le choix). Test : `releve_guide_plan_navigateur.js` ; dans les autres tests, `releve_faux_supabase.js`
 déplie « Autres outils » (sauf `etat.guideSeul`). Pas encore fait : l'après travaux dans le dossier client.
+
+### Choisir une fenêtre ou une porte et régler ses dimensions (dessin rapide)
+
+Une fenêtre ou une porte qu'on vient de poser, ou sur laquelle on **clique** (souris comme doigt), est « choisie » : un halo bleu
+l'entoure sur le plan et une carte bleue (`barreOuverture`) apparaît en haut des réglages, à côté du plan : **largeur**, **hauteur**
+et **distance depuis le coin** (− / + ou saisie), « 🗑 Retirer », « OK ». On la glisse toujours le long du mur. Test :
+`releve_ouverture_choisie_navigateur.js`.

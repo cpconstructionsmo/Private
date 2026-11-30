@@ -2359,6 +2359,8 @@ function apercuDessin(d, R, opts = {}) {
         : o.cote === 'gauche' ? [r.x0, r.y0 + pos, r.x0, r.y0 + pos + w] : [r.x1, r.y0 + pos, r.x1, r.y0 + pos + w];
       // une porte ou fenêtre posée sur un côté se glisse au doigt le long de son mur (zone de prise large, invisible)
       const go = seg ? g : el('g', { 'data-ouv-drag': o.id, style: 'cursor:ew-resize' });
+      // l'ouverture choisie (un clic dessus) : un halo bleu, ses dimensions se règlent à côté du plan
+      if (!opts.exporter && S.ouvSel === o.id) go.append(el('line', { x1: ax, y1: ay, x2: bx, y2: by, stroke: '#1F6FEB', 'stroke-width': 0.4, 'stroke-opacity': 0.35, 'stroke-linecap': 'round', 'pointer-events': 'none' }));
       go.append(el('line', { x1: ax, y1: ay, x2: bx, y2: by, stroke: '#FFFFFF', 'stroke-width': 0.22 }));
       go.append(el('line', { x1: ax, y1: ay, x2: bx, y2: by, stroke: COUL_OUV[o.type] || '#C0392B', 'stroke-width': o.type === 'portefenetre' ? 0.16 : 0.1, 'stroke-dasharray': o.type === 'passage' ? '0.12 0.08' : '', 'data-ouverture': o.id }));
       if (!seg) { go.append(el('line', { x1: ax, y1: ay, x2: bx, y2: by, stroke: 'transparent', 'stroke-width': 0.6, 'pointer-events': 'stroke' })); g.append(go); }
@@ -2433,7 +2435,7 @@ function poserOuvertureIci(q, d, R, tolPx) {
   const position = Math.round(Math.max(0, Math.min(best.long - w, best.le - w / 2)) * 100) / 100;
   const id = M.nouvelId().slice(0, 8), nomsMur = { haut: 'du haut', bas: 'du bas', gauche: 'de gauche', droite: 'de droite' };
   return majDessin(z => { z.ouvertures.push({ id, piece: best.p.id, type: ty[0], cote: best.cote, position, largeur: w });
-    S.dessinSel = best.p.id; S.dessinSym = null;
+    S.dessinSel = best.p.id; S.dessinSym = null; S.ouvSel = id;
     // le retour s'affiche juste sous le plan, là où l'on regarde (le message du haut de page sort de l'écran sur iPhone)
     S.message = null; S.retourDessin = '✓ ' + ty[1] + ' posée sur le mur ' + nomsMur[best.cote] + ' de « ' + best.p.nom + ' ». Glissez-la pour la déplacer.'; }).then(garderPlanEnVue);
 }
@@ -2731,6 +2733,24 @@ function brancherCroquis(svg, d, R) {
   svg.addEventListener('lostpointercapture', e => { if (g && e.pointerId === g.id && g.type !== 'sommet') { /* le doigt a quitté l'écran sans pointerup : on abandonne */ annuler(); } });
 }
 
+/* L'ouverture choisie (un clic sur la fenêtre ou la porte, ou celle que l'on vient de poser) : ses dimensions, juste à côté du plan */
+const HAUTEUR_DEFAUT = { porte: 2.04, fenetre: 1.2, portefenetre: 2.15, passage: 2.04 };
+function barreOuverture(d, R) {
+  const o = S.ouvSel && d.ouvertures.find(z => z.id === S.ouvSel), p = o && d.pieces.find(z => z.id === o.piece), r = p && R.rect.get(p.id);
+  if (!o || !p || !r || S.dessinSel !== p.id || S.croquis || p.poly) return null;
+  const ty = DR.TYPES_OUVERTURE.find(z => z[0] === o.type) || DR.TYPES_OUVERTURE[0], lat = o.cote === 'gauche' || o.cote === 'droite', long = lat ? r.y1 - r.y0 : r.x1 - r.x0;
+  const majO = f => majDessin(x => { const q = x.ouvertures.find(z => z.id === o.id); if (q) f(q); });
+  const larg = DRnb(o.largeur) || ty[2], pos = DRnb(o.position) || 0, haut = DRnb(o.hauteur) || HAUTEUR_DEFAUT[o.type] || 2.04;
+  return h('div', { class: 'barreOuverture', id: 'barreOuverture' },
+    h('div', { class: 'rang', style: 'justify-content:space-between;align-items:center' },
+      h('b', { style: 'color:' + COUL_OUV[o.type] }, ({ porte: '🚪 ', fenetre: '🪟 ', portefenetre: '▭ ', passage: '⤢ ' }[o.type] || '') + ty[1] + ' · « ' + p.nom + ' », mur ' + NOM_MUR[o.cote]),
+      h('button', { class: 'puce', type: 'button', id: 'retirerOuvertureChoisie', onclick: () => { S.ouvSel = null; majDessin(x => { x.ouvertures = x.ouvertures.filter(z => z.id !== o.id); }); } }, '🗑 Retirer')),
+    reglageMetres(larg, 'LARGEUR', 'ouv-largeur-choisie', 0.05, x => majO(q => { q.largeur = x; q.position = Math.max(0, Math.min(DRnb(q.position) || 0, long - x)); }), 0.3, ' m', Math.min(6, long)),
+    reglageMetres(haut, 'HAUTEUR', 'ouv-hauteur-choisie', 0.05, x => majO(q => { q.hauteur = x; }), 0.3, ' m', 3.5),
+    reglageMetres(pos, lat ? 'DISTANCE DEPUIS LE COIN DU HAUT' : 'DISTANCE DEPUIS LE COIN DE GAUCHE', 'ouv-position-choisie', 0.1, x => majO(q => { q.position = x; }), 0, ' m', Math.max(0, long - larg)),
+    h('div', { class: 'mut petit', style: 'margin-top:6px' }, 'Cliquez une autre fenêtre ou porte sur le plan pour la choisir ; glissez-la pour la déplacer le long du mur.'),
+    h('button', { class: 'gros', type: 'button', id: 'ouvChoisieOk', style: 'margin-top:8px', onclick: () => { S.ouvSel = null; redessiner(); } }, 'OK'));
+}
 /* « Aligner » : un mur de la pièce choisie remis au niveau du même mur d'une voisine, d'un toucher (au lieu de viser au doigt).
    Pour chaque côté, la voisine proposée est celle dont le mur est le plus proche ; on peut en imposer une autre. */
 function barreAligner(d, R) {
@@ -2777,8 +2797,8 @@ function barreMur(d, R) {
   const m = murDe(r, p.id);
   const poser = ty => { const w = ty[2], lat = m.cote === 'gauche' || m.cote === 'droite', L = lat ? r.y1 - r.y0 : r.x1 - r.x0;
     const pos = Math.max(0, Math.min(Math.max(0, L - w), Math.round((m.pos - w / 2) * 100) / 100));
-    S.murChoisi = null;
-    return majDessin(x => { x.ouvertures.push({ id: M.nouvelId().slice(0, 8), piece: p.id, type: ty[0], cote: m.cote, position: pos, largeur: Math.min(w, L) }); }); };
+    S.murChoisi = null; const nid = M.nouvelId().slice(0, 8); S.ouvSel = nid;
+    return majDessin(x => { x.ouvertures.push({ id: nid, piece: p.id, type: ty[0], cote: m.cote, position: pos, largeur: Math.min(w, L) }); }); };
   const centre = c => ({ piece: p.id, cote: c, pos: Math.round(((c === 'gauche' || c === 'droite') ? (r.y1 - r.y0) : (r.x1 - r.x0)) / 2 * 100) / 100 });
   return h('div', { class: 'barreMur', id: 'barreMur' },
     h('div', { style: 'font-weight:700' }, 'Ajouter une fenêtre ou une porte à « ' + p.nom + ' »'),
@@ -2838,8 +2858,9 @@ function brancherGlisser(svg, d, R) {
   const fin = async () => {
     const x = g; g = null; if (!x) return;
     if (x.ouv) {   // une porte ou fenêtre glissée : sa nouvelle place ; un simple toucher ouvre la fiche de sa pièce
-      if (x.bouge && x.np != null) return majDessin(y => { const o = y.ouvertures.find(z => z.id === x.ouv); if (o) { o.position = x.np; S.dessinSel = o.piece; } });
-      const o = d.ouvertures.find(z => z.id === x.ouv); if (o) { S.dessinSel = o.piece; S.dessinSym = null; } return redessiner();
+      if (x.bouge && x.np != null) return majDessin(y => { const o = y.ouvertures.find(z => z.id === x.ouv); if (o) { o.position = x.np; S.dessinSel = o.piece; S.ouvSel = o.id; } });
+      // un clic (à la souris comme au doigt) CHOISIT l'ouverture : ses dimensions apparaissent à côté du plan
+      const o = d.ouvertures.find(z => z.id === x.ouv); if (o) { S.dessinSel = o.piece; S.dessinSym = null; S.ouvSel = o.id; } return redessiner();
     }
     if (!x.bouge && x.edit) return modifierSurDessin(x.piece, x.edit);   // un toucher sur le nom ou une cote : la changer
     if (x.nom) { await majDessin(y => { const q = y.pieces.find(z => z.id === x.piece); if (q) { const e = DR.etiquetteDe(q); poserDecalageNom(q, e.dx + x.depl[0], e.dy + x.depl[1]); } S.dessinSel = x.piece; }); return; }
@@ -2850,7 +2871,7 @@ function brancherGlisser(svg, d, R) {
         // sur la pièce déjà choisie : près d'un mur (18 % du bord), on change de mur ; ailleurs, on la lâche comme avant
         if (dejaChoisie && !(pres != null && pres < 0.18)) { S.dessinSel = null; S.murChoisi = null; }
         else { S.dessinSel = x.piece; S.murChoisi = murLePlusProche(x.r, x.p0, x.piece); }
-        S.dessinSym = null; }
+        S.ouvSel = null; S.dessinSym = null; }
       else { S.dessinSym = S.dessinSym === x.sym ? null : x.sym; S.dessinSel = null; S.murChoisi = null; }
       return redessiner();
     }
@@ -3136,6 +3157,7 @@ function ecranDessin() {
       ),
       h('div', { class: 'colReglagesDessin' },
       // en haut des réglages, à côté du plan qui reste collé en haut : fenêtre ou porte sur la pièce choisie, et alignement sur une voisine
+      barreOuverture(d, R),
       barreMur(d, R),
       barreAligner(d, R),
       cartesCroquis(d, R),
