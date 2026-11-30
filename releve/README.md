@@ -790,3 +790,14 @@ Dès qu'une pièce est choisie, une barre orange apparaît **juste sous le plan*
 1. Sur quel mur ? (↑ Haut, → Droite, ↓ Bas, ← Gauche ; le mur est tracé en orange sur le plan) — 2. Quoi ? (Porte, Fenêtre,
 Porte-fenêtre, Passage) ». Un toucher sur la pièce propose le mur le plus proche ; sinon le mur du bas. L'ouverture se pose au milieu
 (ou à l'endroit touché) et se règle ensuite dans la carte de la pièce. Test : `releve_fenetre_ici_navigateur.js`.
+
+### Croquis : mur par mur à la souris, étage sur le rez-de-chaussée (novembre 2026)
+
+- **📐 Mur par mur** (outil de départ du croquis à la souris ; « ✏️ Main levée » au doigt) : on clique chaque angle, les murs sont
+  droits, jamais à main levée. Chaque point se cale au pas de 5 cm, d'équerre avec le mur précédent (à 10° près ; un carré vert le
+  confirme), sur l'alignement des angles déjà posés, sur les murs des pièces voisines et de l'étage du dessous. On ferme en cliquant
+  le point vert de départ, en double-cliquant ou avec Entrée ; Retour arrière retire le dernier point (« ⌫ Dernier point »).
+  Le fil élastique donne la longueur du mur en cours. Test : `releve_murs_souris_navigateur.js`.
+- **Étage** : le rez-de-chaussée reste dessiné dessous avec sa vraie forme et ses angles marqués (bleu), et les murs tracés
+  (main levée ou mur par mur, sommets glissés) s'accrochent à ses murs. La pièce dit « tous les angles sont droits » ; la pièce choisie
+  marque ses angles droits d'un petit carré vert. Test : `releve_etage_calque_navigateur.js`.
