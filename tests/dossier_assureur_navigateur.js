@@ -82,7 +82,8 @@ async function contexte(b,data,viewport){
     /* un fichier glissé au-dessus de la zone : elle se colore */
     const dt=await p.evaluateHandle(()=>{const d=new DataTransfer();d.items.add(new File(['%PDF'],'f.pdf',{type:'application/pdf'}));return d});
     await p.dispatchEvent('label[aria-label="Importer la facture"]','dragover',{dataTransfer:dt});
-    const fond=await p.locator('label[aria-label="Importer la facture"]').evaluate(e=>getComputedStyle(e).backgroundColor);
+    // la zone se colore après le redessin de React, pas au même instant que l'événement : on attend la couleur (3 s au plus) au lieu de la lire tout de suite
+    const fond=await p.waitForFunction(()=>{const c=getComputedStyle(document.querySelector('label[aria-label="Importer la facture"]')).backgroundColor;return c!=='rgba(0, 0, 0, 0)'?c:false},null,{timeout:3000}).then(h=>h.jsonValue()).catch(()=>'rgba(0, 0, 0, 0)');
     chk(fond!=='rgba(0, 0, 0, 0)',nomVp+' : au survol, la zone se colore');
     if(process.env.CAPTURE_DOSSIER)await p.screenshot({path:process.env.CAPTURE_DOSSIER.replace('.png','-zone-'+(nomVp==='ordinateur'?'pc':'tel')+'.png'),fullPage:false});
     chk(!erreurs.length,nomVp+' : aucune erreur dans la page'+(erreurs.length?' : '+erreurs.join(' | '):''));
