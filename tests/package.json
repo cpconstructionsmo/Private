@@ -4,7 +4,8 @@
   "description": "Tests de l'application CP Constructions (index.html). Voir ../CLAUDE.md.",
   "scripts": {
     "test": "node lancer.js",
-    "test:navigateur": "node lancer.js --navigateur"
+    "test:navigateur": "node lancer.js --navigateur",
+    "test:releve": "node lancer.js --navigateur --releve"
   },
   "devDependencies": {
     "@babel/standalone": "^7.29.9",
