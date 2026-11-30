@@ -47,6 +47,25 @@ jobs:
         working-directory: tests
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Une pull request qui ne touche QUE le relevé de visite (releve/, ses tests, CLAUDE.md) ne rejoue que les tests du relevé
+      # (environ 8 minutes au lieu de 30) ; dès qu'un autre fichier change (index.html, designer, ce fichier…), tout est rejoué.
+      # Aucun test hors relevé ne lit releve/ : la vérification a été faite avant d'écrire cette règle.
+      - name: Que touche cette pull request ?
+        id: portee
+        working-directory: .
+        run: |
+          RELEVE_SEUL=false
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            FICHIERS=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+            echo "$FICHIERS"
+            if [ -n "$FICHIERS" ] && ! echo "$FICHIERS" | grep -Evq '^(releve/|tests/releve[A-Za-z0-9_-]*\.js$|tests/t_releve[A-Za-z0-9_-]*\.js$|CLAUDE\.md$)'; then
+              RELEVE_SEUL=true
+            fi
+          fi
+          echo "releve_seul=$RELEVE_SEUL" >> "$GITHUB_OUTPUT"
+          echo "Tests du relevé seulement : $RELEVE_SEUL"
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -61,8 +80,14 @@ jobs:
       # la lecture d'une fiche MAP scannée rend la vraie page PDF avec pdftoppm
       # (poppler), comme dans les sessions de travail
       - name: Installer poppler
+        if: steps.portee.outputs.releve_seul != 'true'
         run: sudo apt-get update -q && sudo apt-get install -y -q poppler-utils
-      - run: npm run test:navigateur
+      - name: Tests du relevé seulement
+        if: steps.portee.outputs.releve_seul == 'true'
+        run: npm run test:releve
+      - name: Tous les tests
+        if: steps.portee.outputs.releve_seul != 'true'
+        run: npm run test:navigateur
 
   atelier:
     name: Atelier de conception (Python)

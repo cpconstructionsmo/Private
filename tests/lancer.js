@@ -3,7 +3,9 @@
    lance aussi les vérifications dans Chromium (*_navigateur.js). */
 const {spawnSync}=require('child_process');const fs=require('fs');const path=require('path');
 const avecNavigateur=process.argv.includes('--navigateur');
-const fichiers=fs.readdirSync(__dirname).filter(f=>/^t_.*\.js$/.test(f)||(avecNavigateur&&/_navigateur\.js$/.test(f))).sort();
+// --releve : seulement les tests du relevé de visite (t_releve_*.js et releve_*_navigateur.js), pour une pull request qui ne touche que releve/
+const seulReleve=process.argv.includes('--releve');
+const fichiers=fs.readdirSync(__dirname).filter(f=>(/^t_.*\.js$/.test(f)||(avecNavigateur&&/_navigateur\.js$/.test(f)))&&(!seulReleve||/^(t_)?releve/.test(f))).sort();
 let ko=[];
 for(const f of fichiers){
   const r=spawnSync(process.execPath,[path.join(__dirname,f)],{cwd:__dirname,encoding:'utf8',maxBuffer:1e8,timeout:300000});
