@@ -128,6 +128,7 @@ export const CHAMPS = {
   'plan3dImage': 'objet', // { id, empreinte } : l'image de la vue 3D du plan, pour le dossier client
   'planRendu': 'objet', // { id, source, modele, creeLe } : le plan en couleur généré par l'IA (image d'intention)
   'dessin': 'objet', // { pieces:[{id,nom,longueur,largeur,contre}], hauteur } : le dessin rapide (dessin.js), sans scan
+  'dessinApres': 'objet', // même forme que « dessin » : la copie modifiée du plan, l'après travaux (le plan « dessin » reste l'avant)
   'annotations': 'objet', // { fondId, source, empreinte, imageId, elements } : le plan annoté (annotations.js)
   'annotationsPlus': 'objet', // { <id du plan ajouté>: { fondId, source, empreinte, imageId, elements } } : un plan annoté par plan ajouté à côté (RDC, étages…)
   'partageDossier': 'objet', // { id, lien, expireLe, creeLe } : le lien du dossier envoyé au client (table releve_partages)

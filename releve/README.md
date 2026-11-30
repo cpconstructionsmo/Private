@@ -809,3 +809,16 @@ quatre boutons « ↑ Haut · sur « Salle de bain » (0,23 m) », « ↓ Bas »
 est celle dont le mur est le plus proche ; une liste permet d'en imposer une autre. La pièce se décale sans changer de taille ; ses
 ouvertures et ses symboles la suivent ; un bouton coché ✓ signale un mur déjà aligné. La barre « Ajouter une fenêtre ou une porte »
 est au même endroit. Test : `releve_aligner_navigateur.js`.
+
+### Le plan en 4 étapes (maquette validée par CP, 30 novembre 2026)
+
+L'étape « Scan » devient « Le plan » : à gauche 4 gros boutons, au centre le plan, en haut à droite « 📄 Dossier client ».
+1. **📷 Photo du plan** : un seul gros bouton (plan papier en photo, image ou PDF) ; les pièces sont lues (`lirePlan2D`).
+2. **📋 Vérifier les pièces** : chaque pièce avec sa surface et « ✓ Correct » ou « ⚠ À vérifier » (chevauchements) ; « ✏ Corriger » ouvre le dessin sur cette pièce.
+3. **🏠 Avant travaux** : le plan de l'existant (`dessin`) ; « 🔨 Dupliquer pour faire l'après travaux » en fait une copie.
+4. **🔨 Après travaux** : la copie (`dessinApres`, même forme que `dessin`), que l'on modifie dans le même éditeur (`cleDessin()`) ;
+   bascule Avant / Après / Côte à côte ; 🧱 Mur (mur par mur), 🪟 Fenêtre, 🚪 Porte, ⛏ Démolir ouvrent l'éditeur sur l'après ;
+   l'avant ne change pas, et « Créer le plan 2D coté et la 3D » n'est pas proposé sur l'après (il écraserait l'avant).
+Les anciens outils (scan iPhone, plans RDC / étages, annotations, avant/après annoté) restent sous « Autres outils » (replié ;
+`releve:outilsAvances` garde le choix). Test : `releve_guide_plan_navigateur.js` ; dans les autres tests, `releve_faux_supabase.js`
+déplie « Autres outils » (sauf `etat.guideSeul`). Pas encore fait : l'après travaux dans le dossier client.

@@ -1432,7 +1432,109 @@ async function ajouterPlans(fichiers) {
   else if (!n) montrerMessage('err', 'Ce fichier n’a pas pu être lu comme une image de plan.');
   else redessiner();
 }
+/* ce que dit la lecture d'un plan en cours : message, choix du plan à dessiner, ajouter ou remplacer (rendu dans l'écran du plan) */
+function blocLecturePlan(v) {
+  return [
+    S.lecturePlan && S.lecturePlan.message ? h('div', { class: 'message ' + S.lecturePlan.type, id: 'infoPlan2D' }, S.lecturePlan.message) : null,
+    S.lecturePlan && S.lecturePlan.parties ? h('div', { class: 'carte', id: 'partiesPlan' },
+      h('b', {}, '🖼 Plusieurs plans sur « ' + S.lecturePlan.nom + ' » : lequel dessiner ?'),
+      S.lecturePlan.parties.map(p => h('button', { class: 'gros sec', type: 'button', style: 'margin-top:8px', 'data-partie': p.nom, onclick: () => appliquerPartiePlan(p, S.lecturePlan.nom) },
+        p.nom + ' — ' + p.pieces.length + ' pièce' + (p.pieces.length > 1 ? 's' : '') + ', ' + String(Math.round(p.pieces.reduce((t, q) => t + q.longueur * q.largeur, 0))) + ' m²')),
+      // tout importer : chaque plan devient un groupe de pièces, posé à droite du précédent (à replacer au doigt)
+      h('button', { class: 'gros', type: 'button', id: 'toutesPartiesPlan', style: 'margin-top:8px', onclick: () => proposerPlacement(S.lecturePlan.parties.map(p => ({ nom: S.lecturePlan.nom, partie: p })), S.lecturePlan.echecs || []) }, '＋ Tout importer (' + S.lecturePlan.parties.length + ' plans)'),
+      h('button', { class: 'lienRetour', type: 'button', style: 'margin-top:8px', onclick: () => { S.lecturePlan = null; redessiner(); } }, 'Annuler')) : null,
+    S.lecturePlan && S.lecturePlan.choix ? h('div', { class: 'carte', id: 'choixPlacement' },
+      h('b', {}, '🖼 ' + S.lecturePlan.choix.reduce((t, g) => t + g.partie.pieces.length, 0) + ' pièce(s) lue(s). Un dessin rapide existe déjà (' + ((M.valeur(v, 'dessin') || {}).pieces || []).length + ' pièces) :'),
+      h('button', { class: 'gros', type: 'button', id: 'ajouterAuDessin', style: 'margin-top:8px', onclick: () => appliquerGroupes(S.lecturePlan.choix, 'ajouter', S.lecturePlan.echecs) }, '＋ Ajouter au dessin'),
+      h('button', { class: 'gros sec', type: 'button', id: 'remplacerDessin', style: 'margin-top:8px', onclick: async () => { if ((await confirmer('Remplacer tout le dessin rapide par les pièces lues ?'))) appliquerGroupes(S.lecturePlan.choix, 'remplacer', S.lecturePlan.echecs); } }, 'Remplacer le dessin'),
+      h('button', { class: 'lienRetour', type: 'button', style: 'margin-top:8px', onclick: () => { S.lecturePlan = null; redessiner(); } }, 'Annuler')) : null,
+  ];
+}
+
+/* ---------- le plan en 4 étapes (maquette validée par CP) : 1 photo du plan, 2 vérifier les pièces, 3 avant travaux, 4 après travaux ----------
+   Un seul plan, deux états : « avant » (le dessin, l'existant) et « après » (sa copie, que l'on modifie). L'avant ne change plus quand
+   on travaille sur l'après. Tout le reste (scan iPhone, plans à côté, annotations…) reste disponible plus bas, sous « Autres outils ». */
+const lireOutilsAvances = () => { try { return localStorage.getItem('releve:outilsAvances') === '1'; } catch (e) { return false; } };
+const PLAN_ETAPES = [[1, '📷', '1. Photo du plan', 'Le plan papier'], [2, '📋', '2. Vérifier les pièces', 'Surfaces lues'], [3, '🏠', '3. Avant travaux', 'L’existant'], [4, '🔨', '4. Après travaux', 'Le projet']];
+const releveDe = d => DR.releveDepuisDessin(d.pieces, { hauteur: d.hauteur, etages: d.etages, ouvertures: d.ouvertures, symboles: d.symboles, toiture: d.toiture });
+const dessinGardeDe = (v, cle) => {
+  const d = M.valeur(v, cle);
+  if (!d || !Array.isArray(d.pieces) || !d.pieces.length) return null;
+  const x = JSON.parse(JSON.stringify(d)); if (!Array.isArray(x.ouvertures)) x.ouvertures = []; if (!Array.isArray(x.symboles)) x.symboles = [];
+  return x;
+};
+const surfacePiece = p => p.poly && p.poly.length >= 3 ? CQ.aire(p.poly) : (DRnb(p.longueur) || 0) * (DRnb(p.largeur) || 0);
+const planStatique = (d, titre) => { const svg = apercuDessin(d, releveDe(d), { exporter: true }); svg.setAttribute('aria-label', titre); return svg; };
+/* ouvrir le dessin (l'éditeur complet) sur l'avant ou sur l'après */
+function ouvrirDessinPlan(apres, { sel = null, preset = null, message = null } = {}) {
+  S.dessinApres = !!apres; S.etapePlanRetour = apres ? 4 : (S.etapePlan || 3); S.dessinSel = sel; S.dessinSym = null; S.croquisPreset = preset;
+  S.message = message ? { type: 'att', texte: message } : null; S.dernierEcran = null; S.ecran = 'dessin'; dessiner(); window.scrollTo(0, 0);
+}
+function guidePlan(v) {
+  const avant = dessinGardeDe(v, 'dessin'), apresD = dessinGardeDe(v, 'dessinApres');
+  let e = S.etapePlan || (apresD ? 4 : avant ? 3 : 1);
+  if (e > 1 && !avant) e = 1;
+  if (e === 4 && !apresD) e = 3;
+  const aller = n => { S.etapePlan = n; S.message = null; redessiner(); };
+  const nav = h('nav', { class: 'menuPlan', 'aria-label': 'Étapes du plan' }, PLAN_ETAPES.map(([n, ic, titre, sous]) => h('button', { type: 'button', 'data-etape-plan': n, 'aria-current': String(n === e),
+    disabled: n > 1 && !avant ? true : null, class: n < e ? 'fait' : '', onclick: () => aller(n) }, h('span', { class: 'ic' }, ic), h('span', {}, titre, h('small', {}, sous)))));
+  let centre;
+  if (e === 1) {
+    const enCours = S.lecturePlan && S.lecturePlan.encours;
+    centre = [h('h2', {}, '1. Photo du plan'), h('p', { class: 'mut' }, 'Prenez le plan papier en photo, bien à plat (ou choisissez l’image). Les pièces sont lues pour vous.'),
+      h('button', { class: 'gros plein' + (enCours ? ' chargement' : ''), type: 'button', id: 'guidePhoto', disabled: enCours ? true : null,
+        onclick: () => choisirFichier({ accept: 'image/*,application/pdf', multiple: true }, fs => { S.guidePlan = true; lirePlan2D(fs); }) },
+        enCours ? '📷 Lecture du plan' + (S.lecturePlan.rang ? ' ' + S.lecturePlan.rang : '') + '… (jusqu’à une minute)' : '📷 Prendre le plan en photo'),
+      avant ? h('p', { class: 'mut petit', style: 'margin-top:10px' }, 'Un plan est déjà là (' + avant.pieces.length + ' pièce' + (avant.pieces.length > 1 ? 's' : '') + '). Une nouvelle photo vous propose de l’ajouter ou de le remplacer.') : null];
+  } else if (e === 2) {
+    const R = releveDe(avant), erreurs = R.erreurs || [];
+    centre = [h('h2', {}, '2. Vérifier les pièces'), h('p', { class: 'mut' }, 'Voici ce qui a été lu sur la photo. Corrigez seulement ce qui est faux.'),
+      h('div', { class: 'piecesPlan' }, avant.pieces.map(p => {
+        const pb = erreurs.filter(t => t.includes('« ' + p.nom + ' »'));
+        return h('div', { class: 'piecePlan', 'data-piece-plan': p.id },
+          h('div', {}, h('b', {}, p.nom), h('br'), h('span', { class: 'mut' }, String(Math.round(surfacePiece(p) * 10) / 10).replace('.', ',') + ' m²' + (p.note ? ' · 📝 ' + p.note : ''))),
+          pb.length ? h('span', { class: 'badge att' }, '⚠ À vérifier') : h('span', { class: 'badge' }, '✓ Correct'),
+          h('button', { class: 'puce', type: 'button', onclick: () => ouvrirDessinPlan(false, { sel: p.id }) }, '✏ Corriger'));
+      })),
+      erreurs.length ? h('div', { class: 'message err', id: 'erreursPlan' }, 'À corriger d’abord : ' + erreurs.join(' ')) : null,
+      erreurs.length ? h('button', { class: 'gros plein', type: 'button', id: 'corrigerPieces', onclick: () => ouvrirDessinPlan(false, { message: 'Décalez les pièces qui se chevauchent : touchez-en une, puis « Aligner » ou glissez-la.' }) }, '✏ Corriger les pièces')
+        : h('button', { class: 'gros plein', type: 'button', id: 'toutEstBon', onclick: () => aller(3) }, '✔ Tout est bon, voir l’avant travaux')];
+  } else if (e === 3) {
+    centre = [h('h2', {}, '3. Avant travaux'), h('p', { class: 'mut' }, 'L’existant, tel qu’il est aujourd’hui. Ce plan ne change plus quand vous faites l’après.'),
+      planStatique(avant, 'Plan avant travaux'),
+      h('div', { class: 'rang', style: 'margin-top:12px;gap:8px;flex-wrap:wrap' },
+        h('button', { class: 'gros', type: 'button', id: 'retoucherAvant', style: 'flex:1 1 200px;margin:0', onclick: () => ouvrirDessinPlan(false) }, '✏ Retoucher l’avant'),
+        h('button', { class: 'gros plein', type: 'button', id: 'dupliquerApres', style: 'flex:2 1 260px;margin:0', onclick: async () => {
+          if (apresD && !(await confirmer('Refaire l’après travaux depuis l’avant ?\nL’après actuel sera remplacé.', { ok: 'Remplacer' }))) return;
+          await poser('dessinApres', JSON.parse(JSON.stringify(M.valeur(visite(), 'dessin')))); S.vuePlan = 'apres'; S.etapePlan = 4; vibrer(); dessiner(); } },
+          apresD ? '🔨 Refaire l’après depuis l’avant' : '🔨 Dupliquer pour faire l’après travaux')),
+      apresD ? h('button', { class: 'puce', type: 'button', id: 'voirApres', style: 'margin-top:10px', onclick: () => aller(4) }, '→ Voir l’après travaux déjà commencé') : null];
+  } else {
+    const vue = S.vuePlan || 'apres';
+    centre = [h('h2', {}, '4. Après travaux'), h('p', { class: 'mut' }, 'Une copie de l’avant, que vous modifiez. L’avant reste intact.'),
+      h('div', { class: 'bascule' }, [['avant', 'Avant travaux', 'av'], ['apres', 'Après travaux', 'ap'], ['cote', 'Côte à côte', 'co']].map(([k, lib, cl]) => h('button', { type: 'button', class: cl, 'data-vue-plan': k, 'aria-pressed': String(vue === k), onclick: () => { S.vuePlan = k; redessiner(); } }, lib))),
+      vue === 'cote' ? h('div', { class: 'deuxPlans' }, h('div', {}, h('b', {}, 'Avant'), planStatique(avant, 'Plan avant travaux')), h('div', {}, h('b', {}, 'Après'), planStatique(apresD, 'Plan après travaux')))
+        : planStatique(vue === 'avant' ? avant : apresD, vue === 'avant' ? 'Plan avant travaux' : 'Plan après travaux'),
+      vue === 'avant' ? h('p', { class: 'mut petit' }, 'Vous regardez l’avant : il ne se modifie pas ici. Choisissez « Après travaux » pour modifier.') : null,
+      h('div', { class: 'outilsPlan' },
+        h('button', { type: 'button', 'data-outil-plan': 'mur', onclick: () => ouvrirDessinPlan(true, { preset: 'murs' }) }, '🧱 Mur'),
+        h('button', { type: 'button', 'data-outil-plan': 'fenetre', onclick: () => ouvrirDessinPlan(true, { sel: apresD.pieces[0].id, message: 'Touchez la pièce voulue, puis « 🪟 Fenêtre » dans la barre orange.' }) }, '🪟 Fenêtre'),
+        h('button', { type: 'button', 'data-outil-plan': 'porte', onclick: () => ouvrirDessinPlan(true, { sel: apresD.pieces[0].id, message: 'Touchez la pièce voulue, puis « 🚪 Porte » dans la barre orange.' }) }, '🚪 Porte'),
+        h('button', { type: 'button', 'data-outil-plan': 'demolir', onclick: () => ouvrirDessinPlan(true, { message: 'Touchez la pièce à démolir, puis « 🗑 Supprimer » (↶ Annuler pour revenir).' }) }, '⛏ Démolir')),
+      h('button', { class: 'gros plein', type: 'button', id: 'modifierApres', style: 'margin-top:12px', onclick: () => ouvrirDessinPlan(true) }, '✏ Modifier l’après travaux')];
+  }
+  return h('section', { class: 'guidePlan', id: 'guidePlan' },
+    h('div', { class: 'enteteGuide' }, h('b', {}, 'Le plan'),
+      h('button', { class: 'gros plein', type: 'button', id: 'guideDossier', onclick: () => { S.ecran = 'dossier'; S.message = null; dessiner(); window.scrollTo(0, 0); } }, '📄 Dossier client')),
+    h('div', { class: 'corpsGuide' }, nav, h('div', { class: 'centreGuide', 'aria-live': 'polite' }, centre)));
+}
 function etapeScan(v) {
+  const nature = lireOutilsAvances();
+  return [guidePlan(v), blocLecturePlan(v),
+    h('details', { class: 'outilsAvances', id: 'outilsAvances', open: nature, ontoggle: e => { try { localStorage.setItem('releve:outilsAvances', e.target.open ? '1' : '0'); } catch (x) { /* non gardé */ } } },
+      h('summary', {}, 'Autres outils : scan iPhone, plans RDC / étages, annotations'), etapeScanAvance(v))];
+}
+function etapeScanAvance(v) {
   const scan = M.valeur(v, 'scan.fichier'), plan = M.valeur(v, 'plan'), ecarte = M.valeur(v, 'plan.ecarte');
   const importer = async () => {
     // un plan déjà retouché n'est jamais remplacé en silence : il est mis de côté
@@ -1486,19 +1588,6 @@ function etapeScan(v) {
       neuf && !scan ? null : h('div', { class: 'chemin' }, h('button', { class: 'gros sec', id: 'importerScan', onclick: importer }, scan ? '📐 Remplacer le scan' : '📐 Scan iPhone'),
         h('p', { class: 'mut petit' }, 'Fichier exporté depuis l’appli de scan.'),
         scan ? null : h('details', { class: 'petit' }, h('summary', {}, 'Comment l’exporter ?'), h('p', { class: 'mut petit' }, 'Dans l’appli OpenPlan 3D : « Export Editable Plan (JSON) », puis choisissez ce fichier ici.')))),
-    S.lecturePlan && S.lecturePlan.message ? h('div', { class: 'message ' + S.lecturePlan.type, id: 'infoPlan2D' }, S.lecturePlan.message) : null,
-    S.lecturePlan && S.lecturePlan.parties ? h('div', { class: 'carte', id: 'partiesPlan' },
-      h('b', {}, '🖼 Plusieurs plans sur « ' + S.lecturePlan.nom + ' » : lequel dessiner ?'),
-      S.lecturePlan.parties.map(p => h('button', { class: 'gros sec', type: 'button', style: 'margin-top:8px', 'data-partie': p.nom, onclick: () => appliquerPartiePlan(p, S.lecturePlan.nom) },
-        p.nom + ' — ' + p.pieces.length + ' pièce' + (p.pieces.length > 1 ? 's' : '') + ', ' + String(Math.round(p.pieces.reduce((t, q) => t + q.longueur * q.largeur, 0))) + ' m²')),
-      // tout importer : chaque plan devient un groupe de pièces, posé à droite du précédent (à replacer au doigt)
-      h('button', { class: 'gros', type: 'button', id: 'toutesPartiesPlan', style: 'margin-top:8px', onclick: () => proposerPlacement(S.lecturePlan.parties.map(p => ({ nom: S.lecturePlan.nom, partie: p })), S.lecturePlan.echecs || []) }, '＋ Tout importer (' + S.lecturePlan.parties.length + ' plans)'),
-      h('button', { class: 'lienRetour', type: 'button', style: 'margin-top:8px', onclick: () => { S.lecturePlan = null; redessiner(); } }, 'Annuler')) : null,
-    S.lecturePlan && S.lecturePlan.choix ? h('div', { class: 'carte', id: 'choixPlacement' },
-      h('b', {}, '🖼 ' + S.lecturePlan.choix.reduce((t, g) => t + g.partie.pieces.length, 0) + ' pièce(s) lue(s). Un dessin rapide existe déjà (' + ((M.valeur(v, 'dessin') || {}).pieces || []).length + ' pièces) :'),
-      h('button', { class: 'gros', type: 'button', id: 'ajouterAuDessin', style: 'margin-top:8px', onclick: () => appliquerGroupes(S.lecturePlan.choix, 'ajouter', S.lecturePlan.echecs) }, '＋ Ajouter au dessin'),
-      h('button', { class: 'gros sec', type: 'button', id: 'remplacerDessin', style: 'margin-top:8px', onclick: async () => { if ((await confirmer('Remplacer tout le dessin rapide par les pièces lues ?'))) appliquerGroupes(S.lecturePlan.choix, 'remplacer', S.lecturePlan.echecs); } }, 'Remplacer le dessin'),
-      h('button', { class: 'lienRetour', type: 'button', style: 'margin-top:8px', onclick: () => { S.lecturePlan = null; redessiner(); } }, 'Annuler')) : null,
     // les plans (RDC, étages) et leurs annotations viennent une fois le plan fait
     blocAnnotations(v),
   ];
@@ -1594,13 +1683,15 @@ async function appliquerGroupes(groupes, mode, echecs) {
   const nNotes = nouvelles.filter(p => p.note).length, nH = nouvelles.filter(p => p.hauteur).length;
   const lu = [ouvLues.length ? ouvLues.length + ' porte' + (ouvLues.length > 1 ? 's et fenêtres' : ' ou fenêtre') : '', symLus.length ? symLus.length + ' équipement' + (symLus.length > 1 ? 's' : '') : '',
     nH ? nH + ' hauteur' + (nH > 1 ? 's' : '') + ' sous plafond' : '', nNotes ? nNotes + ' note' + (nNotes > 1 ? 's' : '') + ' (annotations, projet en rouge)' : ''].filter(Boolean).join(', ');
-  S.lecturePlan = null; S.dessinSel = null; S.ecran = 'dessin';
+  S.lecturePlan = null; S.dessinSel = null; S.dessinApres = false; S.ecran = S.guidePlan ? 'visite' : 'dessin';
   S.message = { type: 'att', texte: '🖼 ' + n + ' pièce' + pl + ' lue' + pl + (groupes.length > 1 ? ' sur ' + groupes.length + ' esquisses' : ' sur le plan (« ' + groupes[0].partie.nom + ' »)') + (garde.length ? ', ajoutée' + pl + ' au dessin' : '') + '. '
     + (groupes.length > 1 || garde.length ? 'Touchez chaque pièce ajoutée pour la poser contre sa voisine (à droite, en dessous…). ' : '')
     + (lus.some(l => l.etageNom) ? '« ' + lus.filter(l => l.etageNom).map(l => l.etageNom).join(' », « ') + ' » est posé sur son propre étage (onglet au-dessus du dessin) : glissez-le au-dessus de sa pièce, le rez-de-chaussée s’affiche en filigrane. ' : '')
     + (lu ? 'Lu aussi : ' + lu + '. ' : '')
     + (doutes.length ? '⚠️ À vérifier : ' + doutes.join(' · ') + '. ' : '')
     + 'Vérifiez les dimensions, les portes, fenêtres et équipements (l’IA peut se tromper, surtout sur une esquisse raturée), puis « ✓ Créer le plan ».' + ((echecs || []).length ? ' Non lu : ' + echecs.join(' ') : '') };
+  // lu depuis « 📷 Prendre le plan en photo » : on arrive à l'étape « Vérifier les pièces » du plan, avec un message court
+  if (S.guidePlan) { S.guidePlan = false; S.etapePlan = 2; S.message = { type: 'ok', texte: '🖼 ' + n + ' pièce' + pl + ' lue' + pl + ' sur le plan. Vérifiez-' + (n > 1 ? 'les' : 'la') + ' : corrigez seulement ce qui est faux.' + (doutes.length ? ' ⚠️ À vérifier : ' + doutes.join(' · ') + '.' : '') }; }
   vibrer(); dessiner(); window.scrollTo(0, 0);
 }
 async function appliquerPartiePlan(partie, nomFichier) { proposerPlacement([{ nom: nomFichier, partie }], (S.lecturePlan && S.lecturePlan.echecs) || []); }
@@ -2123,29 +2214,31 @@ function etapeFin(v) {
    portes et fenêtres. Un plan retouché ensuite n'est jamais écrasé en
    silence : le recréer depuis le dessin met l'ancien de côté. */
 const PIECE_DEFAUT = () => ({ id: M.nouvelId().slice(0, 8), nom: 'Pièce', longueur: 3, largeur: 3 });
+/* le dessin que l'on modifie : l'avant travaux (« dessin ») ou sa copie, l'après travaux (« dessinApres ») */
+const cleDessin = () => S.dessinApres ? 'dessinApres' : 'dessin';
 function dessinCourant() {
-  const d = M.valeur(visite(), 'dessin');
+  const d = M.valeur(visite(), cleDessin());
   const x = d && Array.isArray(d.pieces) ? JSON.parse(JSON.stringify(d)) : { pieces: [], hauteur: 2.5 };
   if (!Array.isArray(x.ouvertures)) x.ouvertures = [];
   if (!Array.isArray(x.symboles)) x.symboles = [];
   return x;
 }
 /* l'historique du dessin (↶ / ↷) : chaque modification garde l'état d'avant ; propre à la visite ouverte */
-const histoDessin = () => (S.dessinHisto && S.dessinHisto.visite === S.courante ? S.dessinHisto : (S.dessinHisto = { visite: S.courante, pile: [], refaire: [] }));
+const histoDessin = () => (S.dessinHisto && S.dessinHisto.visite === S.courante && S.dessinHisto.cle === cleDessin() ? S.dessinHisto : (S.dessinHisto = { visite: S.courante, cle: cleDessin(), pile: [], refaire: [] }));
 const majDessin = async f => {
   const d = dessinCourant(), H = histoDessin();
   H.pile.push(JSON.stringify(d)); if (H.pile.length > 60) H.pile.shift(); H.refaire.length = 0;
-  f(d); await poser('dessin', d); redessiner();
+  f(d); await poser(cleDessin(), d); redessiner();
 };
 async function annulerDessin() {
   const H = histoDessin(); if (!H.pile.length) return;
   H.refaire.push(JSON.stringify(dessinCourant()));
-  await poser('dessin', JSON.parse(H.pile.pop())); S.croquisInfo = null; redessiner();
+  await poser(cleDessin(), JSON.parse(H.pile.pop())); S.croquisInfo = null; redessiner();
 }
 async function retablirDessin() {
   const H = histoDessin(); if (!H.refaire.length) return;
   H.pile.push(JSON.stringify(dessinCourant()));
-  await poser('dessin', JSON.parse(H.refaire.pop())); S.croquisInfo = null; redessiner();
+  await poser(cleDessin(), JSON.parse(H.refaire.pop())); S.croquisInfo = null; redessiner();
 }
 /* supprimer une pièce du dessin avec ses portes et fenêtres ; confirmation d'abord (un geste malheureux ne détruit rien) ;
    une pièce posée contre elle perd seulement son rattachement. Annulable : ↶ Annuler, sous le plan. */
@@ -2959,9 +3052,11 @@ function ecranDessin() {
   if (!v) { S.ecran = 'accueil'; return ecranAccueil(); }
   // en arrivant sur l'écran (et non à chaque redessin), le croquis repart de zéro : jamais un mode resté actif d'une visite à l'autre
   if (S.dernierEcran !== 'dessin') { S.murChoisi = null; S.dessinZoom = null; S.dessinRecul = 1; S.dessinPan = null; S.croquis = false; S.croquisOutil = outilCroquisParDefaut(); S.mursPts = []; S.croquisInfo = null; S.ouvNouvelle = null; S.ouvEdit = null; S.echelleMur = null; }
+  if (S.croquisPreset) { S.croquis = true; S.croquisOutil = S.croquisPreset; S.croquisPreset = null; S.mursPts = []; }   // « 🧱 Mur » du plan : on arrive directement en mur par mur
   const d = dessinCourant(), R = DR.releveDepuisDessin(d.pieces, { hauteur: d.hauteur, etages: d.etages, ouvertures: d.ouvertures, symboles: d.symboles, toiture: d.toiture });
   const noms = DR.nomsEtages(d.etages, d.pieces), k = Math.min(etageDessin(), noms.length - 1); S.dessinEtage = k;
-  const retour = () => { S.ecran = 'visite'; S.message = null; S.dessinPlein = false; S.croquis = false; S.ouvNouvelle = null; S.echelleMur = null; dessiner(); window.scrollTo(0, 0); };
+  // en revenant, on retrouve l'étape du plan d'où l'on vient (avant, ou après travaux) ; l'après ne reste jamais « actif » à la sortie
+  const retour = () => { S.ecran = 'visite'; S.message = null; S.dessinPlein = false; S.croquis = false; S.ouvNouvelle = null; S.echelleMur = null; if (S.etapePlanRetour) { S.etapePlan = S.etapePlanRetour; S.etapePlanRetour = null; } S.dessinApres = false; dessiner(); window.scrollTo(0, 0); };
   const ici = rectsEtage(d, R, k);
   // une nouvelle pièce se pose à droite de l'étage affiché : on la glisse ensuite où l'on veut
   const ajouter = () => majDessin(x => {
@@ -2985,13 +3080,14 @@ function ecranDessin() {
   const tySel = symSel && DR.TYPES_SYMBOLE.find(z => z[0] === symSel.type);
   const toit = d.toiture || { type: 'aucune' };
   return [
-    h('header', { class: 'haut' }, h('button', { class: 'lienRetour', onclick: retour }, '‹ Visite'), h('span', { class: 'titre' }, 'Dessin rapide'), pastilleEtat()),
+    h('header', { class: 'haut' }, h('button', { class: 'lienRetour', onclick: retour }, S.dessinApres || S.etapePlanRetour ? '‹ Le plan' : '‹ Visite'), h('span', { class: 'titre' }, S.dessinApres ? 'Après travaux' : 'Dessin rapide'), pastilleEtat()),
     h('main', {},
       S.message && h('div', { class: 'message ' + S.message.type }, S.message.texte),
-      h('h1', {}, '✏️ Dessin rapide'),
+      S.dessinApres ? h('div', { class: 'bandeauApres', id: 'bandeauApres' }, '🔨 Vous modifiez l’APRÈS travaux. L’avant ne change pas.') : null,
+      h('h1', {}, S.dessinApres ? '🔨 Après travaux' : '✏️ Dessin rapide'),
       h('p', { class: 'mut petit', id: 'aideDessin' }, '① Ajoutez et glissez vos pièces  ② posez portes, fenêtres et symboles  ③ « Créer le plan ». Touchez une pièce, une cote ou un symbole pour le régler.'),
       // l'étape suivante, visible tout de suite : le dessin devient le plan coté 2D et la 3D
-      d.pieces.length ? h('div', { class: 'carte', id: 'etapePlan', style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' },
+      d.pieces.length && !S.dessinApres ? h('div', { class: 'carte', id: 'etapePlan', style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' },
         h('button', { class: 'gros', type: 'button', id: 'creerPlanDessinHaut', style: 'flex:1 1 220px', onclick: creer }, '✓ Créer le plan 2D coté et la 3D'),
         R.erreurs.length ? h('div', { class: 'message err', style: 'flex:1 1 100%;margin:0', id: 'erreursDessin' }, 'À corriger d’abord : ' + R.erreurs.join(' ')) : null) : null,
       // à gauche le plan (collé en haut de l'écran), à droite ce que l'on règle : on voit toujours ce que l'on modifie
@@ -3123,7 +3219,7 @@ function ecranDessin() {
       )),
     h('div', { class: 'barreBas' }, h('div', { class: 'in' },
       h('button', { class: 'gros sec', onclick: retour }, '‹ Visite'),
-      h('button', { class: 'gros', id: 'creerPlanDessin', onclick: creer }, '✓ Créer le plan 2D coté et la 3D'))),
+      S.dessinApres ? h('button', { class: 'gros', id: 'retourPlan', onclick: retour }, '✓ Retour au plan') : h('button', { class: 'gros', id: 'creerPlanDessin', onclick: creer }, '✓ Créer le plan 2D coté et la 3D'))),
   ];
 }
 

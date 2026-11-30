@@ -245,6 +245,24 @@
   .cadreAnnot{padding:4px;overflow:hidden}.cadreZoomAnnot{overflow:hidden;touch-action:none;border-radius:6px}.cadreZoomAnnot canvas{transform-origin:center center}
   .barreMur{margin-top:10px;padding:10px;border:2px solid #EA7A1A;border-radius:10px;background:#FFF6EC}.barreMur .puces{margin-top:6px}
   .barreAligner{margin-top:10px;padding:10px;border:2px solid #1F6FEB;border-radius:10px;background:#EEF4FF}.barreAligner .ouvrAligner{display:grid;gap:6px;margin-top:6px}.barreAligner .ouvrAligner .puce{text-align:left;justify-content:flex-start}
+  /* le plan en 4 étapes : menu à gauche, plan au centre, « Dossier client » en haut à droite */
+  .guidePlan{background:#fff;border:1px solid var(--rule);border-radius:14px;padding:12px;margin-bottom:12px}
+  .enteteGuide{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px}.enteteGuide .gros{width:auto;margin:0;padding:12px 16px}
+  .corpsGuide{display:grid;grid-template-columns:230px minmax(0,1fr);gap:14px;align-items:start}
+  @media (max-width:760px){.corpsGuide{grid-template-columns:1fr}.menuPlan{grid-template-columns:repeat(2,1fr)!important}}
+  .menuPlan{display:grid;gap:8px}.menuPlan button{display:flex;gap:10px;align-items:center;text-align:left;background:#fff;color:var(--navy);border:2px solid var(--rule);border-radius:12px;padding:10px 12px;font-size:16px;font-weight:700;cursor:pointer;min-height:58px}
+  .menuPlan button .ic{font-size:24px}.menuPlan button small{display:block;font-weight:400;color:#5C6B75;font-size:12px}
+  .menuPlan button[aria-current="true"]{border-color:var(--terra);box-shadow:0 0 0 3px rgba(197,86,58,.2)}.menuPlan button.fait .ic::after{content:" ✓";color:var(--green);font-size:15px}.menuPlan button:disabled{opacity:.45;cursor:default}
+  .centreGuide svg.apercuDessin{height:auto;max-height:56vh;min-height:0}
+  .centreGuide{min-width:0}.centreGuide h2{margin:0 0 4px;font-size:20px}.centreGuide .gros.plein{background:var(--terra);border-color:var(--terra);color:#fff}
+  .piecesPlan{display:grid;gap:8px;margin:10px 0}.piecePlan{display:flex;gap:10px;align-items:center;justify-content:space-between;border:1px solid var(--rule);border-radius:12px;padding:10px 12px}
+  .piecePlan .badge{background:#E2F0E7;color:var(--green);padding:4px 10px;border-radius:99px;font-weight:700;font-size:13px;white-space:nowrap}.piecePlan .badge.att{background:#FBF0DA;color:var(--amber)}
+  .bascule{display:flex;gap:8px;margin:10px 0;flex-wrap:wrap}.bascule button{flex:1 1 120px;border:2px solid var(--rule);background:#fff;color:var(--navy);border-radius:12px;padding:12px;font-size:16px;font-weight:700;cursor:pointer;min-height:50px}
+  .bascule button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff}.bascule button.ap[aria-pressed="true"]{background:var(--terra);border-color:var(--terra)}
+  .deuxPlans{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
+  .outilsPlan{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-top:12px}.outilsPlan button{border:2px solid var(--rule);background:#fff;color:var(--navy);border-radius:12px;padding:12px;font-size:16px;font-weight:600;cursor:pointer;min-height:54px}
+  .bandeauApres{background:#FFF1EA;border:2px solid var(--terra);color:var(--terra);border-radius:10px;padding:10px 14px;font-weight:700;margin-bottom:10px}
+  details.outilsAvances{margin-top:14px;border-top:1px solid var(--rule);padding-top:6px}details.outilsAvances>summary{cursor:pointer;font-weight:600;padding:10px 2px;min-height:24px;color:#5C6B75}
   .troisChemins{display:grid;gap:10px}.chemin .gros{margin:0}.chemin p{margin:4px 0 0}.chemin details{margin-top:2px}.reglagesPatron>summary{cursor:pointer;display:inline-block;padding:6px 10px}
   .panneauTexte{margin-bottom:10px}.barreSel{position:sticky;bottom:64px;z-index:15;box-shadow:0 -2px 12px rgba(0,0,0,.15)}.barreSel[hidden]{display:none}
   .duoAvantApres{display:grid;grid-template-columns:1fr;gap:12px}.duoAvantApres .imageAvant{display:block;width:100%;height:auto;border-radius:6px;background:#fff}
