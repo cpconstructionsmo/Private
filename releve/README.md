@@ -801,3 +801,11 @@ Porte-fenêtre, Passage) ». Un toucher sur la pièce propose le mur le plus pro
 - **Étage** : le rez-de-chaussée reste dessiné dessous avec sa vraie forme et ses angles marqués (bleu), et les murs tracés
   (main levée ou mur par mur, sommets glissés) s'accrochent à ses murs. La pièce dit « tous les angles sont droits » ; la pièce choisie
   marque ses angles droits d'un petit carré vert. Test : `releve_etage_calque_navigateur.js`.
+
+### Aligner un mur sur celui d'une voisine (dessin rapide)
+
+Pièce choisie : en haut des réglages (à côté du plan collé en haut), « Aligner un mur de « Dégagement » sur celui d'une voisine » :
+quatre boutons « ↑ Haut · sur « Salle de bain » (0,23 m) », « ↓ Bas », « ← Gauche », « → Droite ». Pour chaque côté, la voisine proposée
+est celle dont le mur est le plus proche ; une liste permet d'en imposer une autre. La pièce se décale sans changer de taille ; ses
+ouvertures et ses symboles la suivent ; un bouton coché ✓ signale un mur déjà aligné. La barre « Ajouter une fenêtre ou une porte »
+est au même endroit. Test : `releve_aligner_navigateur.js`.
