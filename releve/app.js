@@ -2402,6 +2402,14 @@ function basculerCroquis() {
 }
 
 /* un mur de la pièce translaté / changé : les ouvertures qui y sont posées suivent, ou disparaissent avec lui */
+/* une pièce déplacée de depl (glissée, ou alignée sur sa voisine) : sa position, ses ouvertures et les symboles posés dedans la suivent */
+function deplacerPieceDessin(y, q, r, depl) {
+  if (q.poly) deplacerPieceCroquis(q, y, depl);
+  else { q.libre = { x: Math.round((r.x0 + depl[0]) * 100) / 100, y: Math.round((r.y0 + depl[1]) * 100) / 100 }; delete q.contre; }
+  // les symboles posés dans la pièce la suivent (radiateurs, WC… d'une esquisse que l'on replace)
+  const et = q.etage || 0, dans = sy => (sy.etage || 0) === et && sy.x > r.x0 && sy.x < r.x1 && sy.y > r.y0 && sy.y < r.y1;
+  y.symboles.filter(dans).forEach(sy => { sy.x = Math.round((sy.x + depl[0]) * 100) / 100; sy.y = Math.round((sy.y + depl[1]) * 100) / 100; });
+}
 function deplacerPieceCroquis(q, d, depl) {
   const [dx, dy] = depl, a = v => Math.round(v * 100) / 100;
   q.poly = q.poly.map(([x, y]) => [a(x + dx), a(y + dy)]);
@@ -2630,6 +2638,31 @@ function brancherCroquis(svg, d, R) {
   svg.addEventListener('lostpointercapture', e => { if (g && e.pointerId === g.id && g.type !== 'sommet') { /* le doigt a quitté l'écran sans pointerup : on abandonne */ annuler(); } });
 }
 
+/* « Aligner » : un mur de la pièce choisie remis au niveau du même mur d'une voisine, d'un toucher (au lieu de viser au doigt).
+   Pour chaque côté, la voisine proposée est celle dont le mur est le plus proche ; on peut en imposer une autre. */
+function barreAligner(d, R) {
+  const k = etageDessin(), p = d.pieces.find(z => z.id === S.dessinSel && (z.etage || 0) === k), r = p && R.rect.get(p.id);
+  const autres = d.pieces.filter(z => z.id !== S.dessinSel && (z.etage || 0) === k && R.rect.has(z.id));
+  if (!p || !r || S.croquis || S.nomGlisse || !autres.length) return null;
+  const imposee = autres.find(z => z.id === S.alignRef);
+  const coord = { haut: o => o.y0, bas: o => o.y1, gauche: o => o.x0, droite: o => o.x1 };
+  const lignes = [['haut', '↑ Haut'], ['bas', '↓ Bas'], ['gauche', '← Gauche'], ['droite', '→ Droite']].map(([c, lib]) => {
+    // la voisine dont ce mur est le plus proche (une pièce déjà alignée gagne : le bouton est alors coché)
+    const ref = imposee || autres.slice().sort((a, b) => Math.abs(coord[c](R.rect.get(a.id)) - coord[c](r)) - Math.abs(coord[c](R.rect.get(b.id)) - coord[c](r)))[0];
+    const ecart = coord[c](R.rect.get(ref.id)) - coord[c](r), vertical = c === 'haut' || c === 'bas';
+    return { c, lib, ref, ecart, depl: vertical ? [0, ecart] : [ecart, 0], fait: Math.abs(ecart) < 0.005 };
+  });
+  const m = v => String(Math.abs(Math.round(v * 100) / 100)).replace('.', ',') + ' m';
+  return h('div', { class: 'barreAligner', id: 'barreAligner' },
+    h('div', { style: 'font-weight:700' }, 'Aligner un mur de « ' + p.nom + ' » sur celui d’une voisine'),
+    h('div', { class: 'ouvrAligner' }, lignes.map(l => h('button', { class: 'puce grand' + (l.fait ? ' on' : ''), type: 'button', 'data-aligner': l.c, 'aria-pressed': String(l.fait), 'data-ref': l.ref.id,
+      onclick: () => { if (l.fait) return; majDessin(y => { const q = y.pieces.find(z => z.id === p.id); if (q) deplacerPieceDessin(y, q, r, l.depl); S.dessinSel = p.id; }); } },
+      (l.fait ? '✓ ' : '') + l.lib + ' · sur « ' + l.ref.nom + ' »' + (l.fait ? ' (déjà aligné)' : ' (' + m(l.ecart) + ')')))),
+    h('label', { class: 'mut petit', style: 'display:block;margin-top:6px' }, 'Voisine de référence :',
+      h('select', { class: 'in', name: 'alignRef', style: 'margin-top:2px', onchange: e => { S.alignRef = e.target.value || null; redessiner(); } },
+        h('option', { value: '' }, 'Automatique : le mur le plus proche'), autres.map(z => h('option', { value: z.id, selected: z.id === S.alignRef }, z.nom)))),
+    h('div', { class: 'mut petit', style: 'margin-top:4px' }, 'La pièce se décale (sans changer de taille) ; ses fenêtres et ses symboles la suivent. Retour possible avec ↶ Annuler.'));
+}
 /* le mur d'une pièce rectangulaire le plus proche de l'endroit touché, et la position le long de ce mur (m depuis le coin haut ou gauche) :
    un toucher sur la pièce propose d'y mettre une fenêtre ou une porte, sur ce mur, à cet endroit */
 function murLePlusProche(r, p, piece) {
@@ -2728,10 +2761,7 @@ function brancherGlisser(svg, d, R) {
       else { S.dessinSym = S.dessinSym === x.sym ? null : x.sym; S.dessinSel = null; S.murChoisi = null; }
       return redessiner();
     }
-    if (x.piece) await majDessin(y => { const q = y.pieces.find(z => z.id === x.piece); if (q) { if (q.poly) deplacerPieceCroquis(q, y, x.depl); else { q.libre = { x: Math.round((x.r.x0 + x.depl[0]) * 100) / 100, y: Math.round((x.r.y0 + x.depl[1]) * 100) / 100 }; delete q.contre; }
-      // les symboles posés dans la pièce la suivent (radiateurs, WC… d'une esquisse que l'on replace)
-      const et = q.etage || 0, dans = sy => (sy.etage || 0) === et && sy.x > x.r.x0 && sy.x < x.r.x1 && sy.y > x.r.y0 && sy.y < x.r.y1;
-      y.symboles.filter(dans).forEach(sy => { sy.x = Math.round((sy.x + x.depl[0]) * 100) / 100; sy.y = Math.round((sy.y + x.depl[1]) * 100) / 100; }); } S.dessinSel = x.piece; });
+    if (x.piece) await majDessin(y => { const q = y.pieces.find(z => z.id === x.piece); if (q) deplacerPieceDessin(y, q, x.r, x.depl); S.dessinSel = x.piece; });
     else await majDessin(y => { const q = y.symboles.find(z => z.id === x.sym); if (q) { q.x = x.depl[0]; q.y = x.depl[1]; } S.dessinSym = x.sym; });
   };
   svg.addEventListener('pointerup', fin);
@@ -2990,7 +3020,6 @@ function ecranDessin() {
             !S.croquis && histoDessin().pile.length ? h('button', { class: 'gros sec', type: 'button', id: 'annulerDessinBas', title: 'Annuler la dernière modification du dessin', onclick: annulerDessin }, '↶ Annuler') : null,
             d.pieces.length ? h('button', { class: 'gros sec', type: 'button', id: 'avantApresDessin', onclick: () => avantApresDessin().catch(() => montrerMessage('err', 'L’image du dessin n’a pas pu être préparée.')) }, '🖍 Annoter') : null),
         // la pièce choisie : fenêtre ou porte sur l'un de ses murs, en deux touchers (sous les boutons d'action)
-        barreMur(d, R),
         // le nom de la pièce sélectionnée cache une cote ? on le décale d'ici (ou on le glisse sur le plan)
         (() => { const ps = d.pieces.find(z => z.id === S.dessinSel && (z.etage || 0) === k); if (!ps) return null;
           const et = DR.etiquetteDe(ps);
@@ -3010,6 +3039,9 @@ function ecranDessin() {
             onclick: () => { S.poseSymbole = t[0]; S.choixSymbole = false; redessiner(); } }, t[2] + ' ' + t[1])))))) : null),
       ),
       h('div', { class: 'colReglagesDessin' },
+      // en haut des réglages, à côté du plan qui reste collé en haut : fenêtre ou porte sur la pièce choisie, et alignement sur une voisine
+      barreMur(d, R),
+      barreAligner(d, R),
       cartesCroquis(d, R),
       // lu sur un plan 2D : le plan d'origine sous la main, pour comparer
       (() => { const n = Array.isArray(d.sources) ? d.sources.length : d.source ? 1 : 0;
