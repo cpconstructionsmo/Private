@@ -2207,7 +2207,11 @@ function apercuDessin(d, R, opts = {}) {
   svg.dataset.base = [x0, y0, x1 - x0, y1 - y0].join(' ');
   if (!opts.exporter) appliquerRecul(svg, S.dessinRecul || 1);
   const t = Math.max(0.25, Math.min(0.45, (x1 - x0) / 22));
-  dessous.forEach(({ r }) => svg.append(el('rect', { x: r.x0, y: r.y0, width: r.x1 - r.x0, height: r.y1 - r.y0, fill: 'none', stroke: '#9AA4B2', 'stroke-width': 0.05, 'stroke-dasharray': '0.2 0.15' })));
+  // l'étage du dessous sert de calque pour poser les murs : sa vraie forme (pas un rectangle), bien visible, ses angles marqués ; l'aimant s'y colle
+  if (k > 0) polysEtage(d, R, k - 1).forEach(q => {
+    svg.append(el('polygon', { points: q.poly.map(a => a.join(',')).join(' '), fill: 'rgba(31,111,235,.07)', stroke: '#1F6FEB', 'stroke-width': 0.1, 'stroke-opacity': 0.75, 'stroke-dasharray': '0.35 0.18', 'pointer-events': 'none' }));
+    q.poly.forEach(a => svg.append(el('circle', { cx: a[0], cy: a[1], r: 0.11, fill: '#1F6FEB', 'fill-opacity': 0.85, 'pointer-events': 'none' })));
+  });
   rs.forEach(({ p, r }) => {
     const sel = !opts.exporter && S.dessinSel === p.id, g = el('g', { 'data-piece-dessin': p.id, style: 'cursor:grab' });
     // la forme réelle (une pièce découpée autour d'un WC posé dedans n'est plus un rectangle)
@@ -2217,6 +2221,12 @@ function apercuDessin(d, R, opts = {}) {
     // le mur proposé pour la fenêtre ou la porte : un trait orange sur ce côté de la pièce
     if (sel && !p.poly && !S.croquis) { const c = murDe(r, p.id).cote;
       g.append(el('line', { x1: c === 'droite' ? r.x1 : r.x0, y1: c === 'bas' ? r.y1 : r.y0, x2: c === 'gauche' ? r.x0 : r.x1, y2: c === 'haut' ? r.y0 : r.y1, stroke: '#EA7A1A', 'stroke-width': 0.2, 'stroke-linecap': 'round', 'pointer-events': 'none' })); }
+    // la pièce choisie : un petit carré dans chaque angle droit, pour voir d'un coup d'œil que les murs sont d'équerre
+    if (sel && p.poly && !opts.exporter) { const n = p.poly.length;
+      p.poly.forEach((c, i) => { const a0 = p.poly[(i + n - 1) % n], c1 = p.poly[(i + 1) % n], u = [a0[0] - c[0], a0[1] - c[1]], v = [c1[0] - c[0], c1[1] - c[1]], lu = Math.hypot(u[0], u[1]), lv = Math.hypot(v[0], v[1]);
+        if (!lu || !lv || Math.abs(u[0] * v[0] + u[1] * v[1]) / (lu * lv) > 0.035) return;   // pas un angle droit (à 2° près)
+        const e = Math.min(0.28, lu * 0.3, lv * 0.3), pu = [c[0] + u[0] / lu * e, c[1] + u[1] / lu * e], pv = [c[0] + v[0] / lv * e, c[1] + v[1] / lv * e];
+        g.append(el('path', { d: 'M' + pu.join(',') + ' L' + [pu[0] + pv[0] - c[0], pu[1] + pv[1] - c[1]].join(',') + ' L' + pv.join(','), fill: 'none', stroke: '#2B9348', 'stroke-width': 0.05, 'pointer-events': 'none' })); }); }
     // le nom (et la surface) peut être décalé s'il cache une cote ; un toucher sur une cote (ou le nom de la pièce sélectionnée) la modifie
     const centre = p.poly ? CQ.pointInterieur(p.poly) : [(r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2];
     const et = DR.etiquetteDe(p), nx = centre[0] + et.dx, ny = centre[1] + et.dy;
@@ -2276,6 +2286,16 @@ function apercuDessin(d, R, opts = {}) {
     // le mur dont on demande la longueur (échelle) : en rouge, bien épais
     const E = S.echelleMur && d.pieces.find(z => z.id === S.echelleMur.piece && z.poly);
     if (E) { const m = CQ.murs(E.poly)[S.echelleMur.i]; if (m) svg.append(el('line', { x1: m.a[0], y1: m.a[1], x2: m.b[0], y2: m.b[1], stroke: '#C5563A', 'stroke-width': Math.max(0.14, vbw * 0.012), 'stroke-linecap': 'round', 'data-mur-echelle': '1' })); }
+    // « 📐 Mur par mur » : les angles déjà posés, leurs longueurs, le fil élastique vers le curseur
+    if (S.croquisOutil === 'murs') {
+      const P = S.mursPts || [], ep = Math.max(0.06, vbw * 0.006);
+      if (P.length) svg.append(el('polyline', { points: P.map(q => q.join(',')).join(' '), fill: 'none', stroke: '#C5563A', 'stroke-width': ep, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'pointer-events': 'none' }));
+      P.forEach((q, i) => { if (i) { const a = P[i - 1]; svg.append(el('text', { x: (a[0] + q[0]) / 2, y: (a[1] + q[1]) / 2 - 0.2, 'text-anchor': 'middle', 'font-size': Math.max(0.28, vbw * 0.026), fill: '#2C4A5E', 'font-weight': 700, 'pointer-events': 'none', style: 'paint-order:stroke;stroke:#fff;stroke-width:0.08' }, String(Math.round(CQ.dist(a, q) * 100) / 100).replace('.', ',') + ' m')); } });
+      P.forEach((q, i) => svg.append(el('circle', i === 0 ? { cx: q[0], cy: q[1], r: hr * 1.3, fill: '#2B9348', 'fill-opacity': 0.9, stroke: '#fff', 'stroke-width': hr * 0.3, 'data-mur-depart': '1', 'data-r': hr * 1.3, 'pointer-events': 'none' } : { cx: q[0], cy: q[1], r: hr * 0.9, fill: '#fff', stroke: '#C5563A', 'stroke-width': hr * 0.35, 'pointer-events': 'none' })));
+      svg.append(el('line', { id: 'bandeMur', x1: 0, y1: 0, x2: 0, y2: 0, stroke: '#C5563A', 'stroke-width': ep, 'stroke-dasharray': ep * 3 + ' ' + ep * 2, 'stroke-linecap': 'round', visibility: 'hidden', 'pointer-events': 'none' }));
+      svg.append(el('text', { id: 'etiqMur', x: 0, y: 0, 'text-anchor': 'middle', 'font-size': Math.max(0.3, vbw * 0.028), fill: '#C5563A', 'font-weight': 700, visibility: 'hidden', 'pointer-events': 'none', style: 'paint-order:stroke;stroke:#fff;stroke-width:0.09' }, ''));
+      svg.append(el('path', { id: 'equerreMur', d: '', fill: 'none', stroke: '#2B9348', 'stroke-width': Math.max(0.05, vbw * 0.004), visibility: 'hidden', 'pointer-events': 'none' }));
+    }
     // la couche qui reçoit le doigt : tout le cadre ; le tracé en cours se dessine dessus
     svg.append(el('rect', { class: 'croquisFond', x: -1000, y: -1000, width: 2000, height: 2000, fill: 'rgba(0,0,0,0)', style: 'pointer-events:all;touch-action:none' }));
     svg.append(el('polyline', { id: 'traitCroquis', fill: 'none', stroke: S.croquisOutil === 'gomme' ? '#8A949B' : '#C5563A', 'stroke-width': Math.max(0.05, vbw * 0.0045), 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'pointer-events': 'none', points: '' }));
@@ -2365,13 +2385,18 @@ async function modifierSurDessin(id, champ) {
    un deuxième doigt interrompt le tracé et laisse le pincement zoomer. Un tracé fermé = une pièce ; un petit trait le long d'un
    mur = une porte ou une fenêtre ; un simple toucher sélectionne ; la gomme efface une pièce ou une ouverture ; une poignée
    déplace un sommet (les angles droits sont gardés). Chaque action est annulable (↶). */
+/* les murs de l'étage du dessous : repères d'aimant pour tracer l'étage (jamais des obstacles) */
+const reperesDuDessous = (d, R, k) => k > 0 ? polysEtage(d, R, k - 1).map(q => q.poly) : [];
 const polysEtage = (d, R, k) => d.pieces.filter(p => (p.etage || 0) === k && R.rect.has(p.id)).map(p => ({ id: p.id, poly: p.poly && p.poly.length >= 3 ? p.poly : CQ.polyDeRect(R.rect.get(p.id)) }));
 const synchroBoite = p => { if (!p.poly) return; const b = CQ.boite(p.poly); p.longueur = Math.round((b.x1 - b.x0) * 100) / 100; p.largeur = Math.round((b.y1 - b.y0) * 100) / 100; };
 const aMesuresScan = () => !!M.valeur(visite(), 'scan.fichier');
 const infoCroquis = (type, texte) => { S.croquisInfo = texte ? { type, texte } : null; };
 
+/* à la souris on pose les angles un à un (traits droits) ; au doigt, le tracé à main levée reste l'outil de départ */
+const outilCroquisParDefaut = () => { try { return matchMedia('(hover:hover) and (pointer:fine)').matches ? 'murs' : 'tracer'; } catch (e) { return 'tracer'; } };
 function basculerCroquis() {
-  S.croquis = !S.croquis; S.croquisOutil = 'tracer'; S.croquisInfo = null; S.ouvNouvelle = null;
+  S.mursPts = []; S.mursCurseur = null;
+  S.croquis = !S.croquis; S.croquisOutil = outilCroquisParDefaut(); S.croquisInfo = null; S.ouvNouvelle = null;
   if (S.croquis) { S.dessinSym = null; S.poseSymbole = null; S.choixSymbole = false; S.poseOuverture = null; S.choixOuverture = false; }
   redessiner();
 }
@@ -2409,8 +2434,13 @@ async function finTraceCroquis(pts, d, R, vue) {
   }
   const ouv = L <= T.ouvertureMax ? CQ.ouvertureSurTrait(pts, polys, { tol: T.ouverture, longueurMax: T.ouvertureMax }) : null;
   if (ouv) { S.ouvNouvelle = ouv; infoCroquis(); return redessiner(); }
-  const r = CQ.pieceDepuisTrace(pts, { vue, autres: polys.map(q => q.poly), aimant: aimantDessin() });
+  const r = CQ.pieceDepuisTrace(pts, { vue, autres: polys.map(q => q.poly), aimant: aimantDessin(), reperes: reperesDuDessous(d, R, k) });
   if (r.erreur) { infoCroquis(r.raison === 'ouvert' ? 'att' : 'err', r.erreur); return redessiner(); }
+  return poserPieceCroquis(r.poly, d, R, k);
+}
+/* une forme valide devient une pièce du croquis (tracée à main levée ou mur par mur) */
+async function poserPieceCroquis(poly, d, R, k) {
+  const r = { poly };
   const id = M.nouvelId().slice(0, 8), premiere = !d.pieces.length, longest = CQ.murs(r.poly).reduce((b, m) => m.longueur > b.longueur ? m : b);
   await majDessin(x => {
     const n = { id, nom: x.pieces.length ? 'Pièce ' + (x.pieces.length + 1) : 'Séjour', etage: k, poly: r.poly, longueur: 0, largeur: 0, croquis: true };
@@ -2420,7 +2450,8 @@ async function finTraceCroquis(pts, d, R, vue) {
   });
   S.dessinSel = id; S.ouvNouvelle = null;
   if (premiere && !aMesuresScan()) { S.echelleMur = { piece: id, i: longest.i }; S.echelleVal = Math.round(longest.longueur * 100) / 100; infoCroquis(); }
-  else infoCroquis('ok', 'Pièce tracée : ' + r.poly.length + ' murs. Touchez une cote pour la corriger.');
+  else { const ad = CQ.anglesDroits(r.poly);
+    infoCroquis('ok', 'Pièce tracée : ' + r.poly.length + ' murs, ' + (ad.droits === ad.total ? 'tous les angles sont droits ✓.' : ad.droits + ' angle' + (ad.droits > 1 ? 's' : '') + ' droit' + (ad.droits > 1 ? 's' : '') + ' sur ' + ad.total + ' (les autres sont en biais).') + (k > 0 ? ' Les murs du rez-de-chaussée vous guident (en bleu).' : '') + ' Touchez une cote pour la corriger.'); }
   redessiner();
 }
 
@@ -2440,7 +2471,91 @@ async function creerOuvertureCroquis(type) {
   S.ouvEdit = id; redessiner();
 }
 
+/* ---------- « 📐 Mur par mur » : on clique chaque angle, les murs sont droits, jamais à main levée ----------
+   Chaque point se cale : au centimètre près au pas de 5 cm, d'équerre avec le mur précédent (à 10° près), sur les murs des pièces
+   voisines et de l'étage du dessous, et sur le premier point pour fermer. Entrée ou double-clic ferme, Retour arrière retire le dernier point. */
+const PAS_MUR = 0.05;
+function pointDeMur(brut, pts, d, R, k, T) {
+  let x = Math.round(brut[0] / PAS_MUR) * PAS_MUR, y = Math.round(brut[1] / PAS_MUR) * PAS_MUR, ferme = false, equerre = false, accroche = null;
+  if (pts.length >= 3 && CQ.dist(brut, pts[0]) <= T.fermeture * 0.7) return { p: pts[0].slice(), ferme: true, equerre: false, accroche: null };
+  const autres = [...polysEtage(d, R, k).map(q => q.poly), ...reperesDuDessous(d, R, k)];
+  const xs = [], ys = [];
+  autres.forEach(q => CQ.murs(q, 3).forEach(m => { if (m.classe === 'V') xs.push(m.a[0]); else if (m.classe === 'H') ys.push(m.a[1]); }));
+  // l'alignement avec les angles déjà posés (surtout le premier) : le dernier mur, vers le départ, tombe d'équerre
+  pts.slice(0, -1).forEach(q => { xs.push(q[0]); ys.push(q[1]); });
+  const pp = (v, L) => { let b = null, dd = T.aimant; L.forEach(l => { const e = Math.abs(l - v); if (e <= dd) { dd = e; b = l; } }); return b; };
+  let bloqueX = false, bloqueY = false;
+  if (pts.length) {
+    const l = pts[pts.length - 1], dx = brut[0] - l[0], dy = brut[1] - l[1], ang = Math.abs(Math.atan2(dy, dx) * 180 / Math.PI), plat = Math.min(ang, 180 - ang);
+    if (Math.hypot(dx, dy) > 1e-6) {
+      if (plat <= 10) { y = l[1]; bloqueY = true; equerre = true; } else if (Math.abs(plat - 90) <= 10) { x = l[0]; bloqueX = true; equerre = true; }
+    }
+  }
+  const ax = bloqueX ? null : pp(x, xs), ay = bloqueY ? null : pp(y, ys);
+  if (ax != null) { x = ax; accroche = 'mur'; } if (ay != null) { y = ay; accroche = 'mur'; }
+  return { p: [Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000], ferme, equerre, accroche };
+}
+async function fermerMurs(d, R) {
+  const k = etageDessin(), pts = S.mursPts || [];
+  if (pts.length < 3) return infoCroquis('att', 'Il faut au moins 3 angles : cliquez les coins de la pièce.'), redessiner();
+  const T = CQ.tolerances((document.querySelector('svg.apercuDessin') && document.querySelector('svg.apercuDessin').viewBox.baseVal.width) || 14);
+  const P = CQ.nettoyer(pts.map(q => [q[0], q[1]]), 0.04, 0.02);
+  if (!P || P.length < 3) { infoCroquis('err', 'Forme trop petite : reprenez les angles.'); return redessiner(); }
+  if (!CQ.estSimple(P)) { infoCroquis('err', 'Les murs se croisent : retirez le dernier point (↶) et reprenez.'); return redessiner(); }
+  const gene = polysEtage(d, R, k).find(q => CQ.chevauche(P, q.poly));
+  if (gene) { infoCroquis('err', 'Cette pièce chevauche une pièce voisine : tracez-la à côté.'); return redessiner(); }
+  S.mursPts = []; S.mursCurseur = null;
+  return poserPieceCroquis(P, d, R, k);
+}
+function retirerDernierPointMur() { if (!(S.mursPts || []).length) return false; S.mursPts = S.mursPts.slice(0, -1); redessiner(); return true; }
+function brancherMurs(svg, d, R) {
+  const pt = e => { const m = svg.getScreenCTM(); if (!m) return [0, 0]; const q = svg.createSVGPoint(); q.x = e.clientX; q.y = e.clientY; const r = q.matrixTransform(m.inverse()); return [r.x, r.y]; };
+  const vue = () => (svg.viewBox.baseVal.width || 14) / ((S.dessinZoom && S.dessinZoom.s) || 1), k = etageDessin();
+  const bande = svg.querySelector('#bandeMur'), etiq = svg.querySelector('#etiqMur'), marque = svg.querySelector('#equerreMur'), depart = svg.querySelector('[data-mur-depart]');
+  let bas = null;
+  const montrer = e => {
+    const pts = S.mursPts || [], T = CQ.tolerances(vue()), c = pointDeMur(pt(e), pts, d, R, k, T);
+    S.mursCurseur = c.p;
+    if (!bande) return c;
+    if (!pts.length) { bande.setAttribute('visibility', 'hidden'); etiq.setAttribute('visibility', 'hidden'); marque.setAttribute('visibility', 'hidden'); return c; }
+    const l = pts[pts.length - 1];
+    bande.setAttribute('visibility', 'visible'); bande.setAttribute('x1', l[0]); bande.setAttribute('y1', l[1]); bande.setAttribute('x2', c.p[0]); bande.setAttribute('y2', c.p[1]);
+    bande.setAttribute('stroke', c.ferme ? '#2B9348' : c.equerre ? '#1F6FEB' : '#C5563A');
+    const len = CQ.dist(l, c.p);
+    etiq.setAttribute('visibility', 'visible'); etiq.setAttribute('x', (l[0] + c.p[0]) / 2); etiq.setAttribute('y', (l[1] + c.p[1]) / 2 - 0.2);
+    etiq.textContent = String(Math.round(len * 100) / 100).replace('.', ',') + ' m' + (c.ferme ? ' · fermer' : c.equerre ? ' · équerre' : '');
+    // le petit carré d'angle droit au dernier point : le mur précédent et le mur en cours sont perpendiculaires
+    if (pts.length >= 2) {
+      const a = pts[pts.length - 2], u = [a[0] - l[0], a[1] - l[1]], v = [c.p[0] - l[0], c.p[1] - l[1]], lu = Math.hypot(...u), lv = Math.hypot(...v);
+      if (lu && lv && Math.abs(u[0] * v[0] + u[1] * v[1]) / (lu * lv) < 0.02) {
+        const e2 = Math.min(0.3, lu * 0.3, lv * 0.3), pu = [l[0] + u[0] / lu * e2, l[1] + u[1] / lu * e2], pv = [l[0] + v[0] / lv * e2, l[1] + v[1] / lv * e2];
+        marque.setAttribute('visibility', 'visible'); marque.setAttribute('d', 'M' + pu.join(',') + ' L' + [pu[0] + pv[0] - l[0], pu[1] + pv[1] - l[1]].join(',') + ' L' + pv.join(','));
+      } else marque.setAttribute('visibility', 'hidden');
+    } else marque.setAttribute('visibility', 'hidden');
+    if (depart) depart.setAttribute('r', c.ferme ? depart.dataset.r * 1.9 : depart.dataset.r);
+    return c;
+  };
+  svg.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' && e.buttons && e.button !== 0 && e.buttons !== 1) return; if (!S.pinceDessin) montrer(e); });
+  svg.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;   // clic droit et molette : on déplace le plan
+    if (!e.isPrimary || S.pinceDessin) { bas = null; return; }
+    e.preventDefault(); bas = { id: e.pointerId, x: e.clientX, y: e.clientY }; montrer(e);
+  });
+  svg.addEventListener('pointerup', e => {
+    if (!bas || e.pointerId !== bas.id) return;
+    const b = bas; bas = null;
+    if (Math.hypot(e.clientX - b.x, e.clientY - b.y) > 14) return;   // un glissé n'est pas un clic : on ne pose rien
+    const pts = S.mursPts || [], T = CQ.tolerances(vue()), c = pointDeMur(pt(e), pts, d, R, k, T);
+    if (c.ferme) { fermerMurs(d, R); return; }
+    if (pts.length && CQ.dist(pts[pts.length - 1], c.p) < 0.04) return;   // le même point deux fois
+    S.mursPts = [...pts, c.p]; S.croquisInfo = null; redessiner();
+  });
+  svg.addEventListener('dblclick', e => { e.preventDefault(); if ((S.mursPts || []).length >= 3) fermerMurs(d, R); });
+  svg.addEventListener('pointercancel', () => { bas = null; });
+}
+
 function brancherCroquis(svg, d, R) {
+  if (S.croquisOutil === 'murs') return brancherMurs(svg, d, R);
   const pt = e => { const m = svg.getScreenCTM(); if (!m) return [0, 0]; const q = svg.createSVGPoint(); q.x = e.clientX; q.y = e.clientY; const r = q.matrixTransform(m.inverse()); return [r.x, r.y]; };
   const vue = () => (svg.viewBox.baseVal.width || 14) / ((S.dessinZoom && S.dessinZoom.s) || 1);   // largeur visible, en mètres
   const trait = svg.querySelector('#traitCroquis'), k = etageDessin();
@@ -2471,7 +2586,7 @@ function brancherCroquis(svg, d, R) {
       if (!g.bouge && Math.hypot(e.clientX - g.ecran[0], e.clientY - g.ecran[1]) < 4) return;
       g.bouge = true;
       const T = CQ.tolerances(vue()), autres = polysEtage(d, R, k).filter(q => q.id !== g.piece).map(q => q.poly);
-      const np = CQ.deplacerSommet(g.poly, g.i, pt(e), { autres: aimantDessin() ? autres : [], seuil: aimantDessin() ? T.aimant : 0, minMur: T.murMini });
+      const np = CQ.deplacerSommet(g.poly, g.i, pt(e), { autres: aimantDessin() ? autres : [], reperes: aimantDessin() ? reperesDuDessous(d, R, k) : [], seuil: aimantDessin() ? T.aimant : 0, minMur: T.murMini });
       g.ok = !!np && !autres.some(q => CQ.chevauche(np, q));
       if (g.ok) g.courant = np;
       const forme = svg.querySelector('[data-piece-forme="' + g.piece + '"]');
@@ -2646,6 +2761,14 @@ function appliquerRecul(svg, r) {
   const w = b[2] * r, hh = b[3] * r, pan = S.dessinPan || { x: 0, y: 0 };
   svg.setAttribute('viewBox', [b[0] + b[2] / 2 - w / 2 + pan.x, b[1] + b[3] / 2 - hh / 2 + pan.y, w, hh].join(' '));
 }
+// « Mur par mur » : Entrée ferme la pièce, Retour arrière ou Échap retire le dernier point (avant les autres touches du dessin)
+document.addEventListener('keydown', e => {
+  if (S.ecran !== 'dessin' || !S.croquis || S.croquisOutil !== 'murs') return;
+  const t = e.target; if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+  if (document.querySelector('.voileConfirm')) return;
+  if (e.key === 'Enter' && (S.mursPts || []).length >= 3) { e.preventDefault(); e.stopImmediatePropagation(); const d = dessinCourant(); fermerMurs(d, DR.releveDepuisDessin(d.pieces, { hauteur: d.hauteur, etages: d.etages, ouvertures: d.ouvertures, symboles: d.symboles, toiture: d.toiture })); }
+  else if ((e.key === 'Backspace' || e.key === 'Escape') && (S.mursPts || []).length) { e.preventDefault(); e.stopImmediatePropagation(); retirerDernierPointMur(); }
+});
 // PC : Ctrl+Z annule, Ctrl+Maj+Z (ou Ctrl+Y) rétablit, comme dans un logiciel de dessin (partout dans le dessin, hors champ de saisie)
 document.addEventListener('keydown', e => {
   if (S.ecran !== 'dessin') return;
@@ -2739,16 +2862,20 @@ const DRnb = v => { const n = typeof v === 'number' ? v : parseFloat(String(v ??
 const COTES_OUV = [['haut', '↑ Mur du haut'], ['droite', '→ Mur de droite'], ['bas', '↓ Mur du bas'], ['gauche', '← Mur de gauche']];
 
 /* la barre du mode « ✏️ Croquis », sous l'aperçu : outils, annuler / rétablir, échelle, fin */
-function barreCroquis(d) {
+function barreCroquis(d, R) {
   const H = histoDessin(), outil = (id, lib) => h('button', { class: 'puce grand' + (S.croquisOutil === id ? ' on' : ''), type: 'button', id: 'outilCroquis-' + id, 'aria-pressed': String(S.croquisOutil === id),
-    onclick: () => { S.croquisOutil = id; infoCroquis(); redessiner(); } }, lib);
+    onclick: () => { S.croquisOutil = id; S.mursPts = []; S.mursCurseur = null; infoCroquis(); redessiner(); } }, lib);
   return h('div', { class: 'barreCroquis', id: 'barreCroquis' },
-    h('p', { class: 'mut petit', style: 'margin:6px 0', id: 'aideCroquis' }, S.croquisOutil === 'gomme'
+    h('p', { class: 'mut petit', style: 'margin:6px 0', id: 'aideCroquis' }, S.croquisOutil === 'murs'
+      ? 'Cliquez chaque angle de la pièce : les murs sont droits et d’équerre (le carré vert le confirme). Cliquez sur le point vert de départ, ou double-cliquez, ou Entrée, pour fermer ; Retour arrière retire le dernier point.'
+      : S.croquisOutil === 'gomme'
       ? 'Glissez sur une pièce (son mur) ou sur une porte ou une fenêtre pour l’effacer.'
       : S.croquisOutil === 'modifier'
         ? 'Touchez une pièce : ses sommets apparaissent. Glissez un sommet pour changer la forme (les angles droits sont gardés). Touchez une cote pour la corriger.'
         : 'Tracez une pièce au doigt, en revenant à votre point de départ. Un petit trait le long d’un mur : porte ou fenêtre. Un toucher sélectionne une pièce.'),
-    h('div', { class: 'puces' }, outil('tracer', '✏️ Tracer'), outil('modifier', '✋ Modifier'), outil('gomme', '🧽 Gomme'),
+    h('div', { class: 'puces' }, outil('murs', '📐 Mur par mur'), outil('tracer', '✏️ Main levée'), outil('modifier', '✋ Modifier'), outil('gomme', '🧽 Gomme'),
+      S.croquisOutil === 'murs' ? [h('button', { class: 'puce grand', type: 'button', id: 'fermerMurs', disabled: (S.mursPts || []).length < 3, onclick: () => fermerMurs(d, R) }, '✓ Fermer la pièce'),
+        h('button', { class: 'puce grand', type: 'button', id: 'dernierPointMur', disabled: !(S.mursPts || []).length, onclick: retirerDernierPointMur }, '⌫ Dernier point')] : null,
       h('button', { class: 'puce grand', type: 'button', id: 'annulerDessin', title: 'Annuler (Ctrl+Z)', disabled: !H.pile.length, onclick: annulerDessin }, '↶ Annuler'),
       h('button', { class: 'puce grand', type: 'button', id: 'retablirDessin', title: 'Rétablir (Ctrl+Maj+Z)', disabled: !H.refaire.length, onclick: retablirDessin }, '↷ Rétablir'),
       d.croquisEchelle === false && !S.echelleMur ? h('button', { class: 'puce grand', type: 'button', id: 'fixerEchelle', onclick: () => {
@@ -2801,7 +2928,7 @@ function ecranDessin() {
   const v = visite();
   if (!v) { S.ecran = 'accueil'; return ecranAccueil(); }
   // en arrivant sur l'écran (et non à chaque redessin), le croquis repart de zéro : jamais un mode resté actif d'une visite à l'autre
-  if (S.dernierEcran !== 'dessin') { S.murChoisi = null; S.dessinZoom = null; S.dessinRecul = 1; S.dessinPan = null; S.croquis = false; S.croquisOutil = 'tracer'; S.croquisInfo = null; S.ouvNouvelle = null; S.ouvEdit = null; S.echelleMur = null; }
+  if (S.dernierEcran !== 'dessin') { S.murChoisi = null; S.dessinZoom = null; S.dessinRecul = 1; S.dessinPan = null; S.croquis = false; S.croquisOutil = outilCroquisParDefaut(); S.mursPts = []; S.croquisInfo = null; S.ouvNouvelle = null; S.ouvEdit = null; S.echelleMur = null; }
   const d = dessinCourant(), R = DR.releveDepuisDessin(d.pieces, { hauteur: d.hauteur, etages: d.etages, ouvertures: d.ouvertures, symboles: d.symboles, toiture: d.toiture });
   const noms = DR.nomsEtages(d.etages, d.pieces), k = Math.min(etageDessin(), noms.length - 1); S.dessinEtage = k;
   const retour = () => { S.ecran = 'visite'; S.message = null; S.dessinPlein = false; S.croquis = false; S.ouvNouvelle = null; S.echelleMur = null; dessiner(); window.scrollTo(0, 0); };
@@ -2839,7 +2966,7 @@ function ecranDessin() {
         R.erreurs.length ? h('div', { class: 'message err', style: 'flex:1 1 100%;margin:0', id: 'erreursDessin' }, 'À corriger d’abord : ' + R.erreurs.join(' ')) : null) : null,
       // à gauche le plan (collé en haut de l'écran), à droite ce que l'on règle : on voit toujours ce que l'on modifie
       h('div', { class: 'dessinDeux' }, h('div', { class: 'colPlanDessin' },
-      h('div', { class: 'puces etagesDessin' }, noms.map((nom, i) => h('button', { class: 'puce' + (i === k ? ' on' : ''), type: 'button', 'data-etage': i, onclick: () => { S.dessinEtage = i; S.dessinSel = null; S.dessinSym = null; redessiner(); } }, nom)),
+      h('div', { class: 'puces etagesDessin' }, noms.map((nom, i) => h('button', { class: 'puce' + (i === k ? ' on' : ''), type: 'button', 'data-etage': i, onclick: () => { S.dessinEtage = i; S.mursPts = []; S.dessinSel = null; S.dessinSym = null; redessiner(); } }, nom)),
         noms.length < 6 ? h('button', { class: 'puce', type: 'button', id: 'ajouterEtage', onclick: () => majDessin(x => { x.etages = [...noms, 'Étage ' + noms.length]; S.dessinEtage = noms.length; S.dessinSel = null; }) }, '＋ Étage') : null),
       h('div', { class: 'carte' + (S.dessinPlein ? ' dessinPlein' : ''), id: 'carteDessin', style: S.dessinPlein ? '' : 'padding:6px' }, cadreZoomDessin(apercuDessin(d, R)),
         // « ＋ Symbole » tout près du dessin : choisir, puis toucher l'endroit voulu
@@ -2874,7 +3001,7 @@ function ecranDessin() {
               // glisser le nom au doigt ou à la souris : un mode à activer, car sans lui glisser une pièce par son milieu (là où est son nom) la déplace
               h('button', { class: 'puce' + (S.nomGlisse ? ' on' : ''), type: 'button', id: 'glisserNom', 'aria-pressed': String(!!S.nomGlisse), onclick: () => { S.nomGlisse = !S.nomGlisse; redessiner(); } }, '✋ Glisser le nom')),
             h('div', { class: 'mut petit' }, S.nomGlisse ? 'Glissez le nom sur le plan ; la pièce ne bouge pas. Touchez « ✋ Glisser le nom » pour reprendre le déplacement de la pièce.' : 'Ou activez « ✋ Glisser le nom » pour le déplacer sur le plan.')); })(),
-        S.croquis ? barreCroquis(d) : null,
+        S.croquis ? barreCroquis(d, R) : null,
         S.choixOuverture && !S.poseOuverture ? h('div', { id: 'choixOuvertureIci', class: 'puces', style: 'margin-top:6px' }, DR.TYPES_OUVERTURE.map(t => h('button', { class: 'puce', type: 'button', 'data-poser-ouverture': t[0],
           onclick: () => { S.poseOuverture = t[0]; S.choixOuverture = false; S.message = null; S.retourDessin = null; redessiner(); garderPlanEnVue(); } }, ({ porte: '🚪 ', fenetre: '🪟 ', portefenetre: '🪟 ', passage: '↔ ' }[t[0]] || '') + t[1]))) : null,
         S.choixSymbole && !S.poseSymbole ? h('div', { id: 'choixSymboleIci', style: 'margin-top:4px' }, DR.FAMILLES_SYMBOLE.map(([f, nomF]) => h('div', {},

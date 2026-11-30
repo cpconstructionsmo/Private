@@ -131,6 +131,19 @@ export function redresser(poly, tolDeg = 15, coupe = 0) {
   return S;
 }
 
+/* les angles d'une pièce : combien sont droits (à 2° près) sur le total, pour dire « tous d'équerre » ou signaler un mur de biais */
+export function anglesDroits(poly, tolDeg = 2) {
+  const n = poly.length; let droits = 0;
+  for (let i = 0; i < n; i++) {
+    const a = poly[(i + n - 1) % n], b = poly[i], c = poly[(i + 1) % n];
+    const u = [a[0] - b[0], a[1] - b[1]], v = [c[0] - b[0], c[1] - b[1]], lu = Math.hypot(u[0], u[1]), lv = Math.hypot(v[0], v[1]);
+    if (!lu || !lv) continue;
+    const ang = Math.acos(Math.max(-1, Math.min(1, (u[0] * v[0] + u[1] * v[1]) / (lu * lv)))) * 180 / Math.PI;
+    if (Math.abs(ang - 90) <= tolDeg) droits++;
+  }
+  return { droits, total: n };
+}
+
 /* ---------- la validité ---------- */
 
 function croisement(a, b, c, d) {   // les segments [ab] et [cd] se croisent franchement (pas un simple contact)
@@ -223,13 +236,13 @@ export function changerLongueurMur(poly, i, nouvelle) {
 
 /* un sommet glissé : les murs verticaux / horizontaux qui s'y croisent le suivent (angles droits gardés) ;
    null si la forme devient impossible (murs qui se croisent, mur trop court) */
-export function deplacerSommet(poly, i, p, { autres = [], seuil = 0, minMur = 0.1 } = {}) {
+export function deplacerSommet(poly, i, p, { autres = [], seuil = 0, minMur = 0.1, reperes = [] } = {}) {
   const n = poly.length, P = poly.map(q => [q[0], q[1]]);
   const E = murs(poly, 3), avant = E[(i + n - 1) % n], apres = E[i];
   let nx = p[0], ny = p[1];
   if (seuil > 0) {   // aimant : sur la ligne d'un mur voisin, ou sur un sommet voisin
     const xs = [], ys = [];
-    autres.forEach(q => { murs(q, 3).forEach(m => { if (m.classe === 'V') xs.push(m.a[0]); else if (m.classe === 'H') ys.push(m.a[1]); }); });
+    [...autres, ...reperes].forEach(q => { murs(q, 3).forEach(m => { if (m.classe === 'V') xs.push(m.a[0]); else if (m.classe === 'H') ys.push(m.a[1]); }); });
     const pp = (v, L) => { let b = null, d = seuil; L.forEach(l => { const e = Math.abs(l - v); if (e <= d) { d = e; b = l; } }); return b; };
     const ax = pp(nx, xs), ay = pp(ny, ys); if (ax != null) nx = ax; if (ay != null) ny = ay;
   }
@@ -309,7 +322,7 @@ export function tolerances(vue) {
 /* Un tracé à main levée → une pièce aux murs droits.
    `autres` : les polygones des pièces déjà posées (même étage) : la nouvelle s'y aimante et ne les chevauche pas.
    Retourne { poly } ou { erreur, raison } (raison : 'ouvert' | 'petit' | 'forme' | 'chevauche', et `avec` = polygone gêné) */
-export function pieceDepuisTrace(trace, { vue, autres = [], aimant = true }) {
+export function pieceDepuisTrace(trace, { vue, autres = [], aimant = true, reperes = [] }) {
   const T = tolerances(vue), t = epurer(trace);
   if (t.length < 4) return { erreur: 'Tracé trop court.', raison: 'petit' };
   const tol = Math.max(T.simplif, 0.03 * diagonale(t));
@@ -325,7 +338,8 @@ export function pieceDepuisTrace(trace, { vue, autres = [], aimant = true }) {
   P = redresser(P, 15, coupe);
   P = nettoyer(P, T.murMini, T.murMini * 0.5);
   if (!P) return { erreur: 'Forme trop petite.', raison: 'petit' };
-  if (autres.length && aimant) P = nettoyer(aimanter(P, autres, T.aimant), T.murMini, T.murMini * 0.5);
+  // l'aimant colle aux pièces du même étage ET aux murs de l'étage du dessous (« reperes ») ; seules les pièces du même étage gênent
+  if ((autres.length || reperes.length) && aimant) P = nettoyer(aimanter(P, [...autres, ...reperes], T.aimant), T.murMini, T.murMini * 0.5);
   if (!P || P.length < 3) return { erreur: 'Forme trop petite.', raison: 'petit' };
   if (!estSimple(P)) return { erreur: 'Les murs se croisent : retracez la pièce sans repasser sur vos traits.', raison: 'forme' };
   if (aire(P) < 4 * T.murMini * T.murMini) return { erreur: 'Forme trop petite.', raison: 'petit' };
