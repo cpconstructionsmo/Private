@@ -1,0 +1,31 @@
+@import "@fontsource/lato/300.css";
+@import "@fontsource/lato/400.css";
+@import "@fontsource/lato/700.css";
+@import "@fontsource/lato/900.css";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html { scroll-behavior: smooth; }
+  body { @apply bg-white font-sans text-base text-encre antialiased; }
+  :focus-visible { @apply outline outline-2 outline-offset-2 outline-primaire; }
+}
+
+@layer components {
+  /* Quadrillage discret du héros (technique « plan »). */
+  .hero-fond {
+    background-color: #0f2a33;
+    background-image:
+      linear-gradient(115deg, rgba(16,40,48,.96) 0%, rgba(14,50,58,.92) 60%, rgba(14,56,62,.92) 100%),
+      linear-gradient(rgba(255,255,255,.05) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255,255,255,.05) 1px, transparent 1px);
+    background-size: auto, 44px 44px, 44px 44px;
+  }
+  /* Emplacement de visuel : rayures légères à la place des vraies images. */
+  .visuel-vide {
+    background-color: #fff;
+    background-image: repeating-linear-gradient(135deg, rgba(0,173,165,.10) 0 12px, rgba(0,173,165,.04) 12px 24px);
+  }
+}
