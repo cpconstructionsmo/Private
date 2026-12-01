@@ -276,6 +276,12 @@ qu'on ait à les redire.
   (PDF) part au client ou à l'entreprise pour signature (« Envoyer à
   l'entreprise pour signature », `ouvrirMailAvenant(av,'entreprise')`,
   envoi gardé aussitôt en `av.entrepriseEnvoi`). Tests : `t_lot_mails.js`.
+  Le montant du marché ne suit l'avenant qu'une fois signé, d'un clic
+  (« Ajouter … » / « Déduire … du budget client et du marché ») ; avant,
+  la liste des lots le dit sous le montant (`avenantsNonReportes`), et une
+  ligne au libellé de moins-value laissée en « + Ajout » est signalée
+  (`AV_LIBELLE_MOINS`, « Passer en − Suppression »). Tests :
+  `t_avenant_moins_value.js`.
 - **Envoi des mails (Gmail)** : `gmailEnvoyer` passe par l'adresse ordinaire
   jusqu'à 3,5 Mo de message (`GMAIL_ENVOI_SIMPLE_MAX` ; Google y refuse
   plus de 5 Mo, et le base64 grossit d'un tiers), au-delà par
