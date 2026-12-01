@@ -1464,6 +1464,13 @@ const dessinGardeDe = (v, cle) => {
   return x;
 };
 const surfacePiece = p => p.poly && p.poly.length >= 3 ? CQ.aire(p.poly) : (DRnb(p.longueur) || 0) * (DRnb(p.largeur) || 0);
+/* plusieurs niveaux (RDC, étage…) : un plan ne montre qu'un niveau à la fois, ces boutons choisissent lequel (le niveau du dessous reste en pointillés) */
+const puceNiveaux = d => {
+  const noms = DR.nomsEtages(d.etages, d.pieces); if (noms.length < 2) return null;
+  const k = Math.min(etageDessin(), noms.length - 1);
+  return h('div', { class: 'puces niveauxPlan', id: 'niveauxPlan', style: 'margin:8px 0' }, h('span', { class: 'mut petit', style: 'align-self:center' }, 'Niveau affiché :'),
+    noms.map((nom, i) => h('button', { class: 'puce' + (i === k ? ' on' : ''), type: 'button', 'data-niveau-plan': i, 'aria-pressed': String(i === k), onclick: () => { S.dessinEtage = i; redessiner(); } }, nom)));
+};
 const planStatique = (d, titre) => { const svg = apercuDessin(d, releveDe(d), { exporter: true }); svg.setAttribute('aria-label', titre); return svg; };
 /* ouvrir le dessin (l'éditeur complet) sur l'avant ou sur l'après */
 function ouvrirDessinPlan(apres, { sel = null, preset = null, message = null, poser = null } = {}) {
@@ -1503,7 +1510,7 @@ function guidePlan(v) {
         : h('button', { class: 'gros plein', type: 'button', id: 'toutEstBon', onclick: () => aller(3) }, '✔ Tout est bon, voir l’avant travaux')];
   } else if (e === 3) {
     centre = [h('h2', {}, '3. Avant travaux'), h('p', { class: 'mut' }, 'L’existant, tel qu’il est aujourd’hui. Ce plan ne change plus quand vous faites l’après.'),
-      planStatique(avant, 'Plan avant travaux'),
+      puceNiveaux(avant), planStatique(avant, 'Plan avant travaux'),
       h('div', { class: 'rang', style: 'margin-top:12px;gap:8px;flex-wrap:wrap' },
         h('button', { class: 'gros', type: 'button', id: 'retoucherAvant', style: 'flex:1 1 200px;margin:0', onclick: () => ouvrirDessinPlan(false) }, '✏ Retoucher l’avant'),
         h('button', { class: 'gros plein', type: 'button', id: 'dupliquerApres', style: 'flex:2 1 260px;margin:0', onclick: async () => {
@@ -1515,6 +1522,7 @@ function guidePlan(v) {
     const vue = S.vuePlan || 'apres';
     centre = [h('h2', {}, '4. Après travaux'), h('p', { class: 'mut' }, 'Une copie de l’avant, que vous modifiez. L’avant reste intact.'),
       h('div', { class: 'bascule' }, [['avant', 'Avant travaux', 'av'], ['apres', 'Après travaux', 'ap'], ['cote', 'Côte à côte', 'co']].map(([k, lib, cl]) => h('button', { type: 'button', class: cl, 'data-vue-plan': k, 'aria-pressed': String(vue === k), onclick: () => { S.vuePlan = k; redessiner(); } }, lib))),
+      puceNiveaux(apresD),
       vue === 'cote' ? h('div', { class: 'deuxPlans' }, h('div', {}, h('b', {}, 'Avant'), planStatique(avant, 'Plan avant travaux')), h('div', {}, h('b', {}, 'Après'), planStatique(apresD, 'Plan après travaux')))
         : planStatique(vue === 'avant' ? avant : apresD, vue === 'avant' ? 'Plan avant travaux' : 'Plan après travaux'),
       vue === 'avant' ? h('p', { class: 'mut petit' }, 'Vous regardez l’avant : il ne se modifie pas ici. Choisissez « Après travaux » pour modifier.') : null,
@@ -1810,7 +1818,7 @@ function ecranAnnoter() {
   const cle = S.annotCle || null, a = lireAnnot(v, cle);
   if (!a.fondId || !v.photos[a.fondId]) { S.ecran = 'visite'; return ecranVisite(); }
   const st = S.annot || (S.annot = { outil: 'trait', couleur: AN.COULEURS[0][0] });
-  if (!st.taille) st.taille = 'm'; if (!st.police) st.police = 'normal'; if (!st.symbole) st.symbole = 'fenetre';
+  if (!st.taille) st.taille = 'm'; if (!st.police) st.police = 'normal'; if (!st.symbole) st.symbole = 'fenetre'; if (!st.formeFleche) st.formeFleche = 'droite'; if (!st.grosFleche) st.grosFleche = 1;
   let elements = a.elements.slice(), img = null, enCours = null;
   const cv = h('canvas', { class: 'toileAnnot', id: 'toileAnnot', 'aria-label': 'Plan à annoter' });
   /* le zoom de la toile : deux doigts pour pincer et se déplacer, ou les boutons ; un doigt dessine */
@@ -1825,11 +1833,14 @@ function ecranAnnoter() {
   const peindre = () => { if (!img) return; const c = cv.getContext('2d'), L = liste(); c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height); c.drawImage(img, 0, 0, cv.width, cv.height); AN.rendre(c, cv.width, cv.height, L);
     // l'élément choisi : un cadre en pointillés (à l'écran seulement, jamais dans l'image exportée)
     if (sel != null && L[sel]) { const b = AN.cadreElement(c, cv.width, cv.height, L[sel]); c.save(); c.strokeStyle = '#1F6FEB'; c.lineWidth = Math.max(2, cv.width * 0.002); c.setLineDash([8, 6]); c.strokeRect(b.x, b.y, b.w, b.h); c.restore(); } };
-  const garder = () => changer(w => ecrireAnnot(w, cle, { ...lireAnnot(w, cle), elements }));
+  let largeurPlanM = a.echelle || null;   // largeur du plan en mètres (saisie une fois) : donne la taille réelle des symboles
+  const garder = () => changer(w => ecrireAnnot(w, cle, { ...lireAnnot(w, cle), elements, echelle: largeurPlanM || undefined }));
   const pos = e => { const r = cv.getBoundingClientRect(); return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))]; };
   blobPhoto(v.photos[a.fondId]).then(imageDepuisBlob).then(i => { img = i; cv.width = Math.min(2000, i.naturalWidth); cv.height = Math.round(i.naturalHeight * cv.width / i.naturalWidth); peindre(); })
     .catch(() => montrerMessage('err', 'L’image du plan n’est pas lisible sur cet appareil.'));
-  let depart = null, glisse = null;
+  let depart = null, glisse = null, pan = null;
+  cadre.addEventListener('wheel', e => { if (!img) return; e.preventDefault(); const c = centreCadre(e); zoom = zoomerToile(zoom, e.deltaY < 0 ? 1.15 : 1 / 1.15, c[0], c[1]); appliquerZoom(); }, { passive: false });
+  cv.addEventListener('contextmenu', e => e.preventDefault());
   cv.addEventListener('pointerdown', e => { if (!img) return; e.preventDefault(); cv.setPointerCapture(e.pointerId);
     doigts.set(e.pointerId, centreCadre(e));
     if (doigts.size === 2) {
@@ -1840,6 +1851,8 @@ function ecranAnnoter() {
       return;
     }
     if (ignorer || doigts.size > 2) return;
+    // déplacer tout le plan : l'outil 🖐 Plan (souris ou doigt), le bouton du milieu ou droit, ou Alt + souris
+    if (st.outil === 'main' || e.button === 1 || e.button === 2 || (e.pointerType === 'mouse' && e.altKey)) { pan = { d: centreCadre(e), zoom: { ...zoom } }; cv.style.cursor = 'grabbing'; return; }
     depart = pos(e); glisse = null;
     if (st.outil === 'texte' || st.outil === 'symbole' || st.outil === 'deplacer') {
       // appuyer sur un élément et tirer le déplace ; un simple toucher le reprend (texte : modifier) ou le choisit (taille, couleur, pivoter, supprimer)
@@ -1848,9 +1861,10 @@ function ecranAnnoter() {
       if (i >= 0) glisse = { i, d: depart, orig: elements[i], bouge: false };
       if (st.outil !== 'texte') { sel = i >= 0 ? i : null; majBarreSel(); peindre(); }
     }
-    enCours = st.outil === 'trait' ? { type: 'trait', c: st.couleur, p: [depart] } : st.outil === 'fleche' ? { type: 'fleche', c: st.couleur, a: depart, b: depart } : null; });
+    enCours = st.outil === 'trait' ? { type: 'trait', c: st.couleur, p: [depart] } : st.outil === 'fleche' ? { type: 'fleche', c: st.couleur, a: depart, b: depart, f: st.formeFleche, g: st.grosFleche } : null; });
   cv.addEventListener('pointermove', e => {
     if (doigts.has(e.pointerId)) doigts.set(e.pointerId, centreCadre(e));
+    if (pan) { e.preventDefault(); const m = centreCadre(e); zoom = { s: pan.zoom.s, x: pan.zoom.x + m[0] - pan.d[0], y: pan.zoom.y + m[1] - pan.d[1] }; appliquerZoom(); return; }
     if (pince && doigts.size >= 2) {
       const P = [...doigts.values()], d = Math.hypot(P[1][0] - P[0][0], P[1][1] - P[0][1]), m = [(P[0][0] + P[1][0]) / 2, (P[0][1] + P[1][1]) / 2];
       const z = zoomerToile(pince.zoom, d / pince.d, pince.m[0], pince.m[1]);
@@ -1866,6 +1880,7 @@ function ecranAnnoter() {
   const lacher = () => { if (doigts.size < 2) pince = null; if (!doigts.size) ignorer = false; };
   cv.addEventListener('pointerup', async e => {
     doigts.delete(e.pointerId); lacher();
+    if (pan) { pan = null; cv.style.cursor = st.outil === 'main' ? 'grab' : ''; return; }
     if (!depart) return; const q = pos(e), d = depart; depart = null;
     if (glisse && glisse.bouge) { glisse = null; enCours = null; majBarreSel(); peindre(); await garder(); return; }
     const touche = glisse; glisse = null;
@@ -1948,14 +1963,33 @@ function ecranAnnoter() {
     document.querySelectorAll('[data-couleur]').forEach(x => { const on = x.dataset.couleur === st.couleur; x.classList.toggle('on', on); x.setAttribute('aria-pressed', String(on)); });
     aideOutil.textContent = st.outil === 'texte' ? 'Touchez le plan à l’endroit du texte. Touchez un texte pour le modifier, ou tirez-le pour le déplacer.' : st.outil === 'fleche' ? 'Tirez du départ vers la pointe.'
       : st.outil === 'symbole' ? 'Choisissez le symbole, puis touchez le plan à son emplacement. Tirez-le pour le placer, touchez-le pour le tourner ou le régler.'
-      : st.outil === 'deplacer' ? 'Touchez un élément pour le choisir, tirez-le pour le déplacer (texte, symbole, flèche, trait).' : 'Dessinez au doigt sur le plan.';
+      : st.outil === 'main' ? 'Tirez pour déplacer tout le plan (zoomez avec 🔍 ＋ ou la molette). Raccourci : bouton du milieu ou droit, ou Alt + souris.' : st.outil === 'deplacer' ? 'Touchez un élément pour le choisir, tirez-le pour le déplacer (texte, symbole, flèche, trait).' : 'Dessinez au doigt sur le plan.';
+    cv.style.cursor = st.outil === 'main' ? 'grab' : '';
     paletteSymboles.hidden = st.outil !== 'symbole';
+    paletteFleches.hidden = st.outil !== 'fleche';
     if (st.outil !== 'symbole' && st.outil !== 'deplacer' && sel != null) { sel = null; majBarreSel(); peindre(); }
   };
   /* l'élément choisi (outil ✋ Déplacer, ou symbole posé) : sa couleur, sa taille, son quart de tour, sa suppression */
   const barreSel = h('div', { class: 'carte barreSel', id: 'barreSel', hidden: true });
   const majSel = async f => { if (sel == null || !elements[sel]) return; const el = AN.nettoyer({ elements: [f(elements[sel])] }).elements[0]; if (!el) return; elements[sel] = el; peindre(); majBarreSel(); await garder(); };
-  const echelle = r => majSel(e => e.type === 'texte' ? { ...e, pt: Math.min(AN.TEXTE_PT[1], Math.max(AN.TEXTE_PT[0], ptDe(e) * r)) } : e.type === 'symbole' ? { ...e, k: Math.min(160, Math.max(10, (e.k || 36) * r)) } : e);
+  const echelle = r => majSel(e => e.type === 'texte' ? { ...e, pt: Math.min(AN.TEXTE_PT[1], Math.max(AN.TEXTE_PT[0], ptDe(e) * r)) } : e.type === 'symbole' ? { ...e, k: Math.min(400, Math.max(10, (e.k || 36) * r)) } : e.type === 'fleche' ? { ...e, g: Math.min(AN.GROSSEUR_FLECHE[1], Math.max(AN.GROSSEUR_FLECHE[0], (e.g || 1) * r)) } : e);
+  /* la taille réelle d'un symbole, en cm : la largeur du plan (de bord à bord, en m) se dit une fois, puis chaque symbole se règle au centimètre */
+  const tailleReelle = e => {
+    const champ = (id, val, aide) => h('input', { class: 'in', id, type: 'number', inputmode: 'decimal', step: 'any', min: '0', value: val == null ? '' : String(val), 'aria-label': aide, style: 'width:110px' });
+    if (!largeurPlanM) {
+      const m = champ('largeurPlan', '', 'Largeur du plan en mètres');
+      return h('div', { class: 'tailleReelle', style: 'margin-top:8px' }, h('div', { class: 'mut petit' }, 'Pour régler la taille réelle : quelle est la largeur de ce plan, de bord à bord ? (lisez-la sur les cotes)'),
+        h('div', { class: 'rang', style: 'gap:8px;align-items:center;margin-top:4px' }, m, h('span', {}, 'm'),
+          h('button', { class: 'puce', type: 'button', id: 'validerLargeurPlan', onclick: async () => { const x = parseFloat(String(m.value).replace(',', '.')); if (!(x >= 1 && x <= 200)) return montrerMessage('att', 'Indiquez une largeur entre 1 et 200 m.'); largeurPlanM = x; majBarreSel(); await garder(); } }, 'OK')));
+    }
+    const cm = champ('tailleCm', AN.largeurCm(e.k || 36, largeurPlanM), 'Largeur réelle en centimètres');
+    const appliquer = () => { const x = parseFloat(String(cm.value).replace(',', '.')); if (!(x > 0)) return; majSel(z => ({ ...z, k: AN.kDepuisCm(x, largeurPlanM) })); };
+    return h('div', { class: 'tailleReelle', style: 'margin-top:8px' },
+      h('div', { class: 'rang', style: 'gap:8px;align-items:center;flex-wrap:wrap' }, h('b', {}, 'Largeur réelle'), cm, h('span', {}, 'cm'),
+        h('button', { class: 'puce', type: 'button', id: 'appliquerTaille', onclick: appliquer }, 'Appliquer'),
+        h('button', { class: 'lienRetour', type: 'button', id: 'changerLargeurPlan', onclick: async () => { largeurPlanM = null; majBarreSel(); await garder(); } }, 'Plan : ' + String(largeurPlanM).replace('.', ',') + ' m · changer')),
+      h('div', { class: 'mut petit', style: 'margin-top:4px' }, 'Approximatif : la taille suit l’échelle du plan.'));
+  };
   function majBarreSel() {
     const e = sel != null ? elements[sel] : null; barreSel.hidden = !e; if (!e) return;
     const nom = { texte: 'Texte', symbole: (AN.SYMBOLES.find(([k]) => k === e.s) || [])[1] || 'Symbole', fleche: 'Flèche', trait: 'Trait' }[e.type];
@@ -1963,10 +1997,21 @@ function ecranAnnoter() {
       h('div', { class: 'puces', style: 'margin-top:6px' },
         e.type === 'texte' ? h('button', { class: 'puce', type: 'button', id: 'modifierSel', onclick: () => ouvrirPanneauTexte({ index: sel }) }, '✏️ Modifier le texte') : null,
         e.type === 'symbole' ? h('button', { class: 'puce', type: 'button', id: 'pivoterSel', onclick: () => majSel(x => ({ ...x, rot: ((x.rot || 0) + 90) % 360 })) }, '⟳ Tourner d’un quart') : null,
-        e.type === 'texte' || e.type === 'symbole' ? [h('button', { class: 'puce', type: 'button', id: 'moinsSel', onclick: () => echelle(1 / 1.2) }, '－ Plus petit'), h('button', { class: 'puce', type: 'button', id: 'plusSel', onclick: () => echelle(1.2) }, '＋ Plus grand')] : null,
+        e.type === 'texte' || e.type === 'symbole' || e.type === 'fleche' ? [h('button', { class: 'puce', type: 'button', id: 'moinsSel', onclick: () => echelle(1 / 1.2) }, '－ Plus petit'), h('button', { class: 'puce', type: 'button', id: 'plusSel', onclick: () => echelle(1.2) }, '＋ Plus grand')] : null,
         h('button', { class: 'puce', type: 'button', id: 'supprimerSel', onclick: async () => { elements.splice(sel, 1); sel = null; peindre(); majBarreSel(); await garder(); majCompte(); } }, '🗑 Supprimer')),
+      e.type === 'symbole' ? tailleReelle(e) : null,
+      e.type === 'fleche' ? h('div', { class: 'puces', style: 'margin-top:6px' }, AN.FORMES_FLECHE.map(([k, lib]) => h('button', { class: 'puce' + ((e.f || 'droite') === k ? ' on' : ''), type: 'button', 'data-forme-sel': k, onclick: () => majSel(x => ({ ...x, f: k })) }, lib))) : null,
       h('div', { class: 'puces', style: 'margin-top:6px' }, AN.COULEURS.map(([c, lib]) => h('button', { class: 'puce pastilleCouleur' + (e.c === c ? ' on' : ''), type: 'button', 'data-couleur-sel': c, 'aria-label': 'Couleur ' + lib, style: '--c:' + c, onclick: () => majSel(x => ({ ...x, c })) }, '●'))));
   }
+  /* avant de tracer une flèche : sa forme (droite, équerre, double pointe, courbe, cote) et sa grosseur, valables pour les suivantes */
+  const paletteFleches = h('div', { id: 'paletteFleches', class: 'puces' },
+    AN.FORMES_FLECHE.map(([k, lib]) => h('button', { class: 'puce' + (st.formeFleche === k ? ' on' : ''), type: 'button', 'data-forme-fleche': k, 'aria-pressed': String(st.formeFleche === k),
+      onclick: e => { st.formeFleche = k; e.currentTarget.parentNode.querySelectorAll('[data-forme-fleche]').forEach(b => { const on = b === e.currentTarget; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }); } }, lib)),
+    h('button', { class: 'puce', type: 'button', id: 'flecheFine', onclick: () => { st.grosFleche = Math.max(AN.GROSSEUR_FLECHE[0], Math.round(st.grosFleche / 1.25 * 10) / 10); majGrosFleche(); } }, '－ Plus fine'),
+    h('span', { class: 'mut petit', id: 'grosFleche' }),
+    h('button', { class: 'puce', type: 'button', id: 'flecheGrosse', onclick: () => { st.grosFleche = Math.min(AN.GROSSEUR_FLECHE[1], Math.round(st.grosFleche * 1.25 * 10) / 10); majGrosFleche(); } }, '＋ Plus grosse'));
+  const majGrosFleche = () => { const z = paletteFleches.querySelector('#grosFleche'); if (z) z.textContent = 'Grosseur ×' + String(st.grosFleche).replace('.', ','); };
+  majGrosFleche();
   const paletteSymboles = h('div', { class: 'puces', id: 'paletteSymboles' }, AN.SYMBOLES.map(([k, lib]) => h('button', { class: 'puce' + (st.symbole === k ? ' on' : ''), type: 'button', 'data-symbole': k,
     onclick: e => { st.symbole = k; e.currentTarget.parentNode.querySelectorAll('.puce').forEach(b => b.classList.toggle('on', b === e.currentTarget)); } }, lib)));
   marquer();
@@ -1983,6 +2028,7 @@ function ecranAnnoter() {
     const duo = document.getElementById('duoAvantApres'); if (duo) duo.dataset.vue = q; };
   const avant = h('section', { class: 'carte coteAvant', id: 'planAvant' },
     h('b', {}, 'Avant · plan actuel'), h('p', { class: 'mut petit', style: 'margin:2px 0 8px' }, 'Touchez-le pour l’agrandir.'),
+    M.valeur(v, 'dessin') ? h('button', { class: 'puce', type: 'button', id: 'modifierExistant', style: 'margin-bottom:8px', onclick: () => ouvrirDessinPlan(false) }, '✏ Modifier le plan actuel') : null,
     imagePhoto(v.photos[a.fondId], 'imageAvant'));
   return [
     h('header', { class: 'haut' }, h('button', { class: 'lienRetour', onclick: retour }, S.retourAnnot === 'dessin' ? '‹ Dessin' : S.retourAnnot === 'plan' ? '‹ Plan' : '‹ Visite'), h('span', { class: 'titre' }, 'Avant / après'), pastilleEtat()),
@@ -2005,6 +2051,7 @@ function ecranAnnoter() {
       panneauTexte,
       h('div', { class: 'carte cadreAnnot' }, cadre),
       // sous le plan, jamais au-dessus : la barre apparaît quand on choisit un élément, elle ne doit pas décaler le plan sous le doigt
+      paletteFleches,   // sous le plan, comme la barre de sélection : l'afficher ne décale pas le plan sous le doigt
       barreSel,
       h('div', { class: 'puces zoomAnnot' },
         h('button', { class: 'puce', type: 'button', id: 'zoomPlus', onclick: () => { zoom = zoomerToile(zoom, 1.5); appliquerZoom(); } }, '🔍 ＋'),
@@ -2373,9 +2420,11 @@ function apercuDessin(d, R, opts = {}) {
     const ty = DR.TYPES_SYMBOLE.find(z => z[0] === x.type); if (!ty) return;
     const l = DRnb(x.l) || ty[3], w = DRnb(x.w) || ty[4], sel = !opts.exporter && S.dessinSym === x.id;
     const g = el('g', { 'data-symbole': x.id, transform: 'translate(' + x.x + ' ' + x.y + ') rotate(' + (x.rot || 0) + ')', style: 'cursor:grab' });
-    g.append(el('rect', { x: -l / 2, y: -w / 2, width: l, height: w, fill: x.type === 'escalier' ? '#FFFFFF' : '#FFF8E7', stroke: sel ? '#C5563A' : '#4B5563', 'stroke-width': sel ? 0.08 : 0.04 }));
+    // une cloison est fine : une zone invisible plus large la rend facile à toucher, et elle se dessine pleine comme un mur
+    if (x.type === 'cloison') g.append(el('rect', { x: -l / 2, y: -Math.max(w, 0.4) / 2, width: l, height: Math.max(w, 0.4), fill: 'rgba(0,0,0,0)' }));
+    g.append(el('rect', { x: -l / 2, y: -w / 2, width: l, height: w, fill: x.type === 'escalier' ? '#FFFFFF' : x.type === 'cloison' ? '#6B7280' : '#FFF8E7', stroke: sel ? '#C5563A' : '#4B5563', 'stroke-width': sel ? 0.08 : 0.04 }));
     if (x.type === 'escalier') for (let n = 1; n < Math.round(l / 0.25); n++) g.append(el('line', { x1: -l / 2 + n * 0.25, y1: -w / 2, x2: -l / 2 + n * 0.25, y2: w / 2, stroke: '#4B5563', 'stroke-width': 0.02 }));
-    g.append(el('text', { x: 0, y: 0, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': Math.max(0.28, Math.min(0.55, Math.max(l, w) * 0.45)), transform: 'rotate(' + (-(x.rot || 0)) + ')' }, ty[2]));
+    if (x.type !== 'cloison') g.append(el('text', { x: 0, y: 0, 'text-anchor': 'middle', 'dominant-baseline': 'central', 'font-size': Math.max(0.28, Math.min(0.55, Math.max(l, w) * 0.45)), transform: 'rotate(' + (-(x.rot || 0)) + ')' }, ty[2]));
     svg.append(g);
   });
   if (croquis) {
@@ -2506,6 +2555,23 @@ function deplacerPieceDessin(y, q, r, depl) {
   // les symboles posés dans la pièce la suivent (radiateurs, WC… d'une esquisse que l'on replace)
   const et = q.etage || 0, dans = sy => (sy.etage || 0) === et && sy.x > r.x0 && sy.x < r.x1 && sy.y > r.y0 && sy.y < r.y1;
   y.symboles.filter(dans).forEach(sy => { sy.x = Math.round((sy.x + depl[0]) * 100) / 100; sy.y = Math.round((sy.y + depl[1]) * 100) / 100; });
+}
+/* le rectangle de la pièce une fois son mur `cote` décalé de `ecart` m (seul ce mur bouge) ; null si la pièce devenait plus petite que 0,30 m */
+function rectMurDeplace(r, cote, ecart) {
+  const n = { ...r }, a = v => Math.round(v * 100) / 100;
+  if (cote === 'haut') n.y0 = a(r.y0 + ecart); else if (cote === 'bas') n.y1 = a(r.y1 + ecart); else if (cote === 'gauche') n.x0 = a(r.x0 + ecart); else n.x1 = a(r.x1 + ecart);
+  return n.x1 - n.x0 >= 0.3 && n.y1 - n.y0 >= 0.3 ? n : null;
+}
+/* la pièce prend le rectangle `nr` (un seul mur a bougé) : sa position est figée, ses voisines posées « contre » elle restent où elles sont,
+   et les portes et fenêtres des murs perpendiculaires gardent leur place sur le plan */
+function redimensionnerPieceDessin(y, q, r, nr, R) {
+  const a = v => Math.round(v * 100) / 100;
+  y.pieces.forEach(z => { if (z.id !== q.id && z.contre && z.contre.id === q.id) { const rz = R.rect.get(z.id); if (rz) { z.libre = { x: a(rz.x0), y: a(rz.y0) }; delete z.contre; } } });
+  q.libre = { x: nr.x0, y: nr.y0 }; q.longueur = a(nr.x1 - nr.x0); q.largeur = a(nr.y1 - nr.y0); delete q.contre;
+  y.ouvertures.forEach(o => { if (o.piece !== q.id) return;
+    const dy = r.y0 - nr.y0, dx = r.x0 - nr.x0;
+    if ((o.cote === 'gauche' || o.cote === 'droite') && dy) o.position = Math.max(0, a((+o.position || 0) + dy));
+    if ((o.cote === 'haut' || o.cote === 'bas') && dx) o.position = Math.max(0, a((+o.position || 0) + dx)); });
 }
 function deplacerPieceCroquis(q, d, depl) {
   const [dx, dy] = depl, a = v => Math.round(v * 100) / 100;
@@ -2659,8 +2725,44 @@ function brancherMurs(svg, d, R) {
   svg.addEventListener('pointercancel', () => { bas = null; });
 }
 
+/* « ▬ Cloison » : un mur seul (pas une pièce fermée). Deux clics : départ, arrivée ; elle se met droite (horizontale ou verticale), ses bouts collent aux murs proches.
+   Elle est gardée comme un symbole « cloison » (longueur, épaisseur 10 cm) : visible dans le plan, dans la vue 3D, déplaçable et supprimable comme les autres. */
+function brancherCloison(svg, d, R) {
+  const pt = e => { const m = svg.getScreenCTM(); if (!m) return [0, 0]; const q = svg.createSVGPoint(); q.x = e.clientX; q.y = e.clientY; const r = q.matrixTransform(m.inverse()); return [r.x, r.y]; };
+  const vue = () => (svg.viewBox.baseVal.width || 14) / ((S.dessinZoom && S.dessinZoom.s) || 1), k = etageDessin();
+  const NS = 'http://www.w3.org/2000/svg', el = (n, a) => { const x = document.createElementNS(NS, n); Object.entries(a).forEach(([c, v]) => x.setAttribute(c, v)); return x; };
+  const rects = rectsEtage(d, R, k).map(o => o.r);
+  // l'aimant : les bords des pièces proches (à ~25 cm près, ou 2 % de la vue), sinon le pas de 5 cm
+  const coller = (p) => { const tol = Math.max(0.25, vue() * 0.02), xs = rects.flatMap(r => [r.x0, r.x1]), ys = rects.flatMap(r => [r.y0, r.y1]);
+    const proche = (v, L) => { const b = L.reduce((m, c) => Math.abs(c - v) < Math.abs(m - v) ? c : m, Infinity); return Math.abs(b - v) <= tol ? b : Math.round(v * 20) / 20; };
+    return [proche(p[0], xs), proche(p[1], ys)]; };
+  const droite = (a, p) => Math.abs(p[0] - a[0]) >= Math.abs(p[1] - a[1]) ? [p[0], a[1]] : [a[0], p[1]];
+  let trait = null;
+  const montrer = p => { if (!S.cloisonPt) return; const b = droite(S.cloisonPt, p);
+    if (!trait) { trait = el('line', { stroke: '#EA7A1A', 'stroke-width': 0.1, 'stroke-linecap': 'round', 'pointer-events': 'none', id: 'traitCloison' }); svg.append(trait); }
+    trait.setAttribute('x1', S.cloisonPt[0]); trait.setAttribute('y1', S.cloisonPt[1]); trait.setAttribute('x2', b[0]); trait.setAttribute('y2', b[1]); };
+  if (S.cloisonPt) { svg.append(el('circle', { cx: S.cloisonPt[0], cy: S.cloisonPt[1], r: 0.12, fill: '#EA7A1A', 'pointer-events': 'none', id: 'departCloison' })); }
+  let bas = null;
+  svg.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse' && e.button !== 0) return; if (!e.isPrimary || S.pinceDessin) { bas = null; return; } bas = { id: e.pointerId, x: e.clientX, y: e.clientY }; });
+  svg.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' || S.cloisonPt) montrer(coller(pt(e))); });
+  svg.addEventListener('pointerup', async e => {
+    if (!bas || e.pointerId !== bas.id) return; const b = bas; bas = null;
+    if (Math.hypot(e.clientX - b.x, e.clientY - b.y) > 14) return;   // un glissé déplace le plan, ce n'est pas un clic
+    const p = coller(pt(e));
+    if (!S.cloisonPt) { S.cloisonPt = p; S.croquisInfo = null; return redessiner(); }
+    const a = S.cloisonPt, f = droite(a, p), L = Math.round(Math.hypot(f[0] - a[0], f[1] - a[1]) * 100) / 100;
+    if (L < 0.3) { infoCroquis('err', 'Cloison trop courte : au moins 0,30 m. Cliquez plus loin, ou changez de départ avec Échap.'); return redessiner(); }
+    const horiz = Math.abs(f[0] - a[0]) >= Math.abs(f[1] - a[1]), id = M.nouvelId().slice(0, 8);
+    S.cloisonPt = null;
+    await majDessin(z => { z.symboles.push({ id, type: 'cloison', etage: k, x: Math.round((a[0] + f[0]) / 2 * 100) / 100, y: Math.round((a[1] + f[1]) / 2 * 100) / 100, rot: horiz ? 0 : 90, l: L, w: 0.1 }); });
+    infoCroquis('ok', 'Cloison de ' + String(L).replace('.', ',') + ' m posée. Cliquez pour en poser une autre, ou « Terminé ».');
+  });
+  svg.addEventListener('pointercancel', () => { bas = null; });
+}
+
 function brancherCroquis(svg, d, R) {
   if (S.croquisOutil === 'murs') return brancherMurs(svg, d, R);
+  if (S.croquisOutil === 'cloison') return brancherCloison(svg, d, R);
   const pt = e => { const m = svg.getScreenCTM(); if (!m) return [0, 0]; const q = svg.createSVGPoint(); q.x = e.clientX; q.y = e.clientY; const r = q.matrixTransform(m.inverse()); return [r.x, r.y]; };
   const vue = () => (svg.viewBox.baseVal.width || 14) / ((S.dessinZoom && S.dessinZoom.s) || 1);   // largeur visible, en mètres
   const trait = svg.querySelector('#traitCroquis'), k = etageDessin();
@@ -2765,18 +2867,27 @@ function barreAligner(d, R) {
     // la voisine dont ce mur est le plus proche (une pièce déjà alignée gagne : le bouton est alors coché)
     const ref = imposee || autres.slice().sort((a, b) => Math.abs(coord[c](R.rect.get(a.id)) - coord[c](r)) - Math.abs(coord[c](R.rect.get(b.id)) - coord[c](r)))[0];
     const ecart = coord[c](R.rect.get(ref.id)) - coord[c](r), vertical = c === 'haut' || c === 'bas';
-    return { c, lib, ref, ecart, depl: vertical ? [0, ecart] : [ecart, 0], fait: Math.abs(ecart) < 0.005 };
+    return { c, lib, ref, ecart, vertical, depl: vertical ? [0, ecart] : [ecart, 0], fait: Math.abs(ecart) < 0.005 };
   });
   const m = v => String(Math.abs(Math.round(v * 100) / 100)).replace('.', ',') + ' m';
+  // « Le mur seul » : le mur choisi va sur celui de la voisine, le mur d'en face reste, la pièce change de taille ; « Toute la pièce » : elle glisse sans changer de taille
+  const mode = p.poly ? 'piece' : (S.alignMode === 'piece' ? 'piece' : 'mur');
+  const dessinerMode = () => !p.poly ? h('div', { class: 'puces', style: 'margin:6px 0' }, [['mur', 'Le mur seul'], ['piece', 'Toute la pièce']].map(([k, lib]) => h('button', { class: 'puce' + (mode === k ? ' on' : ''), type: 'button', 'data-align-mode': k, 'aria-pressed': String(mode === k),
+    onclick: () => { S.alignMode = k; redessiner(); } }, lib))) : null;
   return h('div', { class: 'barreAligner', id: 'barreAligner' },
     h('div', { style: 'font-weight:700' }, 'Aligner un mur de « ' + p.nom + ' » sur celui d’une voisine'),
+    dessinerMode(),
     h('div', { class: 'ouvrAligner' }, lignes.map(l => h('button', { class: 'puce grand' + (l.fait ? ' on' : ''), type: 'button', 'data-aligner': l.c, 'aria-pressed': String(l.fait), 'data-ref': l.ref.id,
-      onclick: () => { if (l.fait) return; majDessin(y => { const q = y.pieces.find(z => z.id === p.id); if (q) deplacerPieceDessin(y, q, r, l.depl); S.dessinSel = p.id; }); } },
+      onclick: () => { if (l.fait) return;
+        if (mode === 'mur') { const nr = rectMurDeplace(r, l.c, l.vertical ? l.depl[1] : l.depl[0]);
+          if (!nr) { S.retourDessin = '⚠ Ce mur ne peut pas aller là : la pièce deviendrait trop petite (0,30 m au minimum).'; return redessiner(); }
+          return majDessin(y => { const q = y.pieces.find(z => z.id === p.id); if (q) redimensionnerPieceDessin(y, q, r, nr, R); S.dessinSel = p.id; }); }
+        majDessin(y => { const q = y.pieces.find(z => z.id === p.id); if (q) deplacerPieceDessin(y, q, r, l.depl); S.dessinSel = p.id; }); } },
       (l.fait ? '✓ ' : '') + l.lib + ' · sur « ' + l.ref.nom + ' »' + (l.fait ? ' (déjà aligné)' : ' (' + m(l.ecart) + ')')))),
     h('label', { class: 'mut petit', style: 'display:block;margin-top:6px' }, 'Voisine de référence :',
       h('select', { class: 'in', name: 'alignRef', style: 'margin-top:2px', onchange: e => { S.alignRef = e.target.value || null; redessiner(); } },
         h('option', { value: '' }, 'Automatique : le mur le plus proche'), autres.map(z => h('option', { value: z.id, selected: z.id === S.alignRef }, z.nom)))),
-    h('div', { class: 'mut petit', style: 'margin-top:4px' }, 'La pièce se décale (sans changer de taille) ; ses fenêtres et ses symboles la suivent. Retour possible avec ↶ Annuler.'));
+    h('div', { class: 'mut petit', style: 'margin-top:4px' }, mode === 'mur' ? 'Seul ce mur bouge : la pièce s’agrandit ou rétrécit, le mur d’en face reste en place. Retour possible avec ↶ Annuler.' : 'La pièce se décale (sans changer de taille) ; ses fenêtres et ses symboles la suivent. Retour possible avec ↶ Annuler.'));
 }
 /* le mur d'une pièce rectangulaire le plus proche de l'endroit touché, et la position le long de ce mur (m depuis le coin haut ou gauche) :
    un toucher sur la pièce propose d'y mettre une fenêtre ou une porte, sur ce mur, à cet endroit */
@@ -2808,6 +2919,12 @@ function barreMur(d, R) {
     h('div', { class: 'puces' }, [['haut', '↑ Haut'], ['droite', '→ Droite'], ['bas', '↓ Bas'], ['gauche', '← Gauche']].map(([c, lib]) => h('button', { class: 'puce' + (m.cote === c ? ' on' : ''), type: 'button', 'data-mur-cote': c,
       onclick: () => { S.murChoisi = centre(c); redessiner(); } }, lib))),
     h('div', { class: 'mut petit', style: 'margin-top:8px' }, '2. Quoi ?'),
+    // un mur à démolir en entier (entre deux pièces qui n'en feront qu'une) : un passage sur toute sa longueur, compté comme tel dans le plan et les quantités
+    h('div', { class: 'puces', style: 'margin-top:8px' }, h('button', { class: 'puce grand', type: 'button', id: 'supprimerMur', 'data-mur-supprimer': m.cote,
+      onclick: () => { const lat = m.cote === 'gauche' || m.cote === 'droite', L = Math.round((lat ? r.y1 - r.y0 : r.x1 - r.x0) * 100) / 100;
+        S.murChoisi = null; const nid = M.nouvelId().slice(0, 8); S.ouvSel = nid;
+        return majDessin(x => { x.ouvertures = x.ouvertures.filter(o => !(o.piece === p.id && o.cote === m.cote && (o.type === 'passage' && +o.position === 0 && Math.abs(+o.largeur - L) < 0.01)));
+          x.ouvertures.push({ id: nid, piece: p.id, type: 'passage', cote: m.cote, position: 0, largeur: L }); }); } }, '⛏ Supprimer tout ce mur')),
     h('div', { class: 'puces' }, DR.TYPES_OUVERTURE.map(ty => h('button', { class: 'puce grand', type: 'button', 'data-mur-ajout': ty[0], onclick: () => poser(ty) },
       ({ porte: '🚪 ', fenetre: '🪟 ', portefenetre: '▭ ', passage: '⤢ ' }[ty[0]] || '') + ty[1]))));
 }
@@ -2908,6 +3025,10 @@ function appliquerRecul(svg, r) {
   svg.setAttribute('viewBox', [b[0] + b[2] / 2 - w / 2 + pan.x, b[1] + b[3] / 2 - hh / 2 + pan.y, w, hh].join(' '));
 }
 // « Mur par mur » : Entrée ferme la pièce, Retour arrière ou Échap retire le dernier point (avant les autres touches du dessin)
+document.addEventListener('keydown', e => {
+  // « ▬ Cloison » : Échap abandonne le point de départ choisi
+  if (S.ecran === 'dessin' && S.croquis && S.croquisOutil === 'cloison' && S.cloisonPt && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); S.cloisonPt = null; redessiner(); }
+});
 document.addEventListener('keydown', e => {
   if (S.ecran !== 'dessin' || !S.croquis || S.croquisOutil !== 'murs') return;
   const t = e.target; if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
@@ -3010,18 +3131,21 @@ const COTES_OUV = [['haut', '↑ Mur du haut'], ['droite', '→ Mur de droite'],
 /* la barre du mode « ✏️ Croquis », sous l'aperçu : outils, annuler / rétablir, échelle, fin */
 function barreCroquis(d, R) {
   const H = histoDessin(), outil = (id, lib) => h('button', { class: 'puce grand' + (S.croquisOutil === id ? ' on' : ''), type: 'button', id: 'outilCroquis-' + id, 'aria-pressed': String(S.croquisOutil === id),
-    onclick: () => { S.croquisOutil = id; S.mursPts = []; S.mursCurseur = null; infoCroquis(); redessiner(); } }, lib);
+    onclick: () => { S.croquisOutil = id; S.mursPts = []; S.mursCurseur = null; S.cloisonPt = null; infoCroquis(); redessiner(); } }, lib);
   return h('div', { class: 'barreCroquis', id: 'barreCroquis' },
     h('p', { class: 'mut petit', style: 'margin:6px 0', id: 'aideCroquis' }, S.croquisOutil === 'murs'
-      ? 'Cliquez chaque angle de la pièce : les murs sont droits et d’équerre (le carré vert le confirme). Cliquez sur le point vert de départ, ou double-cliquez, ou Entrée, pour fermer ; Retour arrière retire le dernier point.'
+      ? 'Cliquez chaque angle de la pièce : les murs sont droits et d’équerre (le carré vert le confirme). Cliquez sur le point vert de départ, ou double-cliquez, ou Entrée, pour fermer ; Retour arrière ou Échap retire le dernier point ; « ✖ Abandonner ce tracé » efface tout le tracé. Pour un mur seul, pas une pièce : « ▬ Cloison ».'
+      : S.croquisOutil === 'cloison'
+      ? 'Cloison : cliquez le point de départ, puis le point d’arrivée (elle se met droite, horizontale ou verticale, et colle aux murs proches). Cliquez ensuite pour en poser une autre ; « Terminé » ou Échap pour arrêter.'
       : S.croquisOutil === 'gomme'
       ? 'Glissez sur une pièce (son mur) ou sur une porte ou une fenêtre pour l’effacer.'
       : S.croquisOutil === 'modifier'
         ? 'Touchez une pièce : ses sommets apparaissent. Glissez un sommet pour changer la forme (les angles droits sont gardés). Touchez une cote pour la corriger.'
         : 'Tracez une pièce au doigt, en revenant à votre point de départ. Un petit trait le long d’un mur : porte ou fenêtre. Un toucher sélectionne une pièce.'),
-    h('div', { class: 'puces' }, outil('murs', '📐 Mur par mur'), outil('tracer', '✏️ Main levée'), outil('modifier', '✋ Modifier'), outil('gomme', '🧽 Gomme'),
+    h('div', { class: 'puces' }, outil('murs', '📐 Mur par mur'), outil('cloison', '▬ Cloison'), outil('tracer', '✏️ Main levée'), outil('modifier', '✋ Modifier'), outil('gomme', '🧽 Gomme'),
       S.croquisOutil === 'murs' ? [h('button', { class: 'puce grand', type: 'button', id: 'fermerMurs', disabled: (S.mursPts || []).length < 3, onclick: () => fermerMurs(d, R) }, '✓ Fermer la pièce'),
-        h('button', { class: 'puce grand', type: 'button', id: 'dernierPointMur', disabled: !(S.mursPts || []).length, onclick: retirerDernierPointMur }, '⌫ Dernier point')] : null,
+        h('button', { class: 'puce grand', type: 'button', id: 'dernierPointMur', disabled: !(S.mursPts || []).length, onclick: retirerDernierPointMur }, '⌫ Dernier point'),
+        h('button', { class: 'puce grand', type: 'button', id: 'abandonnerMurs', disabled: !(S.mursPts || []).length, onclick: () => { S.mursPts = []; S.mursCurseur = null; infoCroquis(); redessiner(); } }, '✖ Abandonner ce tracé')] : null,
       h('button', { class: 'puce grand', type: 'button', id: 'annulerDessin', title: 'Annuler (Ctrl+Z)', disabled: !H.pile.length, onclick: annulerDessin }, '↶ Annuler'),
       h('button', { class: 'puce grand', type: 'button', id: 'retablirDessin', title: 'Rétablir (Ctrl+Maj+Z)', disabled: !H.refaire.length, onclick: retablirDessin }, '↷ Rétablir'),
       d.croquisEchelle === false && !S.echelleMur ? h('button', { class: 'puce grand', type: 'button', id: 'fixerEchelle', onclick: () => {
@@ -3176,6 +3300,10 @@ function ecranDessin() {
         h('div', { class: 'rang', style: 'justify-content:space-between' }, h('b', {}, tySel[2] + ' ' + tySel[1]),
           h('button', { class: 'puce', type: 'button', id: 'retirerSymbole', onclick: () => retirerSymboleDessin(symSel.id) }, '🗑 Retirer')),
         h('div', { class: 'puces' }, h('button', { class: 'puce', type: 'button', id: 'tournerSymbole', onclick: () => majDessin(x => { const q = x.symboles.find(z => z.id === symSel.id); if (q) q.rot = ((q.rot || 0) + 90) % 360; }) }, '⟳ Tourner d’un quart')),
+        symSel.type === 'cloison' ? [reglageMetres(symSel.l || tySel[3], 'LONGUEUR DE LA CLOISON', 'symbole-l', 0.1, x => majDessin(y => { const q = y.symboles.find(z => z.id === symSel.id); if (q) q.l = x; }), 0.3),
+          h('div', { class: 'champ' }, 'ÉPAISSEUR'),
+          h('div', { class: 'puces', id: 'epaisseurCloison' }, [0.05, 0.07, 0.1, 0.15, 0.2, 0.3].map(e => h('button', { class: 'puce' + (Math.abs((symSel.w || tySel[4]) - e) < 0.005 ? ' on' : ''), type: 'button', 'data-epaisseur': e,
+            onclick: () => majDessin(y => { const q = y.symboles.find(z => z.id === symSel.id); if (q) q.w = e; }) }, Math.round(e * 100) + ' cm')))] : null,
         symSel.type === 'escalier' ? [reglageMetres(symSel.l || tySel[3], 'LONGUEUR DE LA TRÉMIE', 'symbole-l', 0.1, x => majDessin(y => { const q = y.symboles.find(z => z.id === symSel.id); if (q) q.l = x; }), 0.5),
           reglageMetres(symSel.w || tySel[4], 'LARGEUR DE LA TRÉMIE', 'symbole-w', 0.05, x => majDessin(y => { const q = y.symboles.find(z => z.id === symSel.id); if (q) q.w = x; }), 0.5)] : null,
         h('p', { class: 'mut petit', style: 'margin:6px 0 0' }, 'Glissez-le sur l’aperçu pour le placer.')) : null,

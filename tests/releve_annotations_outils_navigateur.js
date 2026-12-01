@@ -69,7 +69,7 @@ let b;
 
   /* ---- le symbole Fenêtre, porte… ---- */
   await p.click('[data-outil="symbole"]');
-  chk(await p.locator('#paletteSymboles').isVisible()&&await p.locator('#paletteSymboles [data-symbole]').count()===5,'l’outil Symbole montre sa palette (fenêtre, porte, baie, ouverture, démolition)');
+  chk(await p.locator('#paletteSymboles').isVisible()&&await p.locator('#paletteSymboles [data-symbole]').count()===8,'l’outil Symbole montre sa palette (fenêtre, porte, baie, ouverture, démolition, accolade, crochet, cote)');
   await p.click('#paletteSymboles [data-symbole="porte"]');
   await mesurer();await p.mouse.click(X(.2),Y(.7));
   const sy=await attendreEl(e=>e.find(x=>x.type==='symbole'));

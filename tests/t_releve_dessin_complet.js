@@ -43,7 +43,7 @@ const {chk,fin}=verif();
   chk(D.toituresMoteur({type:'aucune'},[{id:'x',etage:0}]).length===0&&D.toituresMoteur(null,[]).length===0,'pas de toiture : rien');
   /* plus de symboles : électricité et ventilation, cuisine et buanderie, mobilier ; rangés par famille */
   const nT=D.TYPES_SYMBOLE.length;
-  chk(nT===23&&D.TYPES_SYMBOLE.every(t=>D.FAMILLES_SYMBOLE.some(f=>f[0]===t[5])),'23 symboles, chacun dans une famille de la palette');
+  chk(nT===24&&D.TYPES_SYMBOLE.every(t=>D.FAMILLES_SYMBOLE.some(f=>f[0]===t[5])),'24 symboles (dont la cloison), chacun dans une famille de la palette');
   chk(['prise','interrupteur','lumiere','vmc','plaque','frigo','lave_vaisselle','lave_linge','plan_travail','lit','canape','table'].every(t=>D.symbolesMoteur([{type:t,x:1,y:1}],1).length===1),'les nouveaux symboles passent au moteur (taille par défaut)');
   chk(D.symbolesMoteur([{type:'prise',x:0,y:0}],1)[0].l===0.2&&D.symbolesMoteur([{type:'lit',x:0,y:0}],1)[0].w===2,'tailles par défaut : prise 0,20 m, lit 1,60 × 2,00 m');
   /* le moteur connaît les mêmes symboles, aux mêmes tailles, avec un nom et une hauteur en 3D */
