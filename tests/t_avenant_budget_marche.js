@@ -51,7 +51,7 @@ chk(!!modifier,'le lien « Modifier le lot » est présent');
 TR.act(()=>{modifier.props.onClick()});
 
 let t=norm(texteInst(tr.root));
-chk(/AVENANTS/.test(t)&&/Avenant n. 1/.test(t),'la section avenants du lot montre l’avenant signé');
+chk(/3\. Avenants/.test(t)&&/Avenant n. 1/.test(t),'la rubrique « 3. Avenants » du lot montre l’avenant signé');
 
 const impactTTC=Math.round(150*1.2*100)/100; // 10 ml × 15 € = 150 € HT, TVA 20 %
 const boutonAppliquer=btn(tr,/au budget client et au marché/);
