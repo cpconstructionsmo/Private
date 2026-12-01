@@ -66,5 +66,5 @@ let b;
   chk((v.budget.ouvrages||[]).filter(c=>c.piece).length===1,'un second toucher retire le travaux de la pièce');
   await p.screenshot({path:SORTIE+'/budget_piece.png'});
   chk(erreurs.length===0,'aucune erreur de page '+erreurs.join('|'));
-  await b.close();process.exit(ko?1:0);
+  await b.close();console.log(ko?ko+' echec(s)':'\nTout est bon.');process.exit(ko?1:0);
 })().catch(async e=>{console.log('KO  exception',e.message);if(b)await b.close();process.exit(1)});
