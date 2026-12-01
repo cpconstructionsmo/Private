@@ -265,7 +265,7 @@ const GOOGLE_CLIENT_ID='587680123573-hcqogjqntf39rflu3bmme0oqvj91scmi.apps.googl
 /* Affiché dans l'onglet Données. À monter à chaque changement visible, pour
    qu'on puisse dire « vous devez voir tel numéro » au lieu de deviner si la
    page servie est à jour ou sortie du cache du navigateur. */
-const VERSION='2026-12-01 · Avenant d’un lot envoyé à l’entreprise pour signature ; gros mail sans réponse de Gmail : « il a pu partir », à vérifier avant de réessayer';
+const VERSION='2026-12-01 · Avenant de lot en moins-value : ligne « Moins-value » en « + Ajout » signalée, avenants pas encore reportés montrés sous le marché, « Déduire … du marché »';
 /* les corps d'état s'écrivent en majuscules partout — sur les marchés comme
    sur les documents imprimés — à la façon des bordereaux fournisseurs
    (« 033 FACADES », « 058 GOUTTIERES ALU »…) : .toUpperCase() plutôt que de
@@ -4434,6 +4434,11 @@ async function dossierAssureurZip(d,token,progres){
    conséquence — d'où l'absence de signature de l'entreprise sur ce document :
    ce n'est pas lui qui modifie son marché, c'est l'accord préalable du client. */
 const avenantLigneMontant=l=>(+((l&&l.qt))||0)*(+((l&&l.pu))||0)*((l&&l.signe)===-1?-1:1);
+/* libellé d'une ligne qui retire quelque chose du marché */
+const AV_LIBELLE_MOINS=/moins[\s-]*value|suppression|d[ée]duction|d[ée]duire|retir[ée]|non r[ée]alis/i;
+/* les avenants d'un lot pas encore reportés sur son montant (ils ne le
+   seront qu'une fois signés, d'un clic) : dits dans la liste des lots */
+const avenantsNonReportes=m=>((m&&m.avenants)||[]).filter(a=>!a.budgetAppliqueLe&&avenantMontantHT(a)!==0);
 const avenantMontantHT=a=>((a&&a.lignes)||[]).reduce((s,l)=>s+avenantLigneMontant(l),0);
 const avenantNumeroSuivant=m=>{
   const n=((m&&m.avenants)||[]).map(a=>+String((a&&a.numero)||'').replace(/\D/g,'')||0);
@@ -14094,6 +14099,11 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
                 onChange={e=>updLigneAv(av.id,l.id,{pu:e.target.value})}/>
               <span className="xs b" style={{flex:'0 0 84px',textAlign:'right'}}>{impactLabel(avenantLigneMontant(l))}</span>
               <button className="btn dg s" onClick={()=>delLigneAv(av.id,l.id)}>✕</button>
+              {/* une moins-value saisie en « + Ajout » s'ajoutait au marché au
+                 lieu de s'en déduire : le libellé la trahit, on le signale */}
+              {l.signe!==-1&&AV_LIBELLE_MOINS.test(l.libelle||'')&&<div className="xs" style={{flex:'1 0 100%',color:AMBER,lineHeight:1.5}}>
+                Ce libellé parle d’une moins-value, mais la ligne est en « + Ajout » : elle s’ajoute au marché.{' '}
+                <button className="btn gh s" onClick={()=>updLigneAv(av.id,l.id,{signe:-1})}>Passer en « − Suppression »</button></div>}
             </div>)}
             <button className="btn gh s" onClick={()=>addLigneAv(av.id)}>+ Prestation</button>
             <div style={{marginTop:10,paddingTop:10,borderTop:'1px solid '+RULE}}>
@@ -14200,8 +14210,11 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
                   <button className="btn gh s" onClick={()=>setMailAvenant(null)}>Annuler</button>
                 </div>
               </div>}
+              {av.lien&&!av.dateSignature&&!av.budgetAppliqueLe&&avenantMontantHT(av)!==0&&<div className="xs mut" style={{marginTop:8,lineHeight:1.5}}>
+                Le montant du marché ne change qu’une fois l’avenant signé : saisissez sa date de signature, puis
+                « {impactTTC>=0?'Ajouter … au budget client et au marché':'Déduire … du budget client et du marché'} ».</div>}
               {av.dateSignature&&!av.budgetAppliqueLe&&<button className="btn gh s" style={{marginTop:8}}
-                onClick={()=>appliquerBudgetAvenant(av)}>Ajouter {impactLabel(impactTTC)} TTC au budget client et au marché</button>}
+                onClick={()=>appliquerBudgetAvenant(av)}>{impactTTC<0?'Déduire '+eur(-impactTTC)+' TTC du budget client et du marché':'Ajouter '+impactLabel(impactTTC)+' TTC au budget client et au marché'}</button>}
               {av.budgetAppliqueLe&&<div className="xs" style={{marginTop:8,color:GREEN,lineHeight:1.5}}>
                 ✓ Intégré au budget client et au montant du marché le {fd(av.budgetAppliqueLe)}
                 {(()=>{const x=av.avenantClientId&&(ch.avenantsClient||[]).find(y=>y.id===av.avenantClientId);
@@ -14304,6 +14317,9 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
                   </div>
                   <div className="mut" style={{marginTop:2,whiteSpace:'nowrap'}}>{eur(marcheTTC(m,ch))} TTC · TVA {marcheTva(m,ch)} %</div>
                   <div className="mut" style={{marginTop:2,whiteSpace:'nowrap'}}>{m.dateSignature?'signé le '+fd(m.dateSignature):'non signé'}</div>
+                  {avenantsNonReportes(m).map(a=><div key={a.id} className="xs" style={{marginTop:2,color:AMBER}}
+                    title="Le montant du marché ne change qu’une fois l’avenant signé : date de signature, puis « Ajouter … au budget client et au marché »">
+                    avenant n° {a.numero} : {impactLabel(avenantMontantHT(a))} HT — {a.dateSignature?'signé, à reporter':'pas encore signé'}</div>)}
                   {m.quantitatif&&<div className="mut" style={{marginTop:2,whiteSpace:'nowrap'}}>
                     chiffré — {(m.quantitatif.lignes||[]).filter(l=>ligneQt(l)!==0).length} articles</div>}
                   {remisePct(m)>0&&<div className="mut" style={{marginTop:2,whiteSpace:'nowrap'}}>
