@@ -2018,7 +2018,11 @@ function ecranAnnoter() {
   const fonds = fondsAnnotation(v), aJour = fonds.find(f => f.source === a.source);
   const perime = !cle && aJour && a.empreinte && aJour.empreinte !== a.empreinte;   // un plan ajouté ne change pas : rien à mettre à jour
   // retour là d'où l'on vient : dessin rapide, plan coté, ou étape Scan
-  const retour = () => { const r = S.retourAnnot; S.retourAnnot = null;
+  // un texte tapé mais pas encore « ✓ Placé » ne se perd jamais en quittant l'écran : il est placé d'office
+  const placerTexteEnCours = async () => { if (!edition) return; const t = zoneTexte.value.trim(); if (!t) return;
+    const el = AN.nettoyer({ elements: [{ ...edition.el, t }] }).elements[0], idx = edition.index; edition = null;
+    if (el) { if (idx != null) elements[idx] = el; else elements.push(el); await garder(); } };
+  const retour = async () => { await placerTexteEnCours(); const r = S.retourAnnot; S.retourAnnot = null;
     if (r === 'dessin') { S.ecran = 'dessin'; } else if (r === 'plan') { ouvrirPlan(); return; } else { S.ecran = 'visite'; S.etape = Math.max(0, M.etapesDe(visite()).findIndex(x => x.id === 'scan')); }
     dessiner(); window.scrollTo(0, 0); };
   /* avant / après : à gauche le plan tel qu'il est, à droite la copie annotée (les travaux) ;
