@@ -32,9 +32,9 @@ const {chk,fin}=verif();
   /* symboles, taille libre, déplacement */
   const n=A.nettoyer({elements:[{type:'symbole',c:'#1F6FEB',s:'fenetre',x:0.3,y:0.4,rot:100,k:500},{type:'symbole',s:'inconnu',x:0.3,y:0.4},
     {type:'symbole',s:'porte',x:2,y:-1,rot:-90},{type:'texte',t:'Petit',x:0.1,y:0.1,pt:0.2},{type:'texte',t:'Libre',x:0.1,y:0.1,pt:12.34}]}).elements;
-  chk(n.length===4&&n[0].rot===90&&n[0].k===160&&n[1].x===1&&n[1].y===0&&n[1].rot===270&&n[1].k===34,'symboles relus : inconnu écarté, quart de tour, taille et position bornées');
+  chk(n.length===4&&n[0].rot===90&&n[0].k===400&&n[1].x===1&&n[1].y===0&&n[1].rot===270&&n[1].k===34,'symboles relus : inconnu écarté, quart de tour, taille et position bornées');
   chk(n[2].pt===3&&n[3].pt===12.3,'taille libre du texte bornée (3 à 120 ‰), arrondie au dixième');
-  chk(A.SYMBOLES.length===5&&A.OUTILS.some(([k])=>k==='deplacer')&&A.OUTILS.some(([k])=>k==='symbole'),'cinq symboles et les outils Symbole et Déplacer');
+  chk(A.SYMBOLES.length===8&&A.OUTILS.some(([k])=>k==='deplacer')&&A.OUTILS.some(([k])=>k==='symbole'),'huit symboles et les outils Symbole et Déplacer');
   const d=A.decaler({type:'fleche',a:[0.1,0.1],b:[0.2,0.3]},0.1,0.2),t2=A.decaler({type:'trait',p:[[0,0],[0.5,0.5]]},0.1,0);
   chk(Math.abs(d.a[0]-0.2)<1e-9&&Math.abs(d.b[1]-0.5)<1e-9&&t2.p[1][0]===0.6,'déplacer une flèche ou un trait d’un bloc');
   const cx={font:'',textBaseline:'',measureText:t=>({width:t.length*10})};

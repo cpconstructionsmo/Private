@@ -79,6 +79,17 @@ reprise sur PC. Adresse : `https://cpconstructionsmo.github.io/Private/releve/`.
   marge). Étape « Après travaux » du plan : 🪟 Fenêtre et 🚪 Porte ouvrent
   l'éditeur déjà armé, un toucher sur le mur pose l'élément (test
   `releve_pose_directe_navigateur.js`).
+- **Copie annotée** (avant / après) : taille réelle d'un symbole (on dit une
+  fois la largeur du plan, de bord à bord, puis la largeur se règle en cm,
+  `annotations.echelle`) ; flèches en droite, équerre (deux sens), double
+  pointe, courbe ou ligne de cote, grosseur réglable (`f`, `g`) ; symboles
+  accolade, crochet et ligne de cote ; « ✏ Modifier le plan actuel » depuis
+  l'écran avant / après. Tests : `releve_annot_taille_navigateur.js`.
+- **Dessin rapide, aligner un mur** : « Le mur seul » (d'office) déplace le mur
+  choisi sur celui d'une voisine, la pièce change de taille et le mur d'en
+  face reste ; « Toute la pièce » la décale sans la redimensionner (test
+  `releve_aligner_navigateur.js`). Copie annotée : outil « 🖐 Plan » (ou
+  bouton du milieu, Alt + souris, molette) pour déplacer tout le plan.
 - **« Approfondir »** (replié) : ajustements (état, accès, imprévus) et
   postes détaillés avec quantités (l'ancien mode, qui s'ajoute au total).
 - **« ⚙ Prix au m² »** : mini, médian, maxi de chaque travail (TTC posé).

@@ -12,11 +12,14 @@
    Tests : tests/t_releve_annotations.js. */
 
 export const COULEURS = [['#D62828', 'Rouge'], ['#1F6FEB', 'Bleu'], ['#2B9348', 'Vert'], ['#111111', 'Noir']];
-export const OUTILS = [['trait', '✏️ Stylo'], ['fleche', '➡️ Flèche'], ['texte', '🔤 Texte'], ['symbole', '🪟 Fenêtre, porte…'], ['deplacer', '✋ Déplacer']];
+export const OUTILS = [['trait', '✏️ Stylo'], ['fleche', '➡️ Flèche'], ['texte', '🔤 Texte'], ['symbole', '🪟 Fenêtre, porte…'], ['deplacer', '✋ Déplacer'], ['main', '🖐 Plan']];
 /* les symboles posés sur une copie de plan (une fenêtre à ajouter, une porte, une démolition…) : dessinés en vecteurs,
    à l'échelle relative du plan, pivotés par quarts de tour, de taille réglable (k : millièmes de la largeur du plan) */
-export const SYMBOLES = [['fenetre', 'Fenêtre'], ['porte', 'Porte'], ['baie', 'Baie vitrée'], ['passage', 'Ouverture (passage)'], ['demolition', 'Démolition']];
-const K_SYMBOLE = { fenetre: 36, porte: 34, baie: 60, passage: 40, demolition: 44 };
+/* les formes d'une flèche : droite, en équerre (deux segments à angle droit, dans un sens ou l'autre), à double pointe, courbe, ligne de cote */
+export const FORMES_FLECHE = [['droite', '➡ Droite'], ['equerre', '⮥ Équerre'], ['equerre2', '⮦ Équerre (autre sens)'], ['double', '⟷ Double pointe'], ['courbe', '↷ Courbe'], ['cote', '↔ Cote']];
+export const GROSSEUR_FLECHE = [0.4, 4];   // multiple de l'épaisseur et de la pointe normales
+export const SYMBOLES = [['fenetre', 'Fenêtre'], ['porte', 'Porte'], ['baie', 'Baie vitrée'], ['passage', 'Ouverture (passage)'], ['demolition', 'Démolition'], ['accolade', 'Accolade { }'], ['crochet', 'Crochet [ ]'], ['cote', 'Ligne de cote']];
+const K_SYMBOLE = { fenetre: 36, porte: 34, baie: 60, passage: 40, demolition: 44, accolade: 70, crochet: 70, cote: 70 };
 export const TEXTE_PT = [3, 120];   // taille réglable d'un texte : millièmes de la largeur du plan
 /* le texte : taille (relative à la largeur du plan) et style, choisis à chaque texte */
 export const TAILLES = [['xs', 'Mini', 0.013], ['s', 'Petit', 0.022], ['m', 'Moyen', 0.034], ['l', 'Grand', 0.05], ['xl', 'Très grand', 0.072]];
@@ -42,7 +45,9 @@ export function nettoyer(a) {
     }
     if (e.type === 'fleche') {
       const a0 = [n01(e.a && e.a[0]), n01(e.a && e.a[1])], b0 = [n01(e.b && e.b[0]), n01(e.b && e.b[1])];
-      return [...a0, ...b0].every(v => v != null) && Math.hypot(b0[0] - a0[0], b0[1] - a0[1]) > 0.005 ? { type: 'fleche', c, a: a0, b: b0 } : null;
+      // grosseur (trait et pointe) : 1 = normal ; relue bornée, jamais un trait invisible ou énorme
+      const g = typeof e.g === 'number' && isFinite(e.g) ? Math.min(GROSSEUR_FLECHE[1], Math.max(GROSSEUR_FLECHE[0], Math.round(e.g * 10) / 10)) : 1;
+      return [...a0, ...b0].every(v => v != null) && Math.hypot(b0[0] - a0[0], b0[1] - a0[1]) > 0.005 ? { type: 'fleche', c, a: a0, b: b0, ...(FORMES_FLECHE.some(([k]) => k === e.f) && e.f !== 'droite' ? { f: e.f } : {}), ...(g !== 1 ? { g } : {}) } : null;
     }
     if (e.type === 'texte') {
       const t = String(e.t ?? '').replace(/[\u0000-\u001F\u007F]/g, ' ').trim().slice(0, TEXTE_MAX);
@@ -54,12 +59,14 @@ export function nettoyer(a) {
     if (e.type === 'symbole') {
       const x = n01(e.x), y = n01(e.y), sy = SYMBOLES.some(([k]) => k === e.s) ? e.s : null;
       const rot = typeof e.rot === 'number' && isFinite(e.rot) ? ((Math.round(e.rot / 90) * 90) % 360 + 360) % 360 : 0;
-      const k = typeof e.k === 'number' && isFinite(e.k) ? Math.min(160, Math.max(10, Math.round(e.k))) : K_SYMBOLE[sy];
+      const k = typeof e.k === 'number' && isFinite(e.k) ? Math.min(400, Math.max(10, Math.round(e.k))) : K_SYMBOLE[sy];
       return sy && x != null && y != null ? { type: 'symbole', c, s: sy, x, y, rot, k } : null;
     }
     return null;
   }).filter(Boolean);
-  return { fondId: typeof o.fondId === 'string' ? o.fondId : null, source: o.source === 'planPapier' || o.source === 'dessin' ? o.source : 'plan',
+  // largeur réelle du plan, de bord à bord, en mètres : sert à donner une taille réelle (cm) aux symboles posés
+  const ech = typeof o.echelle === 'number' && isFinite(o.echelle) && o.echelle >= 1 && o.echelle <= 200 ? Math.round(o.echelle * 100) / 100 : null;
+  return { ...(ech ? { echelle: ech } : {}), fondId: typeof o.fondId === 'string' ? o.fondId : null, source: o.source === 'planPapier' || o.source === 'dessin' ? o.source : 'plan',
     empreinte: typeof o.empreinte === 'string' ? o.empreinte : null, imageId: typeof o.imageId === 'string' ? o.imageId : null, elements };
 }
 
@@ -82,11 +89,18 @@ export function rendre(ctx, W, H, elements) {
       ctx.lineWidth = Math.max(2, EP_TRAIT * W);
       ctx.beginPath(); e.p.forEach(([x, y], i) => i ? ctx.lineTo(x * W, y * H) : ctx.moveTo(x * W, y * H)); ctx.stroke();
     } else if (e.type === 'fleche') {
-      const ax = e.a[0] * W, ay = e.a[1] * H, bx = e.b[0] * W, by = e.b[1] * H, L = Math.hypot(bx - ax, by - ay) || 1;
-      const ux = (bx - ax) / L, uy = (by - ay) / L, t = Math.max(10, W * 0.018);
-      ctx.lineWidth = Math.max(2, EP_FLECHE * W);
-      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx - ux * t * 0.6, by - uy * t * 0.6); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx - ux * t - uy * t * 0.5, by - uy * t + ux * t * 0.5); ctx.lineTo(bx - ux * t + uy * t * 0.5, by - uy * t - ux * t * 0.5); ctx.closePath(); ctx.fill();
+      const ax = e.a[0] * W, ay = e.a[1] * H, bx = e.b[0] * W, by = e.b[1] * H, g = e.g || 1, t = Math.max(10, W * 0.018) * g, P = cheminFleche(e, W, H);
+      ctx.lineWidth = Math.max(2, EP_FLECHE * W * g); ctx.lineJoin = 'round';
+      const pointe = (x, y, dx, dy) => { const l = Math.hypot(dx, dy) || 1, ux = dx / l, uy = dy / l;
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - ux * t - uy * t * 0.5, y - uy * t + ux * t * 0.5); ctx.lineTo(x - ux * t + uy * t * 0.5, y - uy * t - ux * t * 0.5); ctx.closePath(); ctx.fill(); };
+      const n = P.length, fin = [P[n - 1][0] - P[n - 2][0], P[n - 1][1] - P[n - 2][1]], debut = [P[0][0] - P[1][0], P[0][1] - P[1][1]];
+      const raccourci = (p, q) => { const l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, k = Math.min(0.6 * t, l / 2) / l; return [q[0] - (q[0] - p[0]) * k, q[1] - (q[1] - p[1]) * k]; };
+      const D = P.map(q => q.slice());
+      if (e.f !== 'cote') { D[n - 1] = raccourci(P[n - 2], P[n - 1]); if (e.f === 'double') D[0] = raccourci(P[1], P[0]); }
+      ctx.beginPath(); D.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.stroke();
+      if (e.f === 'cote') { [[ax, ay, fin], [bx, by, fin]].forEach(([x, y, d]) => { const l = Math.hypot(d[0], d[1]) || 1, ux = d[0] / l, uy = d[1] / l, r = t * 0.55;
+        ctx.beginPath(); ctx.moveTo(x - uy * r, y + ux * r); ctx.lineTo(x + uy * r, y - ux * r); ctx.stroke(); }); }
+      else { pointe(P[n - 1][0], P[n - 1][1], fin[0], fin[1]); if (e.f === 'double') pointe(P[0][0], P[0][1], debut[0], debut[1]); }
     } else if (e.type === 'symbole') {
       dessinerSymbole(ctx, W, H, e);
     } else if (e.type === 'texte') {
@@ -124,6 +138,17 @@ export function resume(elements) {
   return [mot(n('trait'), 'trait', 'traits'), mot(n('fleche'), 'flèche', 'flèches'), mot(n('texte'), 'texte', 'textes'), mot(n('symbole'), 'symbole', 'symboles')].filter(Boolean).join(', ') || 'aucune annotation';
 }
 
+
+/* le tracé d'une flèche (points en pixels) : droite, équerre (coin sous la pointe ou sous le départ), courbe (arrondie d'un côté) */
+export function cheminFleche(e, W, H) {
+  const ax = e.a[0] * W, ay = e.a[1] * H, bx = e.b[0] * W, by = e.b[1] * H;
+  if (e.f === 'equerre') return [[ax, ay], [bx, ay], [bx, by]];
+  if (e.f === 'equerre2') return [[ax, ay], [ax, by], [bx, by]];
+  if (e.f === 'courbe') { const mx = (ax + bx) / 2, my = (ay + by) / 2, dx = bx - ax, dy = by - ay, cx = mx - dy * 0.3, cy = my + dx * 0.3;
+    return Array.from({ length: 13 }, (_, i) => { const u = i / 12, v = 1 - u; return [v * v * ax + 2 * u * v * cx + u * u * bx, v * v * ay + 2 * u * v * cy + u * u * by]; }); }
+  return [[ax, ay], [bx, by]];
+}
+
 /* ---------- symboles ---------- */
 /* dessine un symbole centré sur son point, pivoté, de longueur L = k ‰ de la largeur du plan */
 function dessinerSymbole(ctx, W, H, e) {
@@ -148,6 +173,19 @@ function dessinerSymbole(ctx, W, H, e) {
     // une ouverture à percer dans un mur : pointillés entre deux repères
     ctx.setLineDash([L * 0.12, L * 0.09]); ctx.beginPath(); ctx.moveTo(-L / 2, 0); ctx.lineTo(L / 2, 0); ctx.stroke(); ctx.setLineDash([]);
     ctx.beginPath(); ctx.moveTo(-L / 2, -L * 0.16); ctx.lineTo(-L / 2, L * 0.16); ctx.moveTo(L / 2, -L * 0.16); ctx.lineTo(L / 2, L * 0.16); ctx.stroke();
+  } else if (e.s === 'accolade') {
+    // une accolade (pointe en haut avant rotation) : regrouper ou désigner une zone, un ensemble de travaux
+    const h = L * 0.1; ctx.lineWidth = Math.max(1.5, L * 0.025);
+    ctx.beginPath(); ctx.moveTo(-L / 2, 0); ctx.quadraticCurveTo(-L / 2, -h, -L / 2 + h, -h); ctx.lineTo(-h, -h); ctx.quadraticCurveTo(0, -h, 0, -2 * h);
+    ctx.quadraticCurveTo(0, -h, h, -h); ctx.lineTo(L / 2 - h, -h); ctx.quadraticCurveTo(L / 2, -h, L / 2, 0); ctx.stroke();
+  } else if (e.s === 'crochet') {
+    const h = L * 0.07; ctx.lineWidth = Math.max(1.5, L * 0.025);
+    ctx.beginPath(); ctx.moveTo(-L / 2, 0); ctx.lineTo(-L / 2, -h); ctx.lineTo(L / 2, -h); ctx.lineTo(L / 2, 0); ctx.stroke();
+  } else if (e.s === 'cote') {
+    // une ligne de cote : trait avec un repère oblique à chaque bout
+    const h = L * 0.08; ctx.lineWidth = Math.max(1.5, L * 0.025);
+    ctx.beginPath(); ctx.moveTo(-L / 2, 0); ctx.lineTo(L / 2, 0);
+    [-L / 2, L / 2].forEach(x => { ctx.moveTo(x, -h); ctx.lineTo(x, h); ctx.moveTo(x - h * 0.6, h * 0.6); ctx.lineTo(x + h * 0.6, -h * 0.6); }); ctx.stroke();
   } else if (e.s === 'demolition') {
     // un cadre hachuré en croix : à démolir
     ctx.setLineDash([L * 0.1, L * 0.07]); ctx.strokeRect(-L / 2, -L * 0.2, L, L * 0.4); ctx.setLineDash([]);
@@ -164,7 +202,7 @@ export function elementSous(ctx, W, H, elements, px, py) {
     const e = elements[i];
     if (e.type === 'texte') { const b = boiteTexte(ctx, W, H, e); if (px >= b.x - 6 && px <= b.x + b.w + 6 && py >= b.y - 6 && py <= b.y + b.h + 6) return i; }
     else if (e.type === 'symbole') { const L = Math.max(10, (e.k || 36) / 1000 * W); if (Math.hypot(px - e.x * W, py - e.y * H) <= Math.max(L * 0.6, tol)) return i; }
-    else if (e.type === 'fleche') { if (dseg(e.a[0] * W, e.a[1] * H, e.b[0] * W, e.b[1] * H) <= tol) return i; }
+    else if (e.type === 'fleche') { const P = cheminFleche(e, W, H); for (let j = 1; j < P.length; j++) if (dseg(P[j - 1][0], P[j - 1][1], P[j][0], P[j][1]) <= tol) return i; }
     else if (e.type === 'trait') { for (let j = 1; j < e.p.length; j++) if (dseg(e.p[j - 1][0] * W, e.p[j - 1][1] * H, e.p[j][0] * W, e.p[j][1] * H) <= tol) return i; }
   }
   return -1;
@@ -183,3 +221,7 @@ export function cadreElement(ctx, W, H, e) {
   const pts = e.type === 'fleche' ? [e.a, e.b] : e.p, xs = pts.map(q => q[0] * W), ys = pts.map(q => q[1] * H);
   const x0 = Math.min(...xs) - 6, y0 = Math.min(...ys) - 6; return { x: x0, y: y0, w: Math.max(...xs) + 6 - x0, h: Math.max(...ys) + 6 - y0 };
 }
+
+/* taille réelle d'un symbole : k est en millièmes de la largeur du plan, `echelleM` la largeur du plan en mètres */
+export const largeurCm = (k, echelleM) => Math.round(k / 1000 * echelleM * 100);
+export const kDepuisCm = (cm, echelleM) => Math.min(400, Math.max(10, Math.round(cm / 100 / echelleM * 1000)));
