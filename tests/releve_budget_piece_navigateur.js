@@ -36,18 +36,18 @@ let b;
   await p.tap('#toutEstBon');await p.waitForSelector('#dupliquerApres');
   /* le budget */
   await p.tap('.progres button[aria-label^="Étape 6 "]');
-  await p.waitForSelector('#totalBudget');
+  await p.waitForSelector('#totalBudget');await p.waitForSelector('[data-piece-prix]');await p.waitForFunction(()=>document.querySelectorAll('[data-piece-prix]').length===2&&document.querySelectorAll('[data-piece-ouvrage]').length>=14);
   chk(await p.locator('#parPiece').count()===1&&await p.locator('[data-piece-prix]').count()===2,'étape Budget : une carte « Pièce par pièce », une ligne par pièce du plan (Cuisine, Séjour)');
   chk(await p.locator('[data-piece-prix] [data-piece-ouvrage]').count()>=7*2-2,'chaque pièce propose ses travaux en puces');
   const cle=await p.locator('[data-piece-prix]').first().getAttribute('data-piece-prix');
-  await p.tap('[data-piece-ouvrage="'+cle+'|cuisine"]');
+  await p.waitForSelector('[data-piece-ouvrage="'+cle+'|cuisine"]');await p.tap('[data-piece-ouvrage="'+cle+'|cuisine"]');
   await p.waitForFunction(()=>/de [\d\s ]+ à [\d\s ]+ €/.test(document.querySelector('[data-piece-prix] .plagePiece')?.textContent||''));
   const plage=plat(await p.locator('[data-piece-prix]').first().locator('.plagePiece').textContent());
   chk(/16 100 à 21 800|16 100 à 21 900|16 100 à 21 8/.test(plage)||/de 16[\s ]?\d00 à 2[12][\s ]?\d00/.test(plage),'cuisine de 21,1 m² en standard : environ 16 100 à 21 800 € ('+plage+')');
   const total1=plat(await p.textContent('#totalPieces'));
   chk(/Total des pièces chiffrées/.test(total1),'le total des pièces chiffrées s’affiche : '+total1);
   /* la gamme haut de gamme monte le prix */
-  await p.tap('[data-piece-gamme="'+cle+'|haut"]');
+  await p.waitForSelector('[data-piece-gamme="'+cle+'|haut"]');await p.tap('[data-piece-gamme="'+cle+'|haut"]');
   await p.waitForSelector('[data-piece-gamme="'+cle+'|haut"][aria-pressed="true"]');await p.waitForTimeout(300);
   const total2=plat(await p.textContent('#totalPieces'));chk(total2!==total1,'« Haut de gamme » change le prix de la pièce ('+total1+' → '+total2+')');
   /* une 2e pièce, peinture du séjour */
