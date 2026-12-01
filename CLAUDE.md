@@ -256,7 +256,31 @@ qu'on ait à les redire.
   Il se renvoie à l'artisan par mail (« Envoyer le marché signé ») : les
   fichiers signés repris du Drive tels quels, avec les plans d'exécution
   cochés d'office (`PIECES_MAIL_SIGNE`) ; la date est gardée
-  (`mailSigneLe`). Tests : `t_marche_signe_mail.js`.
+  (`mailSigneLe`) ; l'aperçu s'ouvre sous le bouton cliqué (`mail.ou`,
+  `apercuMail`). Tests : `t_marche_signe_mail.js`, `t_lot_mails.js`.
+- **Fiche d'un lot** (Marchés) : le nom de l'entreprise (et « Modifier le
+  lot › » / « ‹ Fermer le lot ») ouvre et ferme la fiche (`basculerLot`) ;
+  fermer une fiche modifiée demande d'enregistrer, sinon elle reste ouverte
+  (`fermerLot`, `lotModifie`) ; le « + » montre toujours la fiche de
+  l'entreprise. Bandeau collé en haut (`.lot-entete` : entreprise,
+  « Enregistrer le lot », « Fermer ✕ ») ; rubriques numérotées, repliables,
+  avec résumé (`RubriqueLot` : le lot et son prix, le marché de travaux,
+  avenants, réception, factures et notes ; repli retenu sur l'appareil,
+  `cpLotRubriques`). Avenant d'un lot : l'avenant revenu signé se glisse
+  (« Déposer l'avenant signé »), se garde aussitôt (`garderAvenant` :
+  `av.signe`, l'avenant à signer reste en `av.lienRedige`) et repart au(x)
+  client(s) et à l'entreprise, cochés d'office (« Envoyer l'avenant signé
+  au client et à l'entreprise », `ouvrirMailAvenantSigne`, `emailsClients`,
+  `avenantSigneFichier` — un avenant signé déposé avant se propose, à
+  vérifier ; envoi gardé en `av.signeEnvoi`). Tests : `t_lot_mails.js`.
+- **Envoi des mails (Gmail)** : `gmailEnvoyer` passe par l'adresse ordinaire
+  jusqu'à 3,5 Mo de message (`GMAIL_ENVOI_SIMPLE_MAX` ; Google y refuse
+  plus de 5 Mo, et le base64 grossit d'un tiers), au-delà par
+  `/upload/gmail/…/messages/send?uploadType=media` en `message/rfc822`
+  (35 Mo au plus). Chaque envoi (et chaque échec) s'affiche dans une bulle
+  au milieu de l'écran (`BulleMail`, montée dans `Root` ; `bulleMail` pour
+  qu'un écran y redise un échec avec ses mots ; `mailErreurTexte`). Tests :
+  `t_lot_mails.js`.
 - **Chiffrage perdu d'un lot** (fiche du lot › « CHIFFRAGE PERDU ? »,
   `LotVersionsSauvegardees`) : les états passés de ce lot, lus dans les
   versions de l'appareil (IndexedDB, 14 jours) puis, à la demande, dans les

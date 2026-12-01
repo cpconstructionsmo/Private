@@ -67,6 +67,9 @@
   .tabs{display:flex;overflow-x:auto;gap:4px;border-bottom:1px solid var(--rule);
         margin-bottom:16px;scrollbar-width:none}
   .tabs::-webkit-scrollbar{display:none}
+  /* la fiche d'un lot ouverte : son bandeau (entreprise, Enregistrer, Fermer)
+     reste en haut de l'écran pendant qu'on la parcourt */
+  .lot-entete{position:sticky;top:0;z-index:9}
   .tab{flex:0 0 auto;padding:10px 13px;font-size:12px;letter-spacing:.04em;font-weight:600;
        background:none;border:none;border-radius:var(--r-s) var(--r-s) 0 0;
        border-bottom:2px solid transparent;color:var(--mut);white-space:nowrap;transition:color .15s,background .15s}
@@ -128,6 +131,7 @@
     .fld textarea.in{max-width:760px}
     .grid-ph{grid-template-columns:repeat(4,1fr)}
     .tabs{position:sticky;top:0;background:var(--fond);z-index:10}
+    .lot-entete{top:38px}
     button.card:hover{box-shadow:var(--ombre-h);border-color:#CFC8BB;cursor:pointer}
   }
   /* agenda : vue semaine — sept colonnes sur ordinateur, les jours à la suite sur téléphone */
@@ -261,7 +265,7 @@ const GOOGLE_CLIENT_ID='587680123573-hcqogjqntf39rflu3bmme0oqvj91scmi.apps.googl
 /* Affiché dans l'onglet Données. À monter à chaque changement visible, pour
    qu'on puisse dire « vous devez voir tel numéro » au lieu de deviner si la
    page servie est à jour ou sortie du cache du navigateur. */
-const VERSION='2026-11-26 · Marché de travaux : « Rédiger quand même, sans décennale » (attestation à fournir avant le démarrage des travaux)';
+const VERSION='2026-12-01 · Mails : bulle de confirmation, envoi des gros mails (marché signé) ; avenant signé envoyé au client et à l’entreprise ; fiche du lot en rubriques, ouverte et fermée par le nom de l’entreprise';
 /* les corps d'état s'écrivent en majuscules partout — sur les marchés comme
    sur les documents imprimés — à la façon des bordereaux fournisseurs
    (« 033 FACADES », « 058 GOUTTIERES ALU »…) : .toUpperCase() plutôt que de
@@ -4239,12 +4243,22 @@ const emailsDans=v=>(String(v||'').match(/[^\s,;<>()"']+@[^\s,;<>()"']+\.[a-z]{2
    sinon celle de CP Constructions, ou celle saisie ici), le(s) client(s) —
    e-mail de la fiche du chantier, sinon du prospect —, et d'autres adresses
    saisies ; sans doublon, et jamais l'assureur lui-même */
+/* le ou les e-mails du client : ceux du chantier, sinon ceux du prospect */
+function emailsClients(ch,data){
+  const p=ch&&ch.prospectId?((data&&data.prospects)||[]).find(x=>x.id===ch.prospectId):null;
+  const c=emailsDans(ch&&ch.emailClient);
+  return c.length?c:emailsDans(p&&p.emailClient);
+}
+/* l'avenant revenu signé : le fichier déposé comme tel (« signe ») ; pour un
+   avenant signé avant cette distinction, le fichier du Drive qui a remplacé
+   l'avenant à signer (date de signature saisie), à vérifier avant l'envoi */
+const avenantSigneFichier=av=>av&&av.signe&&av.signe.lien?{lien:av.signe.lien,nom:av.signe.nom||'',le:av.signe.le||''}
+  :(av&&av.dateSignature&&av.lien?{lien:av.lien,nom:'',le:'',ancien:true}:null);
 function dossierAssureurCopies(ch,data,da){
   da=da||dossierAssureurDe(ch);
-  const p=ch&&ch.prospectId?((data&&data.prospects)||[]).find(x=>x.id===ch.prospectId):null;
   const moiDefaut=((data&&data.expediteurMail)||'').trim()||CP.mail;
   const moi=emailsDans(da.adresseMoi)[0]||moiDefaut;
-  const clients=[...emailsDans(ch&&ch.emailClient),...(emailsDans(ch&&ch.emailClient).length?[]:emailsDans(p&&p.emailClient))];
+  const clients=emailsClients(ch,data);
   const autres=emailsDans(da.copieAutres);
   const vus=new Set(emailsDans(da.email).map(x=>x.toLowerCase())), liste=[];
   for(const x of [...(da.copieMoi!==false?[moi]:[]),...(da.copieClient!==false?clients:[]),...autres])
@@ -8574,18 +8588,93 @@ function mimeMessage({destinataire,cc,bcc,sujet,corps,pieces,expediteur,expedite
   }
   return [...entetes,'',...corpsLignes,...piecesLignes,'--'+lim+'--',''].join('\r\n');
 }
+/* Google refuse toute requête de plus de 5 Mo sur l'adresse d'envoi
+   ordinaire, où le message part encodé en base64 (un tiers plus lourd) dans
+   du JSON : un marché signé scanné et son plan d'exécution la dépassaient,
+   et l'envoi échouait. Au-delà de 3,5 Mo, le message part donc tel quel sur
+   l'adresse « /upload » de Gmail, prévue pour les messages jusqu'à 35 Mo. */
+const GMAIL_ENVOI_SIMPLE_MAX=3.5*1024*1024;
 async function gmailEnvoyer(token,params){
-  const raw=base64Url(new TextEncoder().encode(mimeMessage(params)));
-  const r=await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send',{
-    method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
-    body:JSON.stringify({raw}),
-  });
+  const mime=new TextEncoder().encode(mimeMessage(params));
+  const bulle={a:params.destinataire,cc:params.cc||'',sujet:params.sujet,
+    pieces:(params.pieces||[]).map(p=>p.nom),taille:mime.length};
+  let r;
+  try{
+    r=mime.length>GMAIL_ENVOI_SIMPLE_MAX
+      ?await fetch('https://www.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=media',{
+        method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'message/rfc822'},
+        body:new Blob([mime],{type:'message/rfc822'}),
+      })
+      :await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send',{
+        method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+        body:JSON.stringify({raw:base64Url(mime)}),
+      });
+  }catch(e){
+    const msg='la messagerie ne répond pas — vérifiez la connexion, puis réessayez';
+    bulleMail({...bulle,ok:false,msg});
+    throw new Error(msg);
+  }
   if(!r.ok){
     let msg=''; try{const j=await r.json(); msg=(j.error&&j.error.message)||''}catch(e){}
-    throw new Error(msg||('Envoi échoué (HTTP '+r.status+')'));
+    msg=msg||('Envoi échoué (HTTP '+r.status+')');
+    bulleMail({...bulle,ok:false,msg});
+    throw new Error(msg);
   }
-  return r.json();
+  const j=await r.json();
+  bulleMail({...bulle,ok:true});
+  return j;
 }
+/* ---------- la bulle d'envoi ----------
+   « Mail envoyé à … » restait une ligne verte discrète, parfois hors de
+   l'écran (l'aperçu s'ouvrait plus haut dans la page) : on ne savait pas si
+   le mail était parti. Chaque envoi par Gmail le dit maintenant dans une
+   bulle au milieu de l'écran, qui reste jusqu'à ce qu'on la ferme : à qui,
+   l'objet, les pièces jointes, l'heure — ou, s'il a échoué, pourquoi. Un
+   écran peut y redire l'échec avec ses propres mots (bulleMail). */
+const bulleAbonnes=new Set();
+const bulleMail=b=>{bulleAbonnes.forEach(f=>{try{f(b)}catch(e){}})};
+const tailleMo=o=>(Math.round((+o||0)/1024/1024*10)/10).toString().replace('.',',')+' Mo';
+function BulleMail(){
+  const [b,setB]=useState(null);
+  useEffect(()=>{
+    const f=x=>setB({...x,heure:new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})});
+    bulleAbonnes.add(f);return ()=>{bulleAbonnes.delete(f)};
+  },[]);
+  if(!b)return null;
+  const fermer=()=>setB(null);
+  const LigneB=({l,v})=>v?<div className="xs" style={{marginTop:4,lineHeight:1.45,wordBreak:'break-word'}}>
+    <span className="mut">{l} </span>{v}</div>:null;
+  return <div role="alertdialog" aria-modal="true" aria-label={b.ok?'Mail envoyé':'Mail non envoyé'} onClick={fermer}
+    style={{position:'fixed',inset:0,zIndex:9999,background:'rgba(20,24,40,.35)',display:'flex',alignItems:'center',justifyContent:'center',padding:16}}>
+    <div onClick={e=>e.stopPropagation()} style={{background:'#fff',borderRadius:12,width:'100%',maxWidth:440,padding:'18px 20px',
+      boxShadow:'0 12px 40px rgba(0,0,0,.25)',borderTop:'5px solid '+(b.ok?GREEN:TERRA)}}>
+      <div className="row" style={{gap:10,alignItems:'center'}}>
+        <span aria-hidden="true" style={{width:34,height:34,borderRadius:17,display:'inline-flex',alignItems:'center',justifyContent:'center',
+          color:'#fff',background:b.ok?GREEN:TERRA,fontSize:18,fontWeight:700,flex:'0 0 auto'}}>{b.ok?'✓':'!'}</span>
+        <span className="b" style={{color:b.ok?GREEN:TERRA,fontSize:17}}>{b.ok?'Mail envoyé':'Le mail n’est pas parti'}</span>
+      </div>
+      <div style={{marginTop:10}}>
+        <LigneB l="À :" v={b.a}/>
+        <LigneB l="Copie :" v={b.cc}/>
+        <LigneB l="Objet :" v={b.sujet}/>
+        {!!(b.pieces&&b.pieces.length)&&<LigneB l={'Pièces jointes ('+b.pieces.length+') :'} v={b.pieces.join(' · ')}/>}
+        <LigneB l={b.ok?'Envoyé à':'Tentative à'} v={b.heure+(b.taille>=100*1024?' — '+tailleMo(b.taille):'')}/>
+        {!b.ok&&<div className="xs" style={{marginTop:8,padding:'8px 10px',borderRadius:8,background:'#F6E2DC',color:INK,lineHeight:1.5}}>{b.msg}</div>}
+        {b.ok&&<div className="xs mut" style={{marginTop:8,lineHeight:1.5}}>Il se retrouve dans les « Messages envoyés » de la messagerie.</div>}
+      </div>
+      <div style={{textAlign:'right',marginTop:14}}>
+        <button className="btn acc s" autoFocus onClick={fermer}>OK</button></div>
+    </div>
+  </div>;
+}
+/* l'échec d'un envoi, dit avec les mots de l'écran : la connexion, une
+   adresse d'envoi non déclarée, des pièces trop lourdes */
+const mailErreurTexte=(c,expediteur,taille)=>
+  c==='auth_required'?"Google n'est pas connecté (bouton en bas de la page) — connectez-le, avec l'autorisation d'envoi de mail, puis relancez.":
+  /too large|payload|size|quota|413/i.test(c)?"Les pièces jointes"+(taille?' ('+tailleMo(taille)+')':'')+" dépassent ce que la messagerie accepte (25 Mo de pièces jointes au total). Décochez les plus lourdes et envoyez-les dans un second mail. Détail : "+c:
+  /from|alias|delegat|not.*permitted|precondition/i.test(c)&&expediteur
+    ?"La messagerie refuse d’écrire depuis "+expediteur+" : cette adresse doit d’abord y être déclarée comme adresse d’envoi vérifiée (Gmail › Paramètres › Comptes et importation › « Envoyer des e-mails en tant que »). Détail : "+c:
+  "Envoi impossible — "+c;
 
 function compress(file,max=900,q=.6){
   return new Promise((res,rej)=>{
@@ -9378,7 +9467,8 @@ function Root(){
   },[]);
   if(session===undefined)return <div className="sm mut" style={{padding:40,textAlign:'center'}}>Chargement…</div>;
   if(!session)return <Login/>;
-  return <App session={session}/>;
+  /* la bulle d'envoi des mails, par-dessus tout l'écran */
+  return <><App session={session}/><BulleMail/></>;
 }
 
 function Login(){
@@ -12913,6 +13003,25 @@ function AttestationMarche({a,raison,data,save,ressortir}){
   </div>;
 }
 
+/* ---------- la fiche d'un lot, rangée en rubriques ----------
+   Tout s'empilait dans un seul long formulaire : chiffrage, marché, mail,
+   marché signé, avenants, PV, factures. La fiche se range maintenant en
+   rubriques numérotées, chacune avec son résumé, qui se replient d'un clic ;
+   ce qui est replié se retient sur l'appareil (cpLotRubriques). */
+const LOT_RUBRIQUES_CLE='cpLotRubriques';
+function RubriqueLot({id,n,titre,resume,ouverte,basculer,children}){
+  return <section aria-label={titre} style={{border:'1px solid '+RULE,borderRadius:10,marginBottom:12,background:'#fff'}}>
+    <button type="button" onClick={()=>basculer(id)} aria-expanded={ouverte}
+      style={{width:'100%',display:'flex',alignItems:'center',gap:10,padding:'9px 12px',background:'#F4F1EB',
+        border:'none',borderRadius:ouverte?'10px 10px 0 0':10,cursor:'pointer',textAlign:'left',flexWrap:'wrap'}}>
+      <span aria-hidden="true" style={{color:TERRA,fontWeight:700,width:12}}>{ouverte?'▾':'▸'}</span>
+      <span className="b sm" style={{color:NAVY}}>{n}. {titre}</span>
+      {resume&&<span className="xs mut" style={{marginLeft:'auto',textAlign:'right'}}>{resume}</span>}
+    </button>
+    {ouverte&&<div style={{padding:'12px 12px 2px'}}>{children}</div>}
+  </section>;
+}
+
 function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
   const [f,setF]=useState(null);
   const brouillon=useBrouillon('marches:'+ch.id,f,setF,x=>'Lot '+(x.lot||'sans nom'));
@@ -12947,6 +13056,28 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
     const v=m.factures?m:{...m,factures:m.facture?[{id:uid(),montant:m.facture,date:m.dateSignature||today(),lien:''}]:[]};
     baseLot.current={id:m.id,ouvertSur:m,depart:v,conflits:[]};
     setF(v);
+  };
+  /* les rubriques repliées de la fiche du lot, retenues sur l'appareil */
+  const [rubFermees,setRubFermees]=useState(()=>{try{return JSON.parse(localStorage.getItem(LOT_RUBRIQUES_CLE)||'[]')||[]}catch(e){return []}});
+  const basculerRubrique=id=>setRubFermees(p=>{const n=p.includes(id)?p.filter(x=>x!==id):[...p,id];
+    try{localStorage.setItem(LOT_RUBRIQUES_CLE,JSON.stringify(n))}catch(e){}
+    return n});
+  const rub=id=>({id,ouverte:!rubFermees.includes(id),basculer:basculerRubrique});
+  /* fermer la fiche ne perd jamais une saisie en silence : modifiée, elle
+     s'enregistre (après confirmation) ou la fiche reste ouverte */
+  const lotModifie=()=>!!(f&&f.id&&baseLot.current&&baseLot.current.id===f.id&&!memeValeur(f,baseLot.current.depart));
+  const fermerLot=()=>{
+    if(lotModifie()){
+      if(confirm('Le lot « '+(f.lot||'')+' » a des modifications non enregistrées.\n\nOK : les enregistrer et fermer le lot.\nAnnuler : rester sur le lot.'))ok();
+      return;
+    }
+    setF(null);
+  };
+  /* le nom de l'entreprise ouvre et ferme la fiche de son lot */
+  const basculerLot=m=>{
+    if(f&&f.id===m.id){fermerLot();return}
+    if(lotModifie()&&!confirm('Le lot « '+(f.lot||'')+' » est ouvert avec des modifications non enregistrées : les abandonner pour ouvrir « '+(m.lot||'')+' » ?\n\n(Annuler : revenir à ce lot pour l’enregistrer.)'))return;
+    openRow(m);
   };
   const lotActuel=f&&f.id?data.marches.find(m=>m.id===f.id):null;
   useEffect(()=>{
@@ -13179,7 +13310,9 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
   /* Deux envois : le marché à signer (rédigé ici, converti en PDF) ou, une
      fois revenu, le marché signé tel qu'il a été déposé — chaque fichier
      repris du Drive —, accompagné d'office des plans d'exécution. */
-  const ouvrirMail=signe=>{
+  /* ou : la section où l'on a cliqué — l'aperçu s'ouvre là, sous le bouton,
+     et non plus haut dans la page, hors de vue */
+  const ouvrirMail=(signe,ou)=>{
     const a=data.artisans.find(x=>x.id===f.artisanId)||null;
     if(!a||!a.email)return;
     const avecSigne=signe===true&&marcheSignes(f).length>0;
@@ -13194,7 +13327,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
     const joint=liste.length?' ainsi que '+(liste.length>1?liste.slice(0,-1).join(', ')+' et '+liste.slice(-1):liste[0]):'';
     const lieu=' pour le chantier '+(ch.nom||'')+(ch.adresse?' ('+ch.adresse+')':'')+'.';
     setMail({
-      etat:'apercu', compte:'', signe:avecSigne,
+      etat:'apercu', compte:'', signe:avecSigne, ou:ou||'envoi',
       signes:avecSigne?marcheSignes(f).map(s=>s.id):[],
       destinataire:a.email,
       sujet:(avecSigne?'Marché signé ':'Marché ')+(f.numeroMarche?'n° '+f.numeroMarche+' ':'')+'— '+(f.lot||'lot')+' — '+(ch.nom||''),
@@ -13263,15 +13396,13 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
         setF(p=>({...p,mailSigneLe:today()}));
         if(f.id)majMarche(f.id,{mailSigneLe:today()});
       }else setF(p=>({...p,numeroMarche:numero,mailArtisanLe:today()}));
-      setMail(p=>({...p,etat:'ok'}));
+      setMail(p=>({...p,etat:'ok',le:today()}));
     }catch(e){
       const c=String((e&&(e.error||e.message))||e);
-      setMail(p=>({...p,etat:'erreur',msg:
-        c==='auth_required'?"Google n'est pas connecté (bouton ci-dessous) — connectez-le, avec l'autorisation d'envoi de mail, puis relancez.":
-        /too large|size|quota/i.test(c)?"Les pièces jointes dépassent la limite de la messagerie (25 Mo au total). Décochez les plus lourdes et envoyez-les dans un second mail.":
-        /from|alias|delegat|not.*permitted|precondition/i.test(c)&&expediteur
-          ?"La messagerie refuse d’écrire depuis "+expediteur+" : cette adresse doit d’abord y être déclarée comme adresse d’envoi vérifiée (Gmail › Paramètres › Comptes et importation › « Envoyer des e-mails en tant que »). Détail : "+c:
-        "Envoi impossible — "+c}));
+      const msg=mailErreurTexte(c,expediteur);
+      /* l'échec se voit, même quand il vient d'une pièce illisible sur le Drive */
+      bulleMail({ok:false,a:mail.destinataire,sujet:mail.sujet,msg});
+      setMail(p=>({...p,etat:'erreur',msg}));
     }
   };
 
@@ -13432,16 +13563,30 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
     }
     setAvenantTravail('');
   };
+  /* un avenant changé hors de la saisie (signé déposé, envoyé) : gardé
+     aussitôt, comme le marché signé — le formulaire du lot le reprend */
+  const garderAvenant=(aid,patch)=>{
+    majAvenant(aid,a=>({...a,...patch}));
+    if(f&&f.id)save({...data,marches:data.marches.map(m=>m.id===f.id
+      ?{...m,avenants:(m.avenants||[]).map(a=>a.id===aid?{...a,...patch}:a)}:m)});
+  };
+  const [depotAvenant,setDepotAvenant]=useState('');
+  /* l'avenant revenu signé remplace, sur la fiche, l'avenant à signer (son
+     lien est gardé à part) ; il est noté comme signé, pour pouvoir l'envoyer */
   const importAvenantSigne=async(aid,file)=>{
+    const av=(f.avenants||[]).find(a=>a.id===aid)||{};
+    setDepotAvenant(aid);
     try{
       const token=await getDriveToken();
       const folderId=await driveSousDossier(token,ch.id,ch.nom,'Avenants');
       const{webViewLink}=await uploadToDrive(file,folderId);
-      majAvenant(aid,a=>({...a,lien:webViewLink}));
+      garderAvenant(aid,{lien:webViewLink,signe:{lien:webViewLink,nom:file.name,le:today()},
+        ...(av.lien&&!av.signe&&!av.lienRedige?{lienRedige:av.lien}:{})});
     }catch(e){
       alert(e&&e.error==='auth_required'?"Connectez d'abord Google Drive (bouton ci-dessous)."
-        :"Import de l'avenant signé impossible.");
+        :"Import de l'avenant signé impossible — "+((e&&(e.error||e.message))||String(e)));
     }
+    setDepotAvenant('');
   };
   const [mailAvenant,setMailAvenant]=useState(null);
   const ouvrirMailAvenant=av=>{
@@ -13458,12 +13603,53 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
     });
     getDriveToken().then(driveCompteConnecte).then(c=>setMailAvenant(p=>p&&({...p,compte:c}))).catch(()=>{});
   };
+  /* l'avenant signé, renvoyé à tous : le(s) client(s) et l'entreprise, en
+     destinataires cochés d'office ; le fichier signé part tel quel, repris
+     du Drive */
+  const ouvrirMailAvenantSigne=av=>{
+    const a=data.artisans.find(x=>x.id===f.artisanId)||null;
+    const montant=avenantMontantHT(av);
+    const dest=[...emailsClients(ch,data).map(adr=>({adr,qui:'Client — '+(ch.client||'')})),
+      ...emailsDans(a&&a.email).slice(0,1).map(adr=>({adr,qui:'Entreprise — '+((a&&a.nom)||'')}))].map(d=>({...d,on:true}));
+    setMailAvenant({avenantId:av.id,signe:true,etat:'apercu',compte:'',dest,fichier:avenantSigneFichier(av),
+      destinataire:dest.map(d=>d.adr).join(', '),
+      sujet:'Avenant n° '+av.numero+' signé'+(f.numeroMarche?' — marché n° '+f.numeroMarche:'')+' — '+(f.lot||'lot')+' — '+(ch.nom||''),
+      corps:'Bonjour,\n\nVeuillez trouver ci-joint l’avenant n° '+av.numero+' signé au marché de travaux'
+        +(f.numeroMarche?' n° '+f.numeroMarche:'')+' du lot « '+(f.lot||'')+' »'+(a&&a.nom?' ('+a.nom+')':'')
+        +', portant sur '+(montant>=0?'un complément':'une diminution')+' de '+eur(Math.abs(montant))+' HT.'
+        +'\n\nMerci de le conserver avec les documents du chantier.'
+        +'\n\nCordialement,\n'+SIGNATAIRE_MAIL,
+    });
+    getDriveToken().then(driveCompteConnecte).then(c=>setMailAvenant(p=>p&&({...p,compte:c}))).catch(()=>{});
+  };
+  const cocherDestAvenant=adr=>setMailAvenant(p=>{
+    const dest=p.dest.map(d=>d.adr===adr?{...d,on:!d.on}:d);
+    return {...p,dest,destinataire:dest.filter(d=>d.on).map(d=>d.adr).join(', ')};
+  });
   const envoyerAvenant=async()=>{
     setMailAvenant(p=>({...p,etat:'envoi'}));
     try{
       const av=(f.avenants||[]).find(x=>x.id===mailAvenant.avenantId);
       const a=data.artisans.find(x=>x.id===f.artisanId)||null;
       const token=await getDriveToken();
+      if(mailAvenant.signe){
+        const dests=mailAvenant.dest.filter(d=>d.on).map(d=>d.adr);
+        const fch=mailAvenant.fichier;
+        let octets;
+        try{octets=await driveFichierBytes(token,driveIdDepuisLien(fch.lien))}
+        catch(x){
+          if(x&&x.error==='auth_required')throw x;
+          throw new Error('l’avenant signé ne se lit pas sur le Drive ('+((x&&x.message)||String(x))
+            +'). Redéposez-le (« Déposer l’avenant signé »), puis réessayez.');
+        }
+        const ext=extDepuisOctets(octets);
+        const nom=fch.nom||('Avenant '+av.numero+' signé — '+(f.lot||'lot')+(ext?'.'+ext:''));
+        await gmailEnvoyer(token,{destinataire:dests.join(', '),sujet:mailAvenant.sujet,corps:mailAvenant.corps,
+          pieces:[{nom,type:typeFichier(nom),data:octets}],expediteur,expediteurNom:expediteur?SIGNATAIRE_MAIL:''});
+        garderAvenant(av.id,{signeEnvoi:{le:today(),a:dests}});
+        setMailAvenant(p=>({...p,etat:'ok',le:today()}));
+        return;
+      }
       const docAvenant=await construireAvenantDoc(av,a);
       const nomAvenant='Avenant '+av.numero+' — '+(f.lot||'lot');
       let pdfAvenant;
@@ -13478,12 +13664,9 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
       setMailAvenant(p=>({...p,etat:'ok'}));
     }catch(e){
       const c=String((e&&(e.error||e.message))||e);
-      setMailAvenant(p=>({...p,etat:'erreur',msg:
-        c==='auth_required'?"Google n'est pas connecté (bouton ci-dessous) — connectez-le, avec l'autorisation d'envoi de mail, puis relancez.":
-        /too large|size|quota/i.test(c)?"La pièce jointe dépasse la limite de la messagerie (25 Mo).":
-        /from|alias|delegat|not.*permitted|precondition/i.test(c)&&expediteur
-          ?"La messagerie refuse d’écrire depuis "+expediteur+" : cette adresse doit d’abord y être déclarée comme adresse d’envoi vérifiée (Gmail › Paramètres › Comptes et importation › « Envoyer des e-mails en tant que »). Détail : "+c:
-        "Envoi impossible — "+c}));
+      const msg=mailErreurTexte(c,expediteur);
+      bulleMail({ok:false,a:mailAvenant.destinataire,sujet:mailAvenant.sujet,msg});
+      setMailAvenant(p=>({...p,etat:'erreur',msg}));
     }
   };
   /* le budget du chantier n'est corrigé qu'une fois l'avenant signé — pas à
@@ -13522,7 +13705,97 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
      lots, modifier le dernier obligeait à remonter toute la page, puis à
      redescendre. On le compose ici pour pouvoir le poser là où l'on a
      cliqué — juste sous la ligne du lot. */
+  /* l'aperçu du mail à l'artisan, ses envois et son issue : sous le bouton
+     sur lequel on a cliqué (section « Envoyer à l'artisan » ou « Marché
+     signé par l'entreprise ») */
+  const apercuMail=()=><div id={mail&&mail.ou==='signe'?'mail-signe':undefined} style={mail&&mail.ou==='signe'?{marginTop:8}:undefined}>
+      {mail&&mail.etat==='apercu'&&<div>
+        {!expediteur&&!!mail.compte&&<div className="xs" style={{marginBottom:8,padding:'8px 10px',
+          borderRadius:8,background:'#FBF3E2',borderLeft:'3px solid '+AMBER,lineHeight:1.5}}>
+          Le mail partira de <b>{mail.compte}</b>, le compte Google connecté. Pour qu’il parte
+          d’une adresse cpconstructions.fr, renseignez-la dans RÉGLAGES › Adresse d’expédition.</div>}
+        <Fld label="EXPÉDITEUR">
+          <div className="xs">{expediteur||mail.compte||'le compte Google connecté'}
+            {expediteur&&mail.compte&&<span className="mut"> · via {mail.compte}</span>}</div>
+        </Fld>
+        <Fld label="DESTINATAIRE"><div className="xs">{mail.destinataire}</div></Fld>
+        <Fld label="OBJET"><input className="in" value={mail.sujet} onChange={e=>setMail({...mail,sujet:e.target.value})}/></Fld>
+        <Fld label="MESSAGE"><textarea className="in" rows="7" value={mail.corps} onChange={e=>setMail({...mail,corps:e.target.value})}/></Fld>
+        <Fld label={'PIÈCES JOINTES ('+(mail.cochees.length+(mail.signe?mail.signes.length:1))+')'}>
+          {!mail.signe&&<div className="xs" style={{marginBottom:6,display:'flex',gap:6,alignItems:'center'}}>
+            <span style={{width:14,textAlign:'center',color:GREEN}}>✓</span>
+            <span>Marché — {f.lot||'lot'}.pdf</span>
+            <span className="mut">toujours joint, en PDF</span>
+          </div>}
+          {/* le marché signé : chaque fichier déposé, coché d'office */}
+          {mail.signe&&marcheSignes(f).map(s=>{const on=mail.signes.indexOf(s.id)>=0;
+            return <label key={s.id} className="xs" style={{display:'flex',gap:6,alignItems:'flex-start',
+              marginBottom:4,cursor:'pointer',lineHeight:1.45}}>
+              <input type="checkbox" checked={on} onChange={()=>cocherSigne(s.id)} style={{marginTop:2}}
+                aria-label={'Joindre '+s.nom}/>
+              <span style={{flex:1,minWidth:0,wordBreak:'break-word'}}>{s.nom}
+                <span className="mut"> — marché signé</span></span>
+            </label>})}
+          {mail.signe&&!mail.signes.length&&<div className="xs" style={{color:TERRA,marginBottom:6}}>
+            Cochez au moins un fichier du marché signé.</div>}
+          {mail.signe&&!mail.dispo.some(p=>PIECES_MAIL_SIGNE.indexOf(p.doc)>=0)&&<div className="xs"
+            style={{marginBottom:6,padding:'6px 10px',borderRadius:8,background:'#FBF3E2',borderLeft:'3px solid '+AMBER,lineHeight:1.5}}>
+            Aucun plan d’exécution n’est déposé dans l’onglet PIÈCES du chantier : déposez-le là-bas pour pouvoir le joindre.</div>}
+          {!mail.dispo.length&&<div className="xs mut" style={{lineHeight:1.5}}>
+            Aucune autre pièce disponible : déposez les plans dans l’onglet PIÈCES du chantier
+            pour pouvoir les joindre.</div>}
+          {mail.dispo.map(p=>{const on=mail.cochees.indexOf(p.cle)>=0;
+            return <label key={p.cle} className="xs" style={{display:'flex',gap:6,alignItems:'flex-start',
+              marginBottom:4,cursor:'pointer',lineHeight:1.45}}>
+              <input type="checkbox" checked={on} onChange={()=>cocherPiece(p.cle)} style={{marginTop:2}}/>
+              <span style={{flex:1,minWidth:0,wordBreak:'break-word'}}>
+                {p.nom}{p.nom!==p.piece&&<span className="mut"> — {p.piece}</span>}</span>
+            </label>})}
+          <div className="xs mut" style={{marginTop:6,lineHeight:1.5}}>
+            Les pièces sont reprises depuis le Drive au moment de l’envoi, dans leur dernière version.
+            Le total doit rester sous 25 Mo.</div>
+        </Fld>
+        <div className="row" style={{gap:8}}>
+          <button className="btn acc s" disabled={mail.signe&&!mail.signes.length} onClick={envoyerMail}>Envoyer</button>
+          <button className="btn gh s" onClick={()=>setMail(null)}>Annuler</button>
+        </div>
+      </div>}
+      {mail&&mail.etat==='envoi'&&<div className="xs" style={{padding:'8px 10px',borderRadius:8,background:'#EEF1F6',color:NAVY}}>
+        Envoi en cours… (les pièces sont reprises du Drive, cela peut prendre quelques secondes)</div>}
+      {mail&&mail.etat==='ok'&&<div className="xs" role="status" style={{padding:'8px 10px',borderRadius:8,background:'#E6F2EA',
+        borderLeft:'3px solid '+GREEN,lineHeight:1.5}}>
+        <b style={{color:GREEN}}>✓ Mail envoyé</b> à {mail.destinataire}{mail.le?' le '+fd(mail.le):''}.
+        <button className="btn gh s" style={{marginLeft:10}} onClick={()=>setMail(null)}>Fermer</button></div>}
+      {mail&&mail.etat==='erreur'&&<div>
+        <div className="xs" style={{color:TERRA,lineHeight:1.5,marginBottom:8}}>{mail.msg}</div>
+        <div className="row" style={{gap:8}}>
+          <button className="btn gh s" onClick={envoyerMail}>Réessayer</button>
+          <button className="btn gh s" onClick={()=>setMail(null)}>Annuler</button>
+        </div>
+      </div>}
+  </div>;
+  const resumesLot=f?(()=>{
+    const st=STATUTS.find(x=>x.id===f.statut), avs=f.avenants||[], pv=f.id?pvDe(ch,f.id):null, nf=(f.factures||[]).length;
+    return {
+      prix:[eur(+f.montantHT||0)+' HT',f.quantitatif?(f.quantitatif.lignes||[]).filter(l=>ligneQt(l)!==0).length+' articles servis':''].filter(Boolean).join(' · '),
+      marche:[st&&st.label,f.numeroMarche?'n° '+f.numeroMarche:'',f.dateSignature?'signé le '+fd(f.dateSignature):'',
+        marcheSignes(f).length?'marché signé déposé':'',f.mailSigneLe?'envoyé à l’artisan le '+fd(f.mailSigneLe):''].filter(Boolean).join(' · '),
+      avenants:avs.length?avs.length+' avenant'+(avs.length>1?'s':'')+' · '+impactLabel(Math.round(avs.reduce((t,a)=>t+avenantMontantHT(a),0)*100)/100)+' HT':'aucun',
+      reception:pv?(pvSignes(pv).length?'PV signé déposé':pv.decision?((PV_DECISIONS.find(x=>x.id===pv.decision)||{}).l||''):'à faire'):'',
+      factures:nf+' facture'+(nf>1?'s':'')+' — '+eur(facturesTotal(f.factures)),
+    };
+  })():null;
   const formulaireLot=f?<div className="card" style={{marginBottom:0}}>
+      {f.id&&<div className="lot-entete" style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap',marginBottom:12,padding:'8px 10px',
+        background:'#fff',border:'1px solid '+RULE,borderRadius:10,boxShadow:'0 2px 8px rgba(0,0,0,.06)'}}>
+        <button type="button" onClick={fermerLot} title="Fermer la fiche du lot" aria-label={'Fermer la fiche du lot '+(f.lot||'')}
+          style={{background:'none',border:'none',padding:0,cursor:'pointer',textAlign:'left',flex:'1 1 220px',minWidth:0}}>
+          <span className="b" style={{color:NAVY}}>▾ {nom(f.artisanId)||'Entreprise non attribuée'}</span>
+          <span className="xs mut"> — {f.lot}{f.numeroMarche?' · marché n° '+f.numeroMarche:''}</span></button>
+        <button type="button" className="btn acc s" onClick={ok}>Enregistrer le lot</button>
+        <button type="button" className="btn gh s" onClick={fermerLot}>Fermer ✕</button>
+      </div>}
+      <RubriqueLot {...rub('prix')} n={1} titre="Le lot et son prix" resume={resumesLot.prix}>
       <Fld label="CORPS D'ÉTAT"><input className="in" list="corps-list" value={f.lot} onChange={e=>setF({...f,lot:e.target.value})} placeholder="Ex. Maçonnerie — Gros œuvre"/>
         <datalist id="corps-list">{CORPS.map(c=><option key={c} value={c}/>)}</datalist></Fld>
       <Fld label="ARTISAN"><select className="in" value={f.artisanId} onChange={e=>setF({...f,artisanId:e.target.value})}><option value="">— non attribué —</option>{data.artisans.map(a=><option key={a.id} value={a.id}>{a.nom} ({majCorps(a.corps)})</option>)}</select></Fld>
@@ -13586,6 +13859,8 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
         </Fld>})()}
       <Quantitatif data={data} f={f} setF={setF} save={save}/>
       <LotVersionsSauvegardees f={f} setF={setF}/>
+      </RubriqueLot>
+      <RubriqueLot {...rub('marche')} n={2} titre="Le marché de travaux" resume={resumesLot.marche}>
       <Fld label="STATUT"><select className="in" value={f.statut} onChange={e=>setF({...f,statut:e.target.value})}>{STATUTS.map(s=><option key={s.id} value={s.id}>{s.label}</option>)}</select></Fld>
       <Fld label="DATE DE SIGNATURE"><input className="in" type="date" value={f.dateSignature} onChange={e=>setF({...f,dateSignature:e.target.value})}/></Fld>
       <Fld label="CONTRAT DE MARCHÉ (PDF)">
@@ -13687,7 +13962,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
         const nSignes=marcheSignes(f).length;
         const sansPlanExe=!joignables.some(p=>PIECES_MAIL_SIGNE.indexOf(p.doc)>=0);
         return <div id="mail-artisan"><Fld label="ENVOYER À L'ARTISAN PAR MAIL">
-          {!mail&&<div>
+          {(!mail||mail.ou==='signe')&&<div>
             <div className="xs mut" style={{lineHeight:1.5,marginBottom:8}}>
               {nSignes>0
                 ?<>Le marché revenu signé (section ci-dessous) part en pièce jointe à {a.email}, avec les plans
@@ -13705,68 +13980,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
               :<button className="btn gh s" onClick={()=>ouvrirMail(false)}>Préparer l’envoi</button>}
             {f.mailSigneLe&&<div className="xs mut" style={{marginTop:6}}>Marché signé envoyé à l’artisan le {fd(f.mailSigneLe)}.</div>}
           </div>}
-          {mail&&mail.etat==='apercu'&&<div>
-            {!expediteur&&!!mail.compte&&<div className="xs" style={{marginBottom:8,padding:'8px 10px',
-              borderRadius:8,background:'#FBF3E2',borderLeft:'3px solid '+AMBER,lineHeight:1.5}}>
-              Le mail partira de <b>{mail.compte}</b>, le compte Google connecté. Pour qu’il parte
-              d’une adresse cpconstructions.fr, renseignez-la dans RÉGLAGES › Adresse d’expédition.</div>}
-            <Fld label="EXPÉDITEUR">
-              <div className="xs">{expediteur||mail.compte||'le compte Google connecté'}
-                {expediteur&&mail.compte&&<span className="mut"> · via {mail.compte}</span>}</div>
-            </Fld>
-            <Fld label="DESTINATAIRE"><div className="xs">{mail.destinataire}</div></Fld>
-            <Fld label="OBJET"><input className="in" value={mail.sujet} onChange={e=>setMail({...mail,sujet:e.target.value})}/></Fld>
-            <Fld label="MESSAGE"><textarea className="in" rows="7" value={mail.corps} onChange={e=>setMail({...mail,corps:e.target.value})}/></Fld>
-            <Fld label={'PIÈCES JOINTES ('+(mail.cochees.length+(mail.signe?mail.signes.length:1))+')'}>
-              {!mail.signe&&<div className="xs" style={{marginBottom:6,display:'flex',gap:6,alignItems:'center'}}>
-                <span style={{width:14,textAlign:'center',color:GREEN}}>✓</span>
-                <span>Marché — {f.lot||'lot'}.pdf</span>
-                <span className="mut">toujours joint, en PDF</span>
-              </div>}
-              {/* le marché signé : chaque fichier déposé, coché d'office */}
-              {mail.signe&&marcheSignes(f).map(s=>{const on=mail.signes.indexOf(s.id)>=0;
-                return <label key={s.id} className="xs" style={{display:'flex',gap:6,alignItems:'flex-start',
-                  marginBottom:4,cursor:'pointer',lineHeight:1.45}}>
-                  <input type="checkbox" checked={on} onChange={()=>cocherSigne(s.id)} style={{marginTop:2}}
-                    aria-label={'Joindre '+s.nom}/>
-                  <span style={{flex:1,minWidth:0,wordBreak:'break-word'}}>{s.nom}
-                    <span className="mut"> — marché signé</span></span>
-                </label>})}
-              {mail.signe&&!mail.signes.length&&<div className="xs" style={{color:TERRA,marginBottom:6}}>
-                Cochez au moins un fichier du marché signé.</div>}
-              {mail.signe&&!mail.dispo.some(p=>PIECES_MAIL_SIGNE.indexOf(p.doc)>=0)&&<div className="xs"
-                style={{marginBottom:6,padding:'6px 10px',borderRadius:8,background:'#FBF3E2',borderLeft:'3px solid '+AMBER,lineHeight:1.5}}>
-                Aucun plan d’exécution n’est déposé dans l’onglet PIÈCES du chantier : déposez-le là-bas pour pouvoir le joindre.</div>}
-              {!mail.dispo.length&&<div className="xs mut" style={{lineHeight:1.5}}>
-                Aucune autre pièce disponible : déposez les plans dans l’onglet PIÈCES du chantier
-                pour pouvoir les joindre.</div>}
-              {mail.dispo.map(p=>{const on=mail.cochees.indexOf(p.cle)>=0;
-                return <label key={p.cle} className="xs" style={{display:'flex',gap:6,alignItems:'flex-start',
-                  marginBottom:4,cursor:'pointer',lineHeight:1.45}}>
-                  <input type="checkbox" checked={on} onChange={()=>cocherPiece(p.cle)} style={{marginTop:2}}/>
-                  <span style={{flex:1,minWidth:0,wordBreak:'break-word'}}>
-                    {p.nom}{p.nom!==p.piece&&<span className="mut"> — {p.piece}</span>}</span>
-                </label>})}
-              <div className="xs mut" style={{marginTop:6,lineHeight:1.5}}>
-                Les pièces sont reprises depuis le Drive au moment de l’envoi, dans leur dernière version.
-                Le total doit rester sous 25 Mo.</div>
-            </Fld>
-            <div className="row" style={{gap:8}}>
-              <button className="btn acc s" disabled={mail.signe&&!mail.signes.length} onClick={envoyerMail}>Envoyer</button>
-              <button className="btn gh s" onClick={()=>setMail(null)}>Annuler</button>
-            </div>
-          </div>}
-          {mail&&mail.etat==='envoi'&&<div className="xs mut">Envoi en cours…</div>}
-          {mail&&mail.etat==='ok'&&<div className="xs" style={{color:GREEN,lineHeight:1.5}}>
-            Mail envoyé à {mail.destinataire}.
-            <button className="btn gh s" style={{marginLeft:10}} onClick={()=>setMail(null)}>Fermer</button></div>}
-          {mail&&mail.etat==='erreur'&&<div>
-            <div className="xs" style={{color:TERRA,lineHeight:1.5,marginBottom:8}}>{mail.msg}</div>
-            <div className="row" style={{gap:8}}>
-              <button className="btn gh s" onClick={envoyerMail}>Réessayer</button>
-              <button className="btn gh s" onClick={()=>setMail(null)}>Annuler</button>
-            </div>
-          </div>}
+          {mail&&mail.ou!=='signe'&&apercuMail()}
         </Fld></div>;
       })()}
       {(()=>{
@@ -13808,23 +14022,25 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
             Le contrat du lot est maintenant le marché signé. Le contrat rédigé avant signature reste ici :{' '}
             <a href={f.contratRedige} target="_blank" rel="noreferrer" style={{color:TERRA}}>ouvrir</a>.</div>}
           {/* le renvoyer à l'artisan, avec ses plans d'exécution : l'aperçu
-              s'ouvre dans la section du mail, juste au-dessus */}
+              s'ouvre ici, juste sous le bouton */}
           {!!signes.length&&(()=>{
             const a=data.artisans.find(x=>x.id===f.artisanId);
             if(!a)return null;
             if(!a.email)return <div className="xs mut" style={{marginTop:6,lineHeight:1.5}}>
               Ajoutez un e-mail sur la fiche de l’entreprise (onglet ARTISANS) pour lui envoyer le marché signé.</div>;
+            if(mail&&mail.ou==='signe')return apercuMail();
             return <div className="row" style={{gap:8,alignItems:'center',flexWrap:'wrap',marginTop:8}}>
-              <button className="btn acc s" style={{whiteSpace:'normal',maxWidth:'100%',textAlign:'left',lineHeight:1.3}} onClick={()=>{ouvrirMail(true);
-                setTimeout(()=>{const el=document.getElementById('mail-artisan');
-                  if(el&&el.scrollIntoView)el.scrollIntoView({behavior:'smooth',block:'start'})},60)}}>
+              <button className="btn acc s" style={{whiteSpace:'normal',maxWidth:'100%',textAlign:'left',lineHeight:1.3}} onClick={()=>{ouvrirMail(true,'signe');
+                setTimeout(()=>{const el=typeof document!=='undefined'&&document.getElementById&&document.getElementById('mail-signe');
+                  if(el&&el.scrollIntoView)el.scrollIntoView({behavior:'smooth',block:'nearest'})},60)}}>
                 Envoyer le marché signé à l’artisan (avec le plan d’exécution)</button>
-              {f.mailSigneLe&&<span className="xs mut">envoyé le {fd(f.mailSigneLe)}</span>}
+              {f.mailSigneLe&&<span className="xs" style={{color:GREEN}}>✓ envoyé le {fd(f.mailSigneLe)}</span>}
             </div>;
           })()}
         </Fld>;
       })()}
-      {f.id&&<Fld label="AVENANTS">
+      </RubriqueLot>
+      {f.id&&<RubriqueLot {...rub('avenants')} n={3} titre="Avenants" resume={resumesLot.avenants}><div className="fld">
         <div className="xs mut" style={{lineHeight:1.5,marginBottom:8}}>
           Une prestation ajoutée ou retirée après la mise au point technique, avant le démarrage des travaux,
           se chiffre et se fait accepter par le client ici — le marché lui-même l’exige. Le marché de travaux
@@ -13872,20 +14088,44 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
                 Il faut au moins une prestation, avec sa quantité et son prix unitaire, pour rédiger l’avenant.</div>}
               {av.lien&&<div className="row" style={{gap:14,alignItems:'center',flexWrap:'wrap',marginTop:8}}>
                 <Transmis/>
-                <a href={av.lien} target="_blank" rel="noreferrer" className="xs" style={{color:TERRA}}>Ouvrir l’avenant</a>
-                <label className="xs" style={{color:NAVY,cursor:'pointer'}}>Remplacer par la version signée
-                  <input type="file" accept={PIECES_ACCEPT} style={{display:'none'}}
-                    onChange={e=>{const file=e.target.files[0];e.target.value='';if(file)importAvenantSigne(av.id,file)}}/></label>
+                <a href={av.lien} target="_blank" rel="noreferrer" className="xs" style={{color:TERRA}}>
+                  {av.signe?'Ouvrir l’avenant signé':'Ouvrir l’avenant'}</a>
+                {av.lienRedige&&<a href={av.lienRedige} target="_blank" rel="noreferrer" className="xs" style={{color:MUTED}}>l’avenant à signer</a>}
               </div>}
+              {/* l'avenant revenu signé : glissé ici, il part sur le Drive et se garde aussitôt */}
+              {av.lien&&(av.signe
+                ?<div className="row xs" style={{gap:10,alignItems:'center',flexWrap:'wrap',marginTop:6,marginBottom:10}}>
+                  <span style={{color:GREEN}}>✓ Avenant signé déposé{av.signe.le?' le '+fd(av.signe.le):''}</span>
+                  {av.signe.nom&&<span className="mut" style={{wordBreak:'break-word'}}>{av.signe.nom}</span>}
+                  <ZoneDepot lien titre={depotAvenant===av.id?'Envoi…':'Remplacer'} label={'Remplacer l’avenant signé n° '+av.numero}
+                    accept={PIECES_ACCEPT} occupe={depotAvenant===av.id} onFiles={([x])=>importAvenantSigne(av.id,x)}/>
+                </div>
+                :<ZoneDepot titre={depotAvenant===av.id?'Envoi sur le Drive…':'Déposer l’avenant signé'} label={'Déposer l’avenant signé n° '+av.numero}
+                  aide="Glissez ici l’avenant revenu signé, ou cliquez pour le choisir : il part sur le Drive › Avenants"
+                  accept={PIECES_ACCEPT} occupe={depotAvenant===av.id} onFiles={([x])=>importAvenantSigne(av.id,x)} style={{marginTop:8}}/>)}
               {av.lien&&<Fld label="DATE DE SIGNATURE">
                 <input className="in" type="date" value={av.dateSignature||''}
                   onChange={e=>majAvenant(av.id,a=>({...a,dateSignature:e.target.value}))}/>
               </Fld>}
-              {av.lien&&!ch.emailClient&&<div className="xs mut" style={{marginTop:6,lineHeight:1.5}}>
-                Aucun e-mail enregistré pour {ch.client||'ce client'} — ajoutez-le dans la fiche du chantier
-                pour pouvoir lui envoyer l’avenant.</div>}
-              {av.lien&&ch.emailClient&&!(mailAvenant&&mailAvenant.avenantId===av.id)&&
-                <button className="btn gh s" onClick={()=>ouvrirMailAvenant(av)}>Envoyer au client par mail</button>}
+              {/* signé : il repart au(x) client(s) et à l'entreprise ; avant, à faire signer au client */}
+              {(()=>{
+                if(!av.lien||(mailAvenant&&mailAvenant.avenantId===av.id))return null;
+                const signeF=avenantSigneFichier(av);
+                if(signeF){
+                  const art=data.artisans.find(x=>x.id===f.artisanId);
+                  const aucun=!emailsClients(ch,data).length&&!(art&&emailsDans(art.email).length);
+                  return <div className="row" style={{gap:10,alignItems:'center',flexWrap:'wrap',marginTop:4}}>
+                    {aucun?<span className="xs mut" style={{lineHeight:1.5}}>Aucun e-mail enregistré pour le client (fiche du chantier) ni pour l’entreprise (onglet ARTISANS) :
+                      ajoutez-en un pour envoyer l’avenant signé.</span>
+                      :<button className="btn acc s" onClick={()=>ouvrirMailAvenantSigne(av)}>Envoyer l’avenant signé au client et à l’entreprise</button>}
+                    {av.signeEnvoi&&<span className="xs" style={{color:GREEN}}>✓ envoyé le {fd(av.signeEnvoi.le)} à {(av.signeEnvoi.a||[]).join(', ')}</span>}
+                  </div>;
+                }
+                if(!ch.emailClient)return <div className="xs mut" style={{marginTop:6,lineHeight:1.5}}>
+                  Aucun e-mail enregistré pour {ch.client||'ce client'} — ajoutez-le dans la fiche du chantier
+                  pour pouvoir lui envoyer l’avenant.</div>;
+                return <button className="btn gh s" onClick={()=>ouvrirMailAvenant(av)}>Envoyer au client par mail</button>;
+              })()}
               {mailAvenant&&mailAvenant.avenantId===av.id&&mailAvenant.etat==='apercu'&&<div className="card" style={{padding:10,marginTop:8}}>
                 {!expediteur&&!!mailAvenant.compte&&<div className="xs" style={{marginBottom:8,padding:'8px 10px',
                   borderRadius:8,background:'#FBF3E2',borderLeft:'3px solid '+AMBER,lineHeight:1.5}}>
@@ -13895,17 +14135,32 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
                   <div className="xs">{expediteur||mailAvenant.compte||'le compte Google connecté'}
                     {expediteur&&mailAvenant.compte&&<span className="mut"> · via {mailAvenant.compte}</span>}</div>
                 </Fld>
-                <Fld label="DESTINATAIRE"><div className="xs">{mailAvenant.destinataire}</div></Fld>
+                {mailAvenant.signe
+                  ?<Fld label="DESTINATAIRES">
+                    {mailAvenant.dest.map(d=><label key={d.adr} className="xs" style={{display:'flex',gap:6,alignItems:'flex-start',marginBottom:4,cursor:'pointer',lineHeight:1.45}}>
+                      <input type="checkbox" checked={d.on} onChange={()=>cocherDestAvenant(d.adr)} aria-label={'Envoyer à '+d.adr} style={{marginTop:2}}/>
+                      <span style={{wordBreak:'break-word'}}>{d.adr} <span className="mut">— {d.qui}</span></span></label>)}
+                    {!mailAvenant.dest.some(d=>d.on)&&<div className="xs" style={{color:TERRA}}>Cochez au moins un destinataire.</div>}
+                  </Fld>
+                  :<Fld label="DESTINATAIRE"><div className="xs">{mailAvenant.destinataire}</div></Fld>}
                 <Fld label="OBJET"><input className="in" value={mailAvenant.sujet} onChange={e=>setMailAvenant({...mailAvenant,sujet:e.target.value})}/></Fld>
                 <Fld label="MESSAGE"><textarea className="in" rows="7" value={mailAvenant.corps} onChange={e=>setMailAvenant({...mailAvenant,corps:e.target.value})}/></Fld>
+                {mailAvenant.signe&&<Fld label="PIÈCE JOINTE">
+                  <div className="xs" style={{lineHeight:1.5}}>{mailAvenant.fichier.nom||'L’avenant signé, tel qu’il est sur le Drive'}
+                    <span className="mut"> — repris du Drive au moment de l’envoi</span></div>
+                  {mailAvenant.fichier.ancien&&<div className="xs" style={{marginTop:4,color:AMBER,lineHeight:1.5}}>
+                    Fichier déposé avant que l’application ne distingue l’avenant signé : <a href={mailAvenant.fichier.lien} target="_blank" rel="noreferrer" style={{color:TERRA}}>ouvrez-le</a> pour
+                    vérifier que c’est bien la version signée (sinon, déposez-la avec « Déposer l’avenant signé »).</div>}
+                </Fld>}
                 <div className="row" style={{gap:8}}>
-                  <button className="btn acc s" onClick={envoyerAvenant}>Envoyer</button>
+                  <button className="btn acc s" disabled={mailAvenant.signe&&!mailAvenant.dest.some(d=>d.on)} onClick={envoyerAvenant}>Envoyer</button>
                   <button className="btn gh s" onClick={()=>setMailAvenant(null)}>Annuler</button>
                 </div>
               </div>}
-              {mailAvenant&&mailAvenant.avenantId===av.id&&mailAvenant.etat==='envoi'&&<div className="xs mut" style={{marginTop:8}}>Envoi en cours…</div>}
-              {mailAvenant&&mailAvenant.avenantId===av.id&&mailAvenant.etat==='ok'&&<div className="xs" style={{marginTop:8,color:GREEN,lineHeight:1.5}}>
-                Avenant envoyé à {mailAvenant.destinataire}.
+              {mailAvenant&&mailAvenant.avenantId===av.id&&mailAvenant.etat==='envoi'&&<div className="xs" style={{marginTop:8,padding:'8px 10px',borderRadius:8,background:'#EEF1F6',color:NAVY}}>Envoi en cours…</div>}
+              {mailAvenant&&mailAvenant.avenantId===av.id&&mailAvenant.etat==='ok'&&<div className="xs" role="status" style={{marginTop:8,padding:'8px 10px',borderRadius:8,
+                background:'#E6F2EA',borderLeft:'3px solid '+GREEN,lineHeight:1.5}}>
+                <b style={{color:GREEN}}>✓ {mailAvenant.signe?'Avenant signé envoyé':'Avenant envoyé'}</b> à {mailAvenant.destinataire}.
                 <button className="btn gh s" style={{marginLeft:10}} onClick={()=>setMailAvenant(null)}>Fermer</button></div>}
               {mailAvenant&&mailAvenant.avenantId===av.id&&mailAvenant.etat==='erreur'&&<div style={{marginTop:8}}>
                 <div className="xs" style={{color:TERRA,lineHeight:1.5,marginBottom:8}}>{mailAvenant.msg}</div>
@@ -13926,8 +14181,10 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
           </div>;
         })}
         <button className="btn gh s" onClick={addAvenant}>+ Avenant</button>
-      </Fld>}
-      {f.id&&<Fld label="PV DE RÉCEPTION"><PvReception data={data} ch={ch} m={f} save={save}/></Fld>}
+      </div></RubriqueLot>}
+      {f.id&&<RubriqueLot {...rub('reception')} n={4} titre="Réception des travaux (PV)" resume={resumesLot.reception}>
+        <div className="fld"><PvReception data={data} ch={ch} m={f} save={save}/></div></RubriqueLot>}
+      <RubriqueLot {...rub('factures')} n={f.id?5:3} titre="Factures et notes" resume={resumesLot.factures}>
       <Fld label="NOTES"><textarea className="in" rows="2" value={f.notes} onChange={e=>setF({...f,notes:e.target.value})}/></Fld>
       <Fld label={"FACTURES — total "+eur(facturesTotal(f.factures))}>
         {(f.factures||[]).map(x=><div key={x.id} className="row" style={{gap:6,marginBottom:6,alignItems:'center'}}>
@@ -13951,6 +14208,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
         {luFacture&&luFacture.patch===null&&<div className="xs mut" style={{marginTop:6,lineHeight:1.5}}>
           Facture lue, mais montant et date étaient déjà saisis : rien n'a été modifié.</div>}
       </Fld>
+      </RubriqueLot>
       <DriveStatus/>
       <Acts onSave={ok} onCancel={()=>setF(null)} onDel={f.id?()=>{save({...data,marches:data.marches.filter(m=>m.id!==f.id)});setF(null)}:null}/>
     </div>:null;
@@ -13994,7 +14252,8 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
                 <td style={{padding:'8px 4px'}}>
                   <div className="row" style={{gap:6,alignItems:'flex-start'}}>
                     <Poignee onPointerDown={e=>glisseLots.saisir(i,e)} titre={'Déplacer le lot '+m.lot}/>
-                    <button onClick={()=>setOuv(ouv===kE?'':kE)} className="b"
+                    <button onClick={()=>basculerLot(m)} className="b" aria-expanded={!!(f&&f.id===m.id)}
+                      title={f&&f.id===m.id?'Fermer la fiche du lot':'Ouvrir la fiche du lot'}
                       style={{textAlign:'left',background:'none',border:'none',padding:0,color:solde?MUTED:NAVY,cursor:'pointer',flex:1,minWidth:0}}>
                       {nom(m.artisanId)}</button>
                     {solde&&<Solde/>}
@@ -14002,7 +14261,8 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
                   </div>
                   <div className="mut" style={{marginTop:2}}>{m.lot}</div>
                   {st&&<div style={{color:st.c,marginTop:2}}>{st.label}</div>}
-                  <button onClick={()=>openRow(m)} style={{background:'none',border:'none',padding:0,marginTop:2,color:TERRA,cursor:'pointer',textAlign:'left'}}>Modifier le lot ›</button>
+                  <button onClick={()=>basculerLot(m)} style={{background:'none',border:'none',padding:0,marginTop:2,color:TERRA,cursor:'pointer',textAlign:'left'}}>
+                    {f&&f.id===m.id?'‹ Fermer le lot':'Modifier le lot ›'}</button>
                 </td>
                 {/* au centre le marché lui-même */}
                 <td style={{padding:'8px 4px',textAlign:'right'}}>
