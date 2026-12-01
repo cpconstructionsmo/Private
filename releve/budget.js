@@ -255,11 +255,28 @@ export function surfaceAuto(o, piecesPlan, projet) {
   return { valeur: o.defaut, source: 'defaut' };
 }
 
-/* un ouvrage choisi : { id, ouvrageId, surface (null = automatique), niveau } */
+/* Les travaux que l'on chiffre pièce par pièce : au m² de sol de la pièce (cuisine, salle de bains, finitions, réseaux intérieurs).
+   Les autres (façade, toiture, isolation, fenêtres, pompe à chaleur…) concernent la maison entière. */
+export const OUVRAGES_PIECE = ['cuisine', 'sdb', 'rafraichissement', 'peinture', 'sols', 'electricite', 'plomberie'];
+/* la clé d'une pièce dans les choix : son identifiant s'il y en a un (dessin), sinon son nom (un doublon prend un rang : « dégagement #2 ») */
+export function piecesAvecCle(pieces) {
+  const vus = new Map();
+  return (Array.isArray(pieces) ? pieces : []).map(p => {
+    const base = String(p.id || (p.nom || '').trim().toLowerCase() || 'piece'), n = (vus.get(base) || 0) + 1; vus.set(base, n);
+    return { ...p, cle: n > 1 ? base + ' #' + n : base };
+  });
+}
+/* un ouvrage choisi : { id, ouvrageId, surface (null = automatique), niveau, piece (clé de la pièce, si chiffré pièce par pièce) } */
 export function calculerOuvrage(choix, table, piecesPlan, projet) {
   const o = (table || OUVRAGES).find(x => x.id === choix.ouvrageId);
   if (!o) return { id: choix.id, manque: 'ouvrage', min: 0, max: 0, med: 0 };
-  const auto = surfaceAuto(o, piecesPlan, projet), saisie = nb(choix.surface);
+  let auto = surfaceAuto(o, piecesPlan, projet);
+  // chiffré pour une pièce : sa surface de sol (le plan, ou le dessin), pas la maison entière
+  if (choix.piece && o.unite === 'm2') {
+    const pc = piecesAvecCle(piecesPlan).find(x => x.cle === choix.piece);
+    auto = pc && nb(pc.sol) > 0 ? { valeur: Math.round(nb(pc.sol) * 100) / 100, source: 'piece', detail: pc.nom } : { valeur: 0, source: 'piece', detail: 'pièce introuvable' };
+  }
+  const saisie = nb(choix.surface);
   const surface = o.unite === 'forfait' ? 1 : saisie != null && saisie >= 0 ? saisie : auto.valeur;
   const niveau = choix.niveau || 'standard', p = prixNiveau(o.prix, niveau);
   if (!p) return { id: choix.id, ouvrage: o, surface, niveau, manque: 'prix', min: 0, max: 0, med: 0 };

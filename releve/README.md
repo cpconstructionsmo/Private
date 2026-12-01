@@ -66,6 +66,14 @@ reprise sur PC. Adresse : `https://cpconstructionsmo.github.io/Private/releve/`.
 - Le total TTC s'affiche aussitôt (il « roule » jusqu'à sa valeur), avec une
   jauge et le voyant face à l'enveloppe du client. Indicatif, non
   contractuel ; arrondi à la centaine.
+- **« Pièce par pièce »** : pour chaque pièce du plan (ou du dessin rapide),
+  on touche ses travaux (cuisine, salle de bains, rafraîchissement, peinture,
+  sols, électricité, plomberie) ; sa fourchette s'affiche (au m² de sol de la
+  pièce, mêmes prix que « ⚙ Prix au m² »), la gamme éco / standard / haut de
+  gamme s'applique à toute la pièce, et le total du budget les additionne
+  (`budget.ouvrages[].piece`). Une pièce disparue du plan vaut 0 €, signalée.
+  Masqué si « Rénovation complète » est choisie (déjà comprise). Tests :
+  `t_releve_budget_piece.js`, `releve_budget_piece_navigateur.js`.
 - **« Approfondir »** (replié) : ajustements (état, accès, imprévus) et
   postes détaillés avec quantités (l'ancien mode, qui s'ajoute au total).
 - **« ⚙ Prix au m² »** : mini, médian, maxi de chaque travail (TTC posé).
