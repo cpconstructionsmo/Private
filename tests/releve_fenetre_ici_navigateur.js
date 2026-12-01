@@ -44,6 +44,12 @@ let b;
   const visible=await p.evaluate(()=>{const r=document.getElementById('barreMur').getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight});
   chk(visible,'la barre est visible sans faire défiler l’écran');
   await p.screenshot({path:SORTIE+'/releve_fenetre_ici.png'});
+  /* supprimer tout un mur : un passage sur toute sa longueur */
+  chk(await p.locator('#supprimerMur').count()===1,'« ⛏ Supprimer tout ce mur » est proposé dans la barre du mur');
+  await p.click('#supprimerMur');
+  const dm=await p.evaluate(async()=>{for(let i=0;i<60;i++){const L=Object.values(window.__etat.lignes||{});const d=L[0]&&L[0].donnees.valeurs.dessin;if(d&&d.ouvertures&&d.ouvertures.length)return {o:d.ouvertures[0],p:d.pieces[0]};await new Promise(r=>setTimeout(r,150))}return null});
+  chk(dm&&dm.o.type==='passage'&&dm.o.cote==='haut'&&dm.o.position===0&&Math.abs(dm.o.largeur-Number(dm.p.longueur))<0.02,'le mur du haut est supprimé : un passage de toute sa longueur ('+(dm&&dm.o.largeur)+' m)');
+  await p.click('.apercuDessin [data-piece-dessin]');await p.waitForSelector('#barreMur');await p.click('#barreMur [data-mur-cote="haut"]');
   await p.click('#barreMur [data-mur-ajout="fenetre"]');
   await p.waitForFunction(()=>document.querySelectorAll('.ouvDessin').length===1);
   chk(await p.locator('.ouvDessin [data-cote="haut"]').first().evaluate(e=>e.classList.contains('on')),'la fenêtre est posée sur le mur choisi (haut)');

@@ -90,6 +90,12 @@ reprise sur PC. Adresse : `https://cpconstructionsmo.github.io/Private/releve/`.
   face reste ; « Toute la pièce » la décale sans la redimensionner (test
   `releve_aligner_navigateur.js`). Copie annotée : outil « 🖐 Plan » (ou
   bouton du milieu, Alt + souris, molette) pour déplacer tout le plan.
+- **Cloison et mur supprimé** (dessin rapide) : en croquis, « ▬ Cloison » pose
+  un mur seul en deux clics (symbole `cloison`, redressée, bouts collés aux
+  murs proches, épaisseur 5 à 30 cm réglable, visible en plan et en 3D) ;
+  « ⛏ Supprimer tout ce mur » (barre du mur) y met un passage sur toute sa
+  longueur ; « ✖ Abandonner ce tracé » efface un tracé « Mur par mur » en
+  cours. Tests : `releve_cloison_navigateur.js`, `releve_fenetre_ici_navigateur.js`.
 - **« Approfondir »** (replié) : ajustements (état, accès, imprévus) et
   postes détaillés avec quantités (l'ancien mode, qui s'ajoute au total).
 - **« ⚙ Prix au m² »** : mini, médian, maxi de chaque travail (TTC posé).

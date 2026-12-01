@@ -351,16 +351,16 @@ function vueEtage(M, k) {
 const TAILLES_SYM = { radiateur: [1.0, 0.12], chaudiere: [0.6, 0.6], cumulus: [0.6, 0.6], poele: [0.6, 0.6], wc: [0.4, 0.65], lavabo: [0.6, 0.45],
   douche: [0.9, 0.9], baignoire: [1.7, 0.75], evier: [1.2, 0.6], plaque: [0.6, 0.6], frigo: [0.6, 0.65], lave_vaisselle: [0.6, 0.6], lave_linge: [0.6, 0.6],
   plan_travail: [2.4, 0.6], tableau: [0.5, 0.15], prise: [0.2, 0.1], interrupteur: [0.15, 0.1], lumiere: [0.3, 0.3], vmc: [0.3, 0.3],
-  lit: [1.6, 2.0], canape: [2.0, 0.9], table: [1.6, 0.9], escalier: [2.6, 0.9] };
+  lit: [1.6, 2.0], canape: [2.0, 0.9], table: [1.6, 0.9], cloison: [2.0, 0.1], escalier: [2.6, 0.9] };
 const NOMS_SYM = { radiateur: 'Radiateur', chaudiere: 'Chaudière', cumulus: 'Chauffe-eau', poele: 'Poêle', wc: 'WC', lavabo: 'Lavabo', douche: 'Douche',
   baignoire: 'Baignoire', evier: 'Évier', plaque: 'Plaque de cuisson', frigo: 'Réfrigérateur', lave_vaisselle: 'Lave-vaisselle', lave_linge: 'Lave-linge',
   plan_travail: 'Plan de travail', tableau: 'Tableau électrique', prise: 'Prise', interrupteur: 'Interrupteur', lumiere: 'Point lumineux', vmc: 'Bouche VMC',
-  lit: 'Lit', canape: 'Canapé', table: 'Table', escalier: 'Trémie d’escalier' };
+  lit: 'Lit', canape: 'Canapé', table: 'Table', cloison: 'Cloison', escalier: 'Trémie d’escalier' };
 const FAMILLES_SYM = [['Chauffage', ['radiateur', 'chaudiere', 'cumulus', 'poele']], ['Sanitaire', ['wc', 'lavabo', 'douche', 'baignoire']],
   ['Cuisine et buanderie', ['evier', 'plaque', 'frigo', 'lave_vaisselle', 'lave_linge', 'plan_travail']],
-  ['Électricité et ventilation', ['tableau', 'prise', 'interrupteur', 'lumiere', 'vmc']], ['Mobilier', ['lit', 'canape', 'table']], ['Escalier', ['escalier']]];
+  ['Électricité et ventilation', ['tableau', 'prise', 'interrupteur', 'lumiere', 'vmc']], ['Mobilier', ['lit', 'canape', 'table']], ['Cloison', ['cloison']], ['Escalier', ['escalier']]];
 /* hauteurs en 3D (bas, haut, en m au-dessus du sol) ; « plafond » : collé sous le plafond de l'étage */
-const HAUTEURS_SYM = { radiateur: [0.15, 0.75], chaudiere: [1.0, 1.75], cumulus: [0, 1.5], poele: [0, 0.9], wc: [0, 0.42], lavabo: [0.7, 0.86],
+const HAUTEURS_SYM = { cloison: [0, 2.5], radiateur: [0.15, 0.75], chaudiere: [1.0, 1.75], cumulus: [0, 1.5], poele: [0, 0.9], wc: [0, 0.42], lavabo: [0.7, 0.86],
   douche: [0, 0.06], baignoire: [0, 0.56], evier: [0, 0.9], plaque: [0, 0.92], frigo: [0, 1.85], lave_vaisselle: [0, 0.85], lave_linge: [0, 0.85],
   plan_travail: [0, 0.9], tableau: [1.2, 1.8], prise: [0.25, 0.33], interrupteur: [1.0, 1.1], lumiere: 'plafond', vmc: 'plafond',
   lit: [0, 0.5], canape: [0, 0.8], table: [0, 0.75] };
@@ -443,6 +443,7 @@ function dessinerSymboles(b, M, T, fs) {
         for (let k = 0; k < n; k++) { const u = -L + s.l * (k + 0.5) / n; rect(u - c0, -W - 0.35, u + c0, -W - 0.05, st); rect(u - c0, W + 0.05, u + c0, W + 0.35, st); }
         break;
       }
+      case 'cloison': rect(-L, -W, L, W, { fill: '#6B7280', stroke: '#111827', w: 1 }); break;   // un mur neuf ou à créer : plein, comme un mur
       default: rect(-L, -W, L, W, st);
     }
   });
@@ -721,7 +722,7 @@ class Vue3D {
         grp.position.set(s.x, z0, s.y); grp.rotation.y = rot; g.add(grp); return;
       }
       const hp = (M.etages[s.etage] && M.etages[s.etage].hauteur) || 2.5;
-      const hs = HAUTEURS_SYM[s.type] === 'plafond' ? [hp - 0.04, hp - 0.01] : (HAUTEURS_SYM[s.type] || [0, 0.8]), hh = hs[1] - hs[0];
+      const hs = s.type === 'cloison' ? [0, hp] : HAUTEURS_SYM[s.type] === 'plafond' ? [hp - 0.04, hp - 0.01] : (HAUTEURS_SYM[s.type] || [0, 0.8]), hh = hs[1] - hs[0];
       if (s.type === 'table') {
         // plateau et quatre pieds : une boîte pleine ferait un meuble bas, pas une table
         const grp = new THREE.Group(), ep = 0.04, pied = 0.05;
