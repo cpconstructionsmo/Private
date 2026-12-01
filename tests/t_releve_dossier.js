@@ -22,6 +22,10 @@ const {chk,fin}=verif();
   poser('plan',{releve:{},resume:{pieces:1,surface:12.5,detail:[{id:'p1',nom:'Cuisine',sol:12.5,hauteur:2.5,etage:0}]}});
   poser('budget',{ouvrages:[{id:'o1',ouvrageId:'cuisine',surface:null,niveau:'standard'}],lignes:[],ajust:{}});
 
+  /* un travail chiffré pour une pièce porte le nom de la pièce dans l'estimation du dossier */
+  { const vp=M.modifier(v,'budget',{ouvrages:[{id:'o9',ouvrageId:'cuisine',piece:'p1',surface:null,niveau:'standard'}],lignes:[],ajust:{}});
+    const e=D.dossierClient(vp,{table:B.OUVRAGES}).estimation;
+    chk(e&&e.lignes.length===1&&e.lignes[0].libelle==='Cuisine — Cuisine'&&/12,5 m²/.test(e.lignes[0].quantite),'estimation du dossier : « Cuisine — <pièce> », surface de la pièce'); }
   const d=D.dossierClient(v,{table:B.OUVRAGES});
   const tout=JSON.stringify(d);
   chk(d.client==='Mme Anne FICTIF'&&d.adresse==='1 rue Imaginaire, 61000 Alençon'&&d.garde&&d.garde.id==='g','page de garde : client, adresse des travaux, photo de garde');
