@@ -265,7 +265,7 @@ const GOOGLE_CLIENT_ID='587680123573-hcqogjqntf39rflu3bmme0oqvj91scmi.apps.googl
 /* Affiché dans l'onglet Données. À monter à chaque changement visible, pour
    qu'on puisse dire « vous devez voir tel numéro » au lieu de deviner si la
    page servie est à jour ou sortie du cache du navigateur. */
-const VERSION='2026-12-01 · Mails : bulle de confirmation, envoi des gros mails (marché signé) ; avenant signé envoyé au client et à l’entreprise ; fiche du lot en rubriques, ouverte et fermée par le nom de l’entreprise';
+const VERSION='2026-12-01 · Avenant d’un lot envoyé à l’entreprise pour signature ; gros mail sans réponse de Gmail : « il a pu partir », à vérifier avant de réessayer';
 /* les corps d'état s'écrivent en majuscules partout — sur les marchés comme
    sur les documents imprimés — à la façon des bordereaux fournisseurs
    (« 033 FACADES », « 058 GOUTTIERES ALU »…) : .toUpperCase() plutôt que de
@@ -8599,8 +8599,9 @@ async function gmailEnvoyer(token,params){
   const bulle={a:params.destinataire,cc:params.cc||'',sujet:params.sujet,
     pieces:(params.pieces||[]).map(p=>p.nom),taille:mime.length};
   let r;
+  const gros=mime.length>GMAIL_ENVOI_SIMPLE_MAX;
   try{
-    r=mime.length>GMAIL_ENVOI_SIMPLE_MAX
+    r=gros
       ?await fetch('https://www.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=media',{
         method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'message/rfc822'},
         body:new Blob([mime],{type:'message/rfc822'}),
@@ -8610,7 +8611,13 @@ async function gmailEnvoyer(token,params){
         body:JSON.stringify({raw:base64Url(mime)}),
       });
   }catch(e){
-    const msg='la messagerie ne répond pas — vérifiez la connexion, puis réessayez';
+    /* l'adresse « /upload » de Gmail répond sans les en-têtes qui laissent
+       le navigateur lire sa réponse (vérifié : Drive les donne, Gmail non) :
+       le message a pu partir quand même. Le dire, pour ne pas l'envoyer deux
+       fois ; ailleurs, c'est la connexion. */
+    const msg=gros
+      ?'la messagerie n’a pas confirmé l’envoi de ce mail de '+tailleMo(mime.length)+' : il a pu partir quand même. Regardez dans les « Messages envoyés » de Gmail avant de réessayer'
+      :'la messagerie ne répond pas — vérifiez la connexion, puis réessayez';
     bulleMail({...bulle,ok:false,msg});
     throw new Error(msg);
   }
@@ -13589,16 +13596,24 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
     setDepotAvenant('');
   };
   const [mailAvenant,setMailAvenant]=useState(null);
-  const ouvrirMailAvenant=av=>{
+  /* l'avenant à signer part au client, ou à l'entreprise (pour qu'elle le
+     signe aussi, avec son cachet) : même pièce, l'avenant en PDF */
+  const ouvrirMailAvenant=(av,pour='client')=>{
     const montant=avenantMontantHT(av);
-    setMailAvenant({avenantId:av.id,etat:'apercu',compte:'',
-      destinataire:ch.emailClient,
+    const a=pour==='entreprise'?data.artisans.find(x=>x.id===f.artisanId)||null:null;
+    setMailAvenant({avenantId:av.id,pour,etat:'apercu',compte:'',
+      destinataire:pour==='entreprise'?(emailsDans(a&&a.email)[0]||''):ch.emailClient,
       sujet:'Avenant n° '+av.numero+(f.numeroMarche?' au marché n° '+f.numeroMarche:' au marché')
         +' — '+(f.lot||'lot')+' — '+(ch.nom||''),
-      corps:'Bonjour,\n\nSuite à la mise au point technique, veuillez trouver ci-joint l’avenant n° '+av.numero
-        +' au marché de travaux du lot « '+(f.lot||'')+' », portant sur '
+      corps:'Bonjour,\n\n'+(pour==='entreprise'
+          ?'Veuillez trouver ci-joint, pour signature, l’avenant n° '+av.numero+' à votre marché de travaux'
+            +(f.numeroMarche?' n° '+f.numeroMarche:'')+' du lot « '+(f.lot||'')+' » — '+(ch.nom||'')+', portant sur '
+          :'Suite à la mise au point technique, veuillez trouver ci-joint l’avenant n° '+av.numero
+            +' au marché de travaux du lot « '+(f.lot||'')+' », portant sur ')
         +(montant>=0?'un complément':'une diminution')+' de '+eur(Math.abs(montant))+' HT.'
-        +'\n\nMerci de me le retourner signé — « lu et approuvé, bon pour accord » — avant toute exécution des prestations concernées.'
+        +(pour==='entreprise'
+          ?'\n\nMerci de me le retourner daté, signé et revêtu du cachet de l’entreprise — « lu et approuvé, bon pour accord » — avant toute exécution des prestations concernées.'
+          :'\n\nMerci de me le retourner signé — « lu et approuvé, bon pour accord » — avant toute exécution des prestations concernées.')
         +'\n\nCordialement,\n'+SIGNATAIRE_MAIL,
     });
     getDriveToken().then(driveCompteConnecte).then(c=>setMailAvenant(p=>p&&({...p,compte:c}))).catch(()=>{});
@@ -13660,7 +13675,9 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
       await gmailEnvoyer(token,{destinataire:mailAvenant.destinataire,
         sujet:mailAvenant.sujet,corps:mailAvenant.corps,pieces,
         expediteur,expediteurNom:expediteur?SIGNATAIRE_MAIL:''});
-      majAvenant(av.id,a2=>({...a2,envoyeLe:today()}));
+      /* l'envoi à l'entreprise se garde aussitôt, comme celui de l'avenant signé */
+      if(mailAvenant.pour==='entreprise')garderAvenant(av.id,{entrepriseEnvoi:{le:today(),a:mailAvenant.destinataire}});
+      else majAvenant(av.id,a2=>({...a2,envoyeLe:today()}));
       setMailAvenant(p=>({...p,etat:'ok'}));
     }catch(e){
       const c=String((e&&(e.error||e.message))||e);
@@ -14121,10 +14138,23 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
                     {av.signeEnvoi&&<span className="xs" style={{color:GREEN}}>✓ envoyé le {fd(av.signeEnvoi.le)} à {(av.signeEnvoi.a||[]).join(', ')}</span>}
                   </div>;
                 }
-                if(!ch.emailClient)return <div className="xs mut" style={{marginTop:6,lineHeight:1.5}}>
-                  Aucun e-mail enregistré pour {ch.client||'ce client'} — ajoutez-le dans la fiche du chantier
-                  pour pouvoir lui envoyer l’avenant.</div>;
-                return <button className="btn gh s" onClick={()=>ouvrirMailAvenant(av)}>Envoyer au client par mail</button>;
+                /* à signer : au client, et à l'entreprise — chacun son bouton */
+                const art=data.artisans.find(x=>x.id===f.artisanId);
+                const adrArt=emailsDans(art&&art.email)[0];
+                return <div style={{marginTop:4}}>
+                  <div className="row" style={{gap:8,alignItems:'center',flexWrap:'wrap'}}>
+                    {ch.emailClient&&<button className="btn gh s" onClick={()=>ouvrirMailAvenant(av)}>Envoyer au client par mail</button>}
+                    {adrArt&&<button className="btn gh s" onClick={()=>ouvrirMailAvenant(av,'entreprise')}>Envoyer à l’entreprise pour signature</button>}
+                  </div>
+                  {av.envoyeLe&&<div className="xs" style={{color:GREEN,marginTop:4}}>✓ envoyé au client le {fd(av.envoyeLe)}</div>}
+                  {av.entrepriseEnvoi&&<div className="xs" style={{color:GREEN,marginTop:4}}>✓ envoyé à l’entreprise le {fd(av.entrepriseEnvoi.le)} ({av.entrepriseEnvoi.a})</div>}
+                  {!ch.emailClient&&<div className="xs mut" style={{marginTop:6,lineHeight:1.5}}>
+                    Aucun e-mail enregistré pour {ch.client||'ce client'} — ajoutez-le dans la fiche du chantier
+                    pour pouvoir lui envoyer l’avenant.</div>}
+                  {!adrArt&&<div className="xs mut" style={{marginTop:6,lineHeight:1.5}}>
+                    Aucun e-mail enregistré pour {(art&&art.nom)||'l’entreprise'} — ajoutez-le dans sa fiche (onglet ARTISANS)
+                    pour pouvoir lui envoyer l’avenant à signer.</div>}
+                </div>;
               })()}
               {mailAvenant&&mailAvenant.avenantId===av.id&&mailAvenant.etat==='apercu'&&<div className="card" style={{padding:10,marginTop:8}}>
                 {!expediteur&&!!mailAvenant.compte&&<div className="xs" style={{marginBottom:8,padding:'8px 10px',
@@ -14142,7 +14172,8 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
                       <span style={{wordBreak:'break-word'}}>{d.adr} <span className="mut">— {d.qui}</span></span></label>)}
                     {!mailAvenant.dest.some(d=>d.on)&&<div className="xs" style={{color:TERRA}}>Cochez au moins un destinataire.</div>}
                   </Fld>
-                  :<Fld label="DESTINATAIRE"><div className="xs">{mailAvenant.destinataire}</div></Fld>}
+                  :<Fld label="DESTINATAIRE"><div className="xs">{mailAvenant.destinataire}
+                    <span className="mut"> — {mailAvenant.pour==='entreprise'?'Entreprise — '+((data.artisans.find(x=>x.id===f.artisanId)||{}).nom||''):'Client — '+(ch.client||'')}</span></div></Fld>}
                 <Fld label="OBJET"><input className="in" value={mailAvenant.sujet} onChange={e=>setMailAvenant({...mailAvenant,sujet:e.target.value})}/></Fld>
                 <Fld label="MESSAGE"><textarea className="in" rows="7" value={mailAvenant.corps} onChange={e=>setMailAvenant({...mailAvenant,corps:e.target.value})}/></Fld>
                 {mailAvenant.signe&&<Fld label="PIÈCE JOINTE">
@@ -14160,7 +14191,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
               {mailAvenant&&mailAvenant.avenantId===av.id&&mailAvenant.etat==='envoi'&&<div className="xs" style={{marginTop:8,padding:'8px 10px',borderRadius:8,background:'#EEF1F6',color:NAVY}}>Envoi en cours…</div>}
               {mailAvenant&&mailAvenant.avenantId===av.id&&mailAvenant.etat==='ok'&&<div className="xs" role="status" style={{marginTop:8,padding:'8px 10px',borderRadius:8,
                 background:'#E6F2EA',borderLeft:'3px solid '+GREEN,lineHeight:1.5}}>
-                <b style={{color:GREEN}}>✓ {mailAvenant.signe?'Avenant signé envoyé':'Avenant envoyé'}</b> à {mailAvenant.destinataire}.
+                <b style={{color:GREEN}}>✓ {mailAvenant.signe?'Avenant signé envoyé':mailAvenant.pour==='entreprise'?'Avenant envoyé à l’entreprise pour signature':'Avenant envoyé'}</b> à {mailAvenant.destinataire}.
                 <button className="btn gh s" style={{marginLeft:10}} onClick={()=>setMailAvenant(null)}>Fermer</button></div>}
               {mailAvenant&&mailAvenant.avenantId===av.id&&mailAvenant.etat==='erreur'&&<div style={{marginTop:8}}>
                 <div className="xs" style={{color:TERRA,lineHeight:1.5,marginBottom:8}}>{mailAvenant.msg}</div>
