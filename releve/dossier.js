@@ -67,12 +67,15 @@ export function dossierClient(v, opt = {}) {
   /* la fourchette : recalculée depuis la visite (la même que l'étape Budget) */
   let estimation = null;
   if (o.estimation && o.table) {
-    const c = B.calculerEstimation(val('budget') || {}, o.table, B.piecesDuPlan(plan), o.fourchettes || [], M.surfacesProjet(v));
+    const piecesPlan = B.piecesDuPlan(plan), c = B.calculerEstimation(val('budget') || {}, o.table, piecesPlan, o.fourchettes || [], M.surfacesProjet(v));
+    // un travail chiffré pour une pièce porte le nom de cette pièce (« Cuisine — Séjour »), jamais la marge
+    const nomPiece = cle => { const x = B.piecesAvecCle(piecesPlan).find(q => q.cle === cle); return x ? x.nom : ''; };
+    const choixPiece = new Map(((val('budget') || {}).ouvrages || []).filter(q => q.piece).map(q => [q.id, q.piece]));
     if (!c.vide && c.total.max > 0) {
       estimation = {
         lignes: [
           ...c.ouvrages.filter(r => r.ouvrage && !r.manque).map(r => ({
-            libelle: r.ouvrage.nom, quantite: r.ouvrage.unite === 'forfait' ? 'forfait' : String(r.surface).replace('.', ',') + ' ' + B.uniteOuvrage(r.ouvrage),
+            libelle: r.ouvrage.nom + (choixPiece.has(r.id) && nomPiece(choixPiece.get(r.id)) ? ' — ' + nomPiece(choixPiece.get(r.id)) : ''), quantite: r.ouvrage.unite === 'forfait' ? 'forfait' : String(r.surface).replace('.', ',') + ' ' + B.uniteOuvrage(r.ouvrage),
             gamme: (B.NIVEAUX.find(n => n.id === r.niveau) || {}).nom || '', min: Math.round(r.min / 100) * 100, max: Math.round(r.max / 100) * 100 })),
           ...c.detail.lignes.filter(l => !l.manque).map(l => ({ libelle: l.libelle, quantite: l.unite === 'forfait' ? 'forfait' : String(l.quantite).replace('.', ',') + ' ' + ((B.UNITES[l.unite] || {}).court || ''),
             gamme: (B.GAMMES.find(g => g.id === l.gamme) || {}).nom || '', min: Math.round(l.min / 100) * 100, max: Math.round(l.max / 100) * 100 })),

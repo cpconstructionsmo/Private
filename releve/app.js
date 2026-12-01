@@ -1466,7 +1466,9 @@ const dessinGardeDe = (v, cle) => {
 const surfacePiece = p => p.poly && p.poly.length >= 3 ? CQ.aire(p.poly) : (DRnb(p.longueur) || 0) * (DRnb(p.largeur) || 0);
 const planStatique = (d, titre) => { const svg = apercuDessin(d, releveDe(d), { exporter: true }); svg.setAttribute('aria-label', titre); return svg; };
 /* ouvrir le dessin (l'éditeur complet) sur l'avant ou sur l'après */
-function ouvrirDessinPlan(apres, { sel = null, preset = null, message = null } = {}) {
+function ouvrirDessinPlan(apres, { sel = null, preset = null, message = null, poser = null } = {}) {
+  // « poser » arme d'office la pose d'une fenêtre ou d'une porte : le premier toucher sur un mur la met en place
+  S.poseOuverture = poser; S.choixOuverture = false; S.retourDessin = null;
   S.dessinApres = !!apres; S.etapePlanRetour = apres ? 4 : (S.etapePlan || 3); S.dessinSel = sel; S.dessinSym = null; S.croquisPreset = preset;
   S.message = message ? { type: 'att', texte: message } : null; S.dernierEcran = null; S.ecran = 'dessin'; dessiner(); window.scrollTo(0, 0);
 }
@@ -1518,8 +1520,8 @@ function guidePlan(v) {
       vue === 'avant' ? h('p', { class: 'mut petit' }, 'Vous regardez l’avant : il ne se modifie pas ici. Choisissez « Après travaux » pour modifier.') : null,
       h('div', { class: 'outilsPlan' },
         h('button', { type: 'button', 'data-outil-plan': 'mur', onclick: () => ouvrirDessinPlan(true, { preset: 'murs' }) }, '🧱 Mur'),
-        h('button', { type: 'button', 'data-outil-plan': 'fenetre', onclick: () => ouvrirDessinPlan(true, { sel: apresD.pieces[0].id, message: 'Touchez la pièce voulue, puis « 🪟 Fenêtre » dans la barre orange.' }) }, '🪟 Fenêtre'),
-        h('button', { type: 'button', 'data-outil-plan': 'porte', onclick: () => ouvrirDessinPlan(true, { sel: apresD.pieces[0].id, message: 'Touchez la pièce voulue, puis « 🚪 Porte » dans la barre orange.' }) }, '🚪 Porte'),
+        h('button', { type: 'button', 'data-outil-plan': 'fenetre', onclick: () => ouvrirDessinPlan(true, { poser: 'fenetre' }) }, '🪟 Fenêtre'),
+        h('button', { type: 'button', 'data-outil-plan': 'porte', onclick: () => ouvrirDessinPlan(true, { poser: 'porte' }) }, '🚪 Porte'),
         h('button', { type: 'button', 'data-outil-plan': 'demolir', onclick: () => ouvrirDessinPlan(true, { message: 'Touchez la pièce à démolir, puis « 🗑 Supprimer » (↶ Annuler pour revenir).' }) }, '⛏ Démolir')),
       h('button', { class: 'gros plein', type: 'button', id: 'modifierApres', style: 'margin-top:12px', onclick: () => ouvrirDessinPlan(true) }, '✏ Modifier l’après travaux')];
   }

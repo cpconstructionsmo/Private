@@ -74,6 +74,11 @@ reprise sur PC. Adresse : `https://cpconstructionsmo.github.io/Private/releve/`.
   (`budget.ouvrages[].piece`). Une pièce disparue du plan vaut 0 €, signalée.
   Masqué si « Rénovation complète » est choisie (déjà comprise). Tests :
   `t_releve_budget_piece.js`, `releve_budget_piece_navigateur.js`.
+- **Dossier client** : le prix d'un travail chiffré pour une pièce apparaît
+  dans l'estimation sous la forme « Cuisine — Séjour » (fourchette, jamais la
+  marge). Étape « Après travaux » du plan : 🪟 Fenêtre et 🚪 Porte ouvrent
+  l'éditeur déjà armé, un toucher sur le mur pose l'élément (test
+  `releve_pose_directe_navigateur.js`).
 - **« Approfondir »** (replié) : ajustements (état, accès, imprévus) et
   postes détaillés avec quantités (l'ancien mode, qui s'ajoute au total).
 - **« ⚙ Prix au m² »** : mini, médian, maxi de chaque travail (TTC posé).
