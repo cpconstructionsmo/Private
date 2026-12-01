@@ -3509,10 +3509,17 @@ function jaugeEnveloppe(total, env) {
     env ? h('b', { class: 'repere', style: 'left:' + pc(env) }, h('span', {}, 'enveloppe')) : null);
 }
 
+/* les pièces dont le budget part : celles du plan coté (scan, plan créé) ; à défaut, celles du dessin (photo du plan, dessin rapide), avec leur surface */
+function piecesBudget(v) {
+  const plan = B.piecesDuPlan(M.valeur(v, 'plan'));
+  if (plan.length) return plan;
+  const d = dessinGardeDe(v, 'dessin');
+  return d ? d.pieces.map(p => ({ id: p.id, nom: p.nom, sol: Math.round(surfacePiece(p) * 100) / 100, etage: p.etage || 0 })) : [];
+}
 function etapeBudget(v) {
   const budget = M.valeur(v, 'budget') || {};
   const nature = M.natureDe(v), SP = M.surfacesProjet(v);
-  const pieces = B.piecesDuPlan(M.valeur(v, 'plan')), T = tableOuv(), F_ = fourchettes();
+  const pieces = piecesBudget(v), T = tableOuv(), F_ = fourchettes();
   const calc = B.calculerEstimation(budget, T, pieces, F_, SP);
   const env = M.valeur(v, 'projet.enveloppe'), verdict = B.verdictEnveloppe(calc.total, env);
   const majBudget = async f => {
@@ -3535,9 +3542,9 @@ function etapeBudget(v) {
     etudeSol: M.valeur(v, 'terrain.etudeSol'), pente: M.valeur(v, 'terrain.pente'), acces: M.valeur(v, 'terrain.acces'), demolition: M.valeur(v, 'terrain.demolition'),
     argile: rq.argile ? rq.argile.code : 0, mouvementTerrain: (rq.naturels || []).some(x => x.cle === 'mouvementTerrain' && /existant/i.test(x.statut || '') && !/inconnu|non connu/i.test(x.statut || '')) }, T, budget.ouvrages);
   const sugg = nature === 'construction' ? neuf : [...neuf, ...B.ouvragesSuggeres(types, cats, T, budget.ouvrages).filter(o => !neuf.some(x => x.id === o.id))];
-  const proposes = new Set(sugg.map(o => o.id)), pris = new Set((budget.ouvrages || []).map(c => c.ouvrageId));
+  const proposes = new Set(sugg.map(o => o.id)), pris = new Set((budget.ouvrages || []).filter(c => !c.piece).map(c => c.ouvrageId));
   const nouveau = o => ({ id: M.nouvelId(), ouvrageId: o.id, surface: null, niveau: 'standard' });
-  const basculer = o => majBudget(b => { const i = b.ouvrages.findIndex(c => c.ouvrageId === o.id); if (i >= 0) b.ouvrages.splice(i, 1); else b.ouvrages.push(nouveau(o)); return b; });
+  const basculer = o => majBudget(b => { const i = b.ouvrages.findIndex(c => c.ouvrageId === o.id && !c.piece); if (i >= 0) b.ouvrages.splice(i, 1); else b.ouvrages.push(nouveau(o)); return b; });
   const couleur = { dans: 'ok', limite: 'att', hors: 'err' };
   let montant;
   const vue = [
@@ -3553,7 +3560,8 @@ function etapeBudget(v) {
     calc.vide && sugg.length ? h('button', { class: 'gros', id: 'estimerSuggeres', style: 'margin-bottom:12px',
       onclick: () => majBudget(b => { sugg.forEach(o => b.ouvrages.push(nouveau(o))); return b; }) },
       '✨ Estimer les travaux choisis (' + sugg.length + ')') : null,
-    calc.ouvrages.map(r => carteOuvrage(r, majBudget)),
+    blocParPiece(budget, T, pieces, calc, majBudget),
+    calc.ouvrages.filter(r => !(budget.ouvrages || []).some(c => c.id === r.id && c.piece)).map(r => carteOuvrage(r, majBudget)),
     h('div', { class: 'champ' }, calc.ouvrages.length ? 'AJOUTER DES TRAVAUX' : 'LES TRAVAUX'),
     h('div', { class: 'tuiles' }, B.ouvragesDe(T, nature).map(o => h('button', { class: 'tuile' + (pris.has(o.id) ? ' on' : '') + (proposes.has(o.id) ? ' propose' : ''), type: 'button',
       'data-ouvrage': o.id, 'aria-pressed': String(pris.has(o.id)), onclick: () => basculer(o) },
@@ -3672,6 +3680,45 @@ function blocMessageSuivi(v) {
 }
 
 /* une carte par travaux choisis : surface (− / +), gamme, fourchette */
+/* « Pièce par pièce » : pour chaque pièce, on touche ses travaux (cuisine, salle de bains, peinture, sols…) et sa fourchette s'affiche ;
+   le total du budget les additionne. Au m² de sol de la pièce, repères du modèle ou prix de CP (⚙ Prix au m²). */
+function blocParPiece(budget, T, pieces, calc, majBudget) {
+  const rooms = B.piecesAvecCle(pieces).filter(p => (+p.sol || 0) > 0);
+  if (!rooms.length) return null;
+  const choix = budget.ouvrages || [];
+  if (choix.some(c => c.ouvrageId === 'reno-complete' && !c.piece))
+    return h('div', { class: 'carte parPiece', id: 'parPiece' }, h('b', {}, 'Pièce par pièce'), h('p', { class: 'mut petit', style: 'margin:6px 0 0' }, 'La rénovation complète comprend déjà les travaux de chaque pièce : retirez-la pour chiffrer une pièce à part.'));
+  const dispo = B.OUVRAGES_PIECE.map(id => T.find(o => o.id === id)).filter(Boolean);
+  const euro = n => new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }).format(Math.round(n / 100) * 100);
+  const lignesDe = cle => choix.filter(c => c.piece === cle), resultat = id => calc.ouvrages.find(r => r.id === id);
+  const bascule = (room, o) => majBudget(b => {
+    const i = b.ouvrages.findIndex(c => c.piece === room.cle && c.ouvrageId === o.id);
+    if (i >= 0) b.ouvrages.splice(i, 1);
+    else b.ouvrages.push({ id: M.nouvelId(), ouvrageId: o.id, piece: room.cle, surface: null, niveau: (b.ouvrages.find(c => c.piece === room.cle) || {}).niveau || 'standard' });
+    return b;
+  });
+  const gamme = (room, niveau) => majBudget(b => { b.ouvrages.forEach(c => { if (c.piece === room.cle) c.niveau = niveau; }); return b; });
+  const total = { min: 0, max: 0 };
+  const cartes = rooms.map(room => {
+    const L = lignesDe(room.cle), R = L.map(c => resultat(c.id)).filter(Boolean);
+    const min = R.reduce((t, r) => t + r.min, 0) * (1 + calc.majoration), max = R.reduce((t, r) => t + r.max, 0) * (1 + calc.majoration);
+    total.min += min; total.max += max;
+    const niveau = (L[0] && L[0].niveau) || 'standard', surf = String(Math.round(room.sol * 10) / 10).replace('.', ',');
+    return h('div', { class: 'piecePrix', 'data-piece-prix': room.cle },
+      h('div', { class: 'rang', style: 'justify-content:space-between;align-items:baseline;gap:8px' },
+        h('b', {}, room.nom + ' · ' + surf + ' m²'),
+        h('span', { class: 'plagePiece', 'data-plage-piece': room.cle }, L.length ? 'de ' + euro(min) + ' à ' + euro(max) + ' €' : '—')),
+      h('div', { class: 'puces' }, dispo.map(o => { const on = L.some(c => c.ouvrageId === o.id);
+        return h('button', { class: 'puce' + (on ? ' on' : ''), type: 'button', 'data-piece-ouvrage': room.cle + '|' + o.id, 'aria-pressed': String(on), onclick: () => bascule(room, o) }, o.icone + ' ' + o.nom.replace(/ \(.*$/, '')); })),
+      L.length ? h('div', { class: 'puces niveaux' }, B.NIVEAUX.map(n => h('button', { class: 'puce' + (niveau === n.id ? ' on' : ''), type: 'button', 'data-piece-gamme': room.cle + '|' + n.id, 'aria-pressed': String(niveau === n.id), onclick: () => gamme(room, n.id) }, n.signe + ' ' + n.nom))) : null);
+  });
+  const nb = choix.filter(c => c.piece).length;
+  return h('div', { class: 'carte parPiece', id: 'parPiece' },
+    h('b', {}, 'Pièce par pièce'),
+    h('p', { class: 'mut petit', style: 'margin:4px 0 8px' }, 'Touchez les travaux de chaque pièce : sa fourchette s’affiche, le total du budget les additionne. Au m² de sol de la pièce, indicatif.'),
+    cartes,
+    nb ? h('div', { class: 'totalPieces', id: 'totalPieces' }, 'Total des pièces chiffrées : de ' + euro(total.min) + ' à ' + euro(total.max) + ' € TTC') : null);
+}
 function carteOuvrage(r, majBudget) {
   const o = r.ouvrage;
   if (!o) return null;
