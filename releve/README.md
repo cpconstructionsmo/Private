@@ -96,6 +96,9 @@ reprise sur PC. Adresse : `https://cpconstructionsmo.github.io/Private/releve/`.
   « ⛏ Supprimer tout ce mur » (barre du mur) y met un passage sur toute sa
   longueur ; « ✖ Abandonner ce tracé » efface un tracé « Mur par mur » en
   cours. Tests : `releve_cloison_navigateur.js`, `releve_fenetre_ici_navigateur.js`.
+- **Plan avant / après sur plusieurs niveaux** : un plan ne montre qu'un niveau
+  à la fois ; « Niveau affiché : RDC / Étage » (étapes 3 et 4 du plan) choisit
+  lequel, l'autre reste en pointillés. Test `releve_niveaux_plan_navigateur.js`.
 - **« Approfondir »** (replié) : ajustements (état, accès, imprévus) et
   postes détaillés avec quantités (l'ancien mode, qui s'ajoute au total).
 - **« ⚙ Prix au m² »** : mini, médian, maxi de chaque travail (TTC posé).

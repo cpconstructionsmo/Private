@@ -1464,6 +1464,13 @@ const dessinGardeDe = (v, cle) => {
   return x;
 };
 const surfacePiece = p => p.poly && p.poly.length >= 3 ? CQ.aire(p.poly) : (DRnb(p.longueur) || 0) * (DRnb(p.largeur) || 0);
+/* plusieurs niveaux (RDC, étage…) : un plan ne montre qu'un niveau à la fois, ces boutons choisissent lequel (le niveau du dessous reste en pointillés) */
+const puceNiveaux = d => {
+  const noms = DR.nomsEtages(d.etages, d.pieces); if (noms.length < 2) return null;
+  const k = Math.min(etageDessin(), noms.length - 1);
+  return h('div', { class: 'puces niveauxPlan', id: 'niveauxPlan', style: 'margin:8px 0' }, h('span', { class: 'mut petit', style: 'align-self:center' }, 'Niveau affiché :'),
+    noms.map((nom, i) => h('button', { class: 'puce' + (i === k ? ' on' : ''), type: 'button', 'data-niveau-plan': i, 'aria-pressed': String(i === k), onclick: () => { S.dessinEtage = i; redessiner(); } }, nom)));
+};
 const planStatique = (d, titre) => { const svg = apercuDessin(d, releveDe(d), { exporter: true }); svg.setAttribute('aria-label', titre); return svg; };
 /* ouvrir le dessin (l'éditeur complet) sur l'avant ou sur l'après */
 function ouvrirDessinPlan(apres, { sel = null, preset = null, message = null, poser = null } = {}) {
@@ -1503,7 +1510,7 @@ function guidePlan(v) {
         : h('button', { class: 'gros plein', type: 'button', id: 'toutEstBon', onclick: () => aller(3) }, '✔ Tout est bon, voir l’avant travaux')];
   } else if (e === 3) {
     centre = [h('h2', {}, '3. Avant travaux'), h('p', { class: 'mut' }, 'L’existant, tel qu’il est aujourd’hui. Ce plan ne change plus quand vous faites l’après.'),
-      planStatique(avant, 'Plan avant travaux'),
+      puceNiveaux(avant), planStatique(avant, 'Plan avant travaux'),
       h('div', { class: 'rang', style: 'margin-top:12px;gap:8px;flex-wrap:wrap' },
         h('button', { class: 'gros', type: 'button', id: 'retoucherAvant', style: 'flex:1 1 200px;margin:0', onclick: () => ouvrirDessinPlan(false) }, '✏ Retoucher l’avant'),
         h('button', { class: 'gros plein', type: 'button', id: 'dupliquerApres', style: 'flex:2 1 260px;margin:0', onclick: async () => {
@@ -1515,6 +1522,7 @@ function guidePlan(v) {
     const vue = S.vuePlan || 'apres';
     centre = [h('h2', {}, '4. Après travaux'), h('p', { class: 'mut' }, 'Une copie de l’avant, que vous modifiez. L’avant reste intact.'),
       h('div', { class: 'bascule' }, [['avant', 'Avant travaux', 'av'], ['apres', 'Après travaux', 'ap'], ['cote', 'Côte à côte', 'co']].map(([k, lib, cl]) => h('button', { type: 'button', class: cl, 'data-vue-plan': k, 'aria-pressed': String(vue === k), onclick: () => { S.vuePlan = k; redessiner(); } }, lib))),
+      puceNiveaux(apresD),
       vue === 'cote' ? h('div', { class: 'deuxPlans' }, h('div', {}, h('b', {}, 'Avant'), planStatique(avant, 'Plan avant travaux')), h('div', {}, h('b', {}, 'Après'), planStatique(apresD, 'Plan après travaux')))
         : planStatique(vue === 'avant' ? avant : apresD, vue === 'avant' ? 'Plan avant travaux' : 'Plan après travaux'),
       vue === 'avant' ? h('p', { class: 'mut petit' }, 'Vous regardez l’avant : il ne se modifie pas ici. Choisissez « Après travaux » pour modifier.') : null,
