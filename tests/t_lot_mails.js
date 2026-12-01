@@ -7,6 +7,9 @@
    - « Envoyer le marché signé à l'artisan » ouvre son aperçu sous le bouton ;
    - l'avenant revenu signé se dépose (glissé), se garde aussitôt et repart
      au(x) client(s) et à l'entreprise ;
+   - l'avenant à signer part aussi à l'entreprise, pour signature ;
+   - l'adresse « /upload » de Gmail répond sans en-têtes CORS : un échec
+     y dit que le mail a pu partir (à vérifier avant de réessayer) ;
    - le nom de l'entreprise ouvre et ferme la fiche du lot, sans perdre une
      saisie ; la fiche se range en rubriques repliables.
    Drive et messagerie simulés. */
@@ -18,7 +21,7 @@ const lien=id=>'https://drive.google.com/file/d/'+id+'/view';
 const GROS=Buffer.concat([Buffer.from('%PDF-1.4 marché signé scanné '),Buffer.alloc(4*1024*1024,65)]);
 const stock={S1:Buffer.from('%PDF marché signé'),SG:GROS,PE1:Buffer.from('%PDF plan exe'),AV1:Buffer.from('%PDF avenant à signer'),
   AVL:Buffer.from('%PDF avenant signé ancien')};
-let nUp=0;
+let nUp=0, uploadMuet=false;
 const M=charger(['Marches','EMPTY','BulleMail','gmailEnvoyer','bulleMail','mailErreurTexte','GMAIL_ENVOI_SIMPLE_MAX','emailsClients','avenantSigneFichier'],{
   confirm:m=>{demandes.push(m);return confirme},
   drive:stock,
@@ -31,6 +34,9 @@ const M=charger(['Marches','EMPTY','BulleMail','gmailEnvoyer','bulleMail','mailE
       envois.push({voie:'json',mime:Buffer.from(raw.replace(/-/g,'+').replace(/_/g,'/'),'base64').toString('latin1')});
       return {ok:true,status:200,json:async()=>({id:'g'+envois.length})};
     }
+    if(/\/export\?mimeType=application\/pdf/.test(url)){const b=Buffer.from('%PDF avenant converti');return {ok:true,status:200,arrayBuffer:async()=>b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength)}}
+    if(init&&init.method==='DELETE')return {ok:true,status:204,json:async()=>({})};
+    if(uploadMuet&&/upload\/gmail/.test(url))throw new TypeError('Load failed');
     if(/www\.googleapis\.com\/upload\/gmail\/v1\/users\/me\/messages\/send\?uploadType=media/.test(url)){
       envois.push({voie:'upload',type:init.headers['Content-Type'],mime:Buffer.from(await init.body.arrayBuffer()).toString('latin1')});
       return {ok:true,status:200,json:async()=>({id:'g'+envois.length})};
@@ -76,6 +82,15 @@ function monter(lot,ch){
       'un message de plus de 3,5 Mo part en message brut par l’adresse « /upload » (Content-Type message/rfc822)');
     chk(/dépassent ce que la messagerie accepte/.test(M.mailErreurTexte('Request payload size exceeds the limit: 5242880 bytes.','',6*1024*1024))
       &&/\(6 Mo\)/.test(M.mailErreurTexte('Request payload size exceeds the limit','',6*1024*1024)),'l’erreur de taille est dite avec le poids réel');
+  }
+  /* 1 bis. « /upload » sans réponse lisible : le mail a pu partir */
+  {
+    uploadMuet=true;let err='';
+    try{await M.gmailEnvoyer('jeton',{destinataire:'a@example.fr',sujet:'Gros',corps:'x',pieces:[{nom:'gros.pdf',type:'application/pdf',data:new Uint8Array(GROS)}]})}
+    catch(e){err=e.message}
+    uploadMuet=false;
+    chk(/n’a pas confirmé l’envoi/.test(err)&&/a pu partir quand même/.test(err)&&/Messages envoyés/.test(err)&&/de 5,5 Mo/.test(err),
+      'gros mail sans réponse lisible : « il a pu partir », à vérifier avant de réessayer');
   }
   /* 2. la bulle : succès, puis échec */
   {
@@ -167,6 +182,34 @@ function monter(lot,ch){
     await TR.act(async()=>{await o.btn(/^Envoyer$/).props.onClick()});
     chk(envois.length===1&&/filename="Avenant 1 signe - Chape liquide & carrelage\.pdf"|Avenant 1 sign/.test(envois[0].mime),'le fichier part, nommé d’après l’avenant, extension lue');
     TR.act(()=>o.tr.unmount());
+  }
+  /* 6 bis. l'avenant à signer : envoyé à l'entreprise pour signature */
+  {
+    envois.length=0;
+    const o=monter(LOT);
+    o.ouvrir();
+    chk(!!o.btn(/^Envoyer au client par mail$/)&&!!o.btn(/^Envoyer à l’entreprise pour signature$/),'à signer : un bouton pour le client, un pour l’entreprise');
+    TR.act(()=>{o.btn(/^Envoyer à l’entreprise pour signature$/).props.onClick()});
+    const t=o.t()+o.tr.root.findAll(n=>n.type==='textarea').map(n=>n.props.value).join(' ');
+    chk(/DESTINATAIRE.*artisan@example\.fr — Entreprise — SARL Carrelage Fictive/.test(t)&&/pour signature, l’avenant n° 1 à votre marché de travaux n° 7/.test(t)
+      &&/cachet de l’entreprise/.test(t),'aperçu : l’entreprise en destinataire, le message demande signature et cachet');
+    await TR.act(async()=>{await o.btn(/^Envoyer$/).props.onClick()});
+    const mime=envois[0]?envois[0].mime:'';
+    chk(envois.length===1&&/To: artisan@example\.fr/.test(mime)&&mime.includes(b64('%PDF avenant converti'))&&/Avenant 1/.test(mime),
+      'parti à l’entreprise, l’avenant en PDF joint');
+    const av=o.data().marches[0].avenants[0];
+    chk(av.entrepriseEnvoi&&av.entrepriseEnvoi.a==='artisan@example.fr'&&!av.envoyeLe,'l’envoi à l’entreprise est gardé aussitôt, sans toucher à celui du client');
+    chk(/✓ Avenant envoyé à l’entreprise pour signature à artisan@example\.fr/.test(o.t()),'l’écran le confirme');
+    TR.act(()=>{o.tr.root.findAll(n=>n.type==='button'&&/^OK$/.test(norm(texteInst(n))))[0].props.onClick()});
+    TR.act(()=>{o.btn(/^Fermer$/).props.onClick()});
+    chk(/✓ envoyé à l’entreprise le \d\d\/\d\d\/\d{4} \(artisan@example\.fr\)/.test(o.t()),'sous les boutons : envoyé à l’entreprise le…');
+    TR.act(()=>o.tr.unmount());
+    /* sans e-mail de l'entreprise : le bouton manque, l'écran dit où l'ajouter */
+    const art=ART.email;ART.email='';
+    const o2=monter(LOT);o2.ouvrir();
+    chk(!o2.btn(/Envoyer à l’entreprise pour signature/)&&/Aucun e-mail enregistré pour SARL Carrelage Fictive/.test(o2.t()),'sans e-mail de l’entreprise : dit où l’ajouter');
+    ART.email=art;
+    TR.act(()=>o2.tr.unmount());
   }
   /* 7. la fiche du lot : rubriques, et ouverte/fermée par le nom de l'entreprise */
   {

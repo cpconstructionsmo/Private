@@ -272,12 +272,17 @@ qu'on ait à les redire.
   client(s) et à l'entreprise, cochés d'office (« Envoyer l'avenant signé
   au client et à l'entreprise », `ouvrirMailAvenantSigne`, `emailsClients`,
   `avenantSigneFichier` — un avenant signé déposé avant se propose, à
-  vérifier ; envoi gardé en `av.signeEnvoi`). Tests : `t_lot_mails.js`.
+  vérifier ; envoi gardé en `av.signeEnvoi`). Avant signature, l'avenant
+  (PDF) part au client ou à l'entreprise pour signature (« Envoyer à
+  l'entreprise pour signature », `ouvrirMailAvenant(av,'entreprise')`,
+  envoi gardé aussitôt en `av.entrepriseEnvoi`). Tests : `t_lot_mails.js`.
 - **Envoi des mails (Gmail)** : `gmailEnvoyer` passe par l'adresse ordinaire
   jusqu'à 3,5 Mo de message (`GMAIL_ENVOI_SIMPLE_MAX` ; Google y refuse
   plus de 5 Mo, et le base64 grossit d'un tiers), au-delà par
   `/upload/gmail/…/messages/send?uploadType=media` en `message/rfc822`
-  (35 Mo au plus). Chaque envoi (et chaque échec) s'affiche dans une bulle
+  (35 Mo au plus ; cette adresse répond sans en-têtes CORS : une réponse
+  illisible y dit que le mail a pu partir, à vérifier dans « Messages
+  envoyés » avant de réessayer). Chaque envoi (et chaque échec) s'affiche dans une bulle
   au milieu de l'écran (`BulleMail`, montée dans `Root` ; `bulleMail` pour
   qu'un écran y redise un échec avec ses mots ; `mailErreurTexte`). Tests :
   `t_lot_mails.js`.
