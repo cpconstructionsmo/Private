@@ -169,6 +169,27 @@
     return { donnees: d, rotationDeg: Math.round(((th * 180 / Math.PI) % 360 + 360) % 360), recouvrement: arr3(Math.max(0, recouvre)), avertissements: avert, longueurA: arr3(LA), longueurB: arr3(LB) };
   }
 
+  /* ---------- déplacer un scan où l'on veut (glissé) et le tourner d'un quart ----------
+     Tout le scan bouge d'un bloc, sans rien déformer : ses pièces (points affichés et points du scan),
+     ses cloisons et les symboles posés dans ses pièces. Les portes et fenêtres, rattachées à leur mur,
+     suivent seules. `quarts` : quarts de tour (+1 = sens horaire à l'écran) autour du centre du scan. */
+  function deplacerScan(d0, n, dx, dy, quarts) {
+    const d = copie(d0), pcs = (d.pieces || []).filter(p => groupe(p) === n);
+    if (!pcs.length) throw new Error('Scan introuvable.');
+    const q4 = ((Math.round(Number(quarts) || 0) % 4) + 4) % 4, X = Number(dx) || 0, Y = Number(dy) || 0;
+    const tous = [].concat(...pcs.map(p => ptsDe(p)));
+    const c = [(Math.min(...tous.map(q => q[0])) + Math.max(...tous.map(q => q[0]))) / 2, (Math.min(...tous.map(q => q[1])) + Math.max(...tous.map(q => q[1]))) / 2];
+    const tourne = q => { const u = q[0] - c[0], v = q[1] - c[1]; return q4 === 0 ? [u, v] : q4 === 1 ? [-v, u] : q4 === 2 ? [-u, -v] : [v, -u]; };
+    const bouger = q => { const r = tourne(q); return [arr3(c[0] + r[0] + X), arr3(c[1] + r[1] + Y)]; };
+    const dedans = (q, poly) => { let o = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a[1] > q[1]) !== (b[1] > q[1]) && q[0] < (b[0] - a[0]) * (q[1] - a[1]) / (b[1] - a[1]) + a[0]) o = !o; } return o; };
+    /* les symboles dans les pièces du scan, repérés AVANT le déplacement */
+    const suivent = (d.symboles || []).filter(sy => pcs.some(p => (p.etage || 0) === (sy.etage || 0) && dedans([sy.x, sy.y], ptsDe(p))));
+    pcs.forEach(p => { if (Array.isArray(p.pointsScan)) p.pointsScan = p.pointsScan.map(bouger); p.points = p.points.map(bouger); });
+    (d.cloisons || []).filter(cl => cl.scan === n).forEach(cl => { cl.a = bouger(cl.a); cl.b = bouger(cl.b); });
+    suivent.forEach(sy => { const r = bouger([sy.x, sy.y]); sy.x = r[0]; sy.y = r[1]; if (q4) sy.rot = ((((sy.rot || 0) + 90 * q4) % 360) + 360) % 360; });
+    return { donnees: d, pieces: pcs.length, symboles: suivent.length };
+  }
+
   /* le mur le plus proche d'un point (pour le toucher sur le plan) */
   function murProche(pieces, q, seuil) {
     let best = null;
@@ -180,7 +201,7 @@
     return best;
   }
 
-  const api = { scans, ajouterScan, relierMurs, decouperArete, murProche, groupeScan: groupe };
+  const api = { scans, ajouterScan, relierMurs, deplacerScan, decouperArete, murProche, groupeScan: groupe };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else racine.Assemblage = api;
 })(typeof window !== 'undefined' ? window : this);

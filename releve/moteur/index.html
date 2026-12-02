@@ -168,6 +168,9 @@
   #barreTrace[hidden] { display:none; }
   #barreLiaison { position:absolute; left:50%; top:8px; transform:translateX(-50%); z-index:6; background:#d97706; color:#fff; padding:6px 12px; border-radius:18px; font-size:13px; display:flex; gap:10px; align-items:center; box-shadow:0 4px 14px rgba(0,0,0,.25); max-width:94%; }
   #barreLiaison[hidden] { display:none; }
+  #barreDeplace { position:absolute; left:50%; top:8px; transform:translateX(-50%); z-index:6; background:#d97706; color:#fff; padding:6px 12px; border-radius:18px; font-size:13px; display:flex; gap:10px; align-items:center; box-shadow:0 4px 14px rgba(0,0,0,.25); }
+  #barreDeplace[hidden] { display:none; }
+  #barreDeplace button { background:#fff; color:#d97706; border:0; border-radius:12px; padding:3px 10px; cursor:pointer; font-size:12px; }
   #barreLiaison button { background:#fff; color:#d97706; border:0; border-radius:12px; padding:3px 10px; cursor:pointer; font-size:12px; }
   #barreTrace button { background:#fff; color:#1f6feb; border:0; border-radius:12px; padding:3px 10px; cursor:pointer; font-size:12px; }
   input.epMur, input.cloLong, input.cloEp { width:84px; font:inherit; font-size:13px; padding:4px 6px; text-align:right; border:1px solid #cfd6df; border-radius:5px; }
@@ -242,6 +245,7 @@
       <div class="tools">
         <button id="btnAjPiece" type="button" title="Ajouter une pièce (agrandissement…)">＋ Pièce</button>
         <label id="btnAjScan" class="btnOutil" title="Ajouter le scan d'une autre pièce : il se pose à droite du plan, puis on le relie">＋ Scan<input id="fichierScan" type="file" hidden></label>
+        <button id="btnDeplacerScan" type="button" title="Glisser une pièce scannée où l'on veut : tout son scan la suit">✥ Déplacer un scan</button>
         <button id="btnRelier" type="button" title="Relier deux scans : touchez un mur, puis le mur de l'autre scan qui le touche">🔗 Relier</button>
         <button id="btnRotG" type="button" title="Tourner le plan de 90° vers la gauche">⟲ 90°</button>
         <button id="btnRotD" type="button" title="Tourner le plan de 90° vers la droite">⟳ 90°</button>
@@ -256,6 +260,7 @@
     <div id="aideAvantApres" class="aideAA" hidden><span>💡 <b>Avant / après travaux</b> : préparez ce plan avec les bonnes cotes, puis créez la <b>copie à côté</b> : l'original reste figé (situation initiale) et vous modifiez la copie (après travaux).</span> <button type="button" id="btnAideAA">Créer la copie avant / après</button> <button type="button" id="btnFermerAideAA" title="Masquer cette aide">✕</button></div>
     <div class="zone" id="zonePlan">
       <div id="barreTrace" hidden><span id="texteTrace"></span> <button type="button" id="btnAnnulerTrace">Annuler le tracé</button></div>
+      <div id="barreDeplace" hidden><span>Glissez une pièce scannée où vous voulez.</span> <button type="button" id="btnScanG" title="Tourner ce scan d'un quart de tour">⟲ 90°</button> <button type="button" id="btnScanD" title="Tourner ce scan d'un quart de tour">⟳ 90°</button> <button type="button" id="btnFinDeplace">Terminé</button></div>
       <div id="barreLiaison" hidden><span id="texteLiaison"></span> <button type="button" id="btnAnnulerLiaison">Annuler</button></div>
       <canvas id="planRef" hidden></canvas>
       <canvas id="plan"></canvas>
