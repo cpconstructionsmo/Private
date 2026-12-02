@@ -1099,6 +1099,7 @@ function prepCanvas(cv) {
   if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
   const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.fillStyle = '#ffffff'; c.fillRect(0, 0, W, H); return { c, W, H };
 }
+const pointDans = (q, poly) => { let o = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a[1] > q[1]) !== (b[1] > q[1]) && q[0] < (b[0] - a[0]) * (q[1] - a[1]) / (b[1] - a[1]) + a[0]) o = !o; } return o; };
 function etiquetteCanvas(c, texte, couleur) { c.save(); c.font = 'bold 13px Helvetica, Arial, sans-serif'; const w = c.measureText(texte).width + 16; c.fillStyle = couleur; c.fillRect(8, 8, w, 22); c.fillStyle = '#ffffff'; c.textBaseline = 'middle'; c.fillText(texte, 16, 19); c.restore(); }
 function dessiner2D() {
   const refM = modele && modele.duo ? modeleReference() : null, duo = !!refM;
@@ -1107,6 +1108,7 @@ function dessiner2D() {
   if (!modele) return;
   modeleAff = tourner(modele, modele.rotation); refAff = duo ? tourner(refM, modele.rotation) : null;
   bboxCourant = duo ? unionBbox(modeleAff.bbox, refAff.bbox) : modeleAff.bbox;
+  if (deplaceScan && deplaceScan.gel) bboxCourant = deplaceScan.gel;   /* pendant le glissé, le cadrage ne bouge pas : la pièce suit le doigt */
   const T = transformationEcran();
   zonesPlan = []; poigneesPlan = []; lignesPlan = []; ouvZonesPlan = []; boitesPlan = [];
   const kE = etageCourant === 'toit' ? 0 : Math.min(etageCourant, modele.etages.length - 1);
@@ -1705,7 +1707,12 @@ cvPlan.addEventListener('pointerdown', e => {
   if (doigts.size === 1) {
     const [x, y] = posPlan(e), c = modele && !trace && !liaison ? cibleEn(x, y, e.pointerType === 'touch') : null;
     geste = { mode: 'un', x: e.clientX, y: e.clientY, tx: vue.tx, ty: vue.ty, bouge: 0, cible: c };
-    if (c && c.type === 'fin') { geste.mode = 'fin'; geste.decalage = alongDe(c, x, y) - (c.which === 'q' ? longueurPx(c) : 0); }
+    if (deplaceScan && modele && typeof etageCourant === 'number') {            /* ✥ Déplacer un scan : une pièce touchée entraîne tout son scan */
+      const q = pxVersPlan(x, y), r = modele.rooms.find(z => z.etage === etageNum() && Array.isArray(z.pts) && pointDans(q, z.pts));
+      if (r) { geste.mode = 'scan'; geste.n = Assemblage.groupeScan(r.src); geste.q0 = q; geste.avant = JSON.stringify(donneesCourantes); deplaceScan.n = geste.n; deplaceScan.gel = bboxCourant ? Object.assign({}, bboxCourant) : null; /* cadrage figé tel qu'il est : pas de saut sous le doigt */ }
+    }
+    if (geste.mode === 'scan') { /* déjà réglé */ }
+    else if (c && c.type === 'fin') { geste.mode = 'fin'; geste.decalage = alongDe(c, x, y) - (c.which === 'q' ? longueurPx(c) : 0); }
     else if (c && c.type === 'ligne') { const ed = areteDe(c); geste.mode = 'ligne'; geste.p0 = [x, y]; geste.decal0 = (ed.reglage && ed.reglage.decal) || 0; }
     else if (c && (c.type === 'ouvH' || c.type === 'ouvC')) { const o = modele.openings[c.oi]; geste.mode = 'ouv'; geste.p0 = [x, y]; geste.pos0 = o.src.position; geste.larg0 = o.src.largeur; }
     else if (c && c.type === 'symbole' && modele.symboles[c.si]) { const sy = modele.symboles[c.si]; geste.mode = 'sym'; geste.p0 = [x, y]; geste.s0 = [sy.x, sy.y]; }
@@ -1734,6 +1741,13 @@ cvPlan.addEventListener('pointermove', e => {
     vue.k = k2; vue.tx = m[0] - (geste.m0[0] - geste.tx0) * f; vue.ty = m[1] - (geste.m0[1] - geste.ty0) * f; dessiner2D(); return;
   }
   const dx = e.clientX - geste.x, dy = e.clientY - geste.y; geste.bouge = Math.max(geste.bouge, Math.hypot(dx, dy));
+  if (geste.mode === 'scan') {                                          /* glisser un scan : tout son bloc suit le doigt (pas de 1 cm), sans rien déformer */
+    if (geste.bouge > 3) {
+      const q = pxVersPlan(x, y), dxm = Math.round((q[0] - geste.q0[0]) * 100) / 100, dym = Math.round((q[1] - geste.q0[1]) * 100) / 100;
+      try { donneesCourantes = Assemblage.deplacerScan(JSON.parse(geste.avant), geste.n, dxm, dym, 0).donnees; modele = analyser(donneesCourantes); geste.deplace = true; dessiner2D(); } catch (err) { /* position impossible : on garde la précédente */ }
+    }
+    return;
+  }
   if (geste.mode === 'fin' && geste.bouge > 3) {                        /* tirer un bout de flèche : nouvelle longueur du mur */
     const z = geste.cible, s = transformationEcran().s, along = alongDe(z, x, y) - geste.decalage;
     const len = Math.max(0.1, Math.round((z.which === 'q' ? along : longueurPx(z) - along) / s * 100) / 100);
@@ -1768,7 +1782,12 @@ const finDoigt = (e, annule) => {
   if (doigts.size === 0) {
     geste = null; cvPlan.style.cursor = 'grab';
     if (g && modele && !annule) {
-      if (g.mode === 'sym') {
+      if (g.mode === 'scan') {
+        if (deplaceScan) deplaceScan.gel = null;
+        if (g.deplace) { const apres = JSON.stringify(donneesCourantes); donneesCourantes = JSON.parse(g.avant); /* le glissé est rejoué proprement pour l'historique */
+          donneesCourantes = JSON.parse(apres); reanalyser(g.avant, null, 'Scan déplacé.'); }
+        else dessiner2D();
+      } else if (g.mode === 'sym') {
         const sy = modele.symboles[g.cible.si];
         if (g.deplace && sy) { const avant = JSON.stringify(donneesCourantes); sy.src.x = sy.x; sy.src.y = sy.y; reanalyser(avant, null, NOMS_SYM[sy.type] + ' déplacé.'); }
         else if (g.bouge <= 6) { const [x, y] = posPlan(e); ouvrirEditeur({ type: 'symbole', si: g.cible.si }, x, y); }
@@ -2140,7 +2159,7 @@ function supprimerEtage(k) {
   });
 }
 /* ---- tracer un nouveau mur : on touche le point de départ puis le point d'arrivée ---- */
-let trace = null, liaison = null;          /* tracé d'un mur ; liaison de deux scans (plus bas) */
+let trace = null, liaison = null, deplaceScan = null;          /* tracé d'un mur ; liaison de deux scans ; déplacement libre d'un scan (plus bas) */
 function majBarreTrace() { $('barreTrace').hidden = !trace; if (trace) $('texteTrace').textContent = trace.a ? 'Touchez le point d\'arrivée du mur.' : 'Touchez le point de départ du mur (il s\'accroche aux coins et aux murs existants).'; cvPlan.style.cursor = trace ? 'crosshair' : 'grab'; dessiner2D(); }
 function pxVersPlan(x, y) { const T = transformationEcran(), q = [(x - T.ox) / T.s, (y - T.oy) / T.s], a = -(modele.rotation || 0) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a); return [q[0] * c - q[1] * sn, q[0] * sn + q[1] * c]; }
 function planVersPx(q) { const T = transformationEcran(), a = (modele.rotation || 0) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a), r = [q[0] * c - q[1] * sn, q[0] * sn + q[1] * c]; return [T.ox + r[0] * T.s, T.oy + r[1] * T.s]; }
@@ -2314,6 +2333,30 @@ function ajouterScanTexte(texte, nom) {
 $('fichierScan').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) f.text().then(t => ajouterScanTexte(t, f.name)); });
 $('btnRelier').addEventListener('click', () => { if (liaison) { liaison = null; majBarreLiaison(); } else demarrerLiaison(); });
 $('btnAnnulerLiaison').addEventListener('click', () => { liaison = null; majBarreLiaison(); });
+/* ✥ Déplacer un scan : glisser une pièce scannée où l'on veut (tout son scan suit) ; ⟲ ⟳ tournent ce scan d'un quart de tour */
+function majBarreDeplace() {
+  $('barreDeplace').hidden = !deplaceScan; $('btnDeplacerScan').classList.toggle('actif', !!deplaceScan);
+  cvPlan.style.cursor = deplaceScan ? 'move' : 'grab'; dessiner2D();
+}
+function demarrerDeplace() {
+  if (!modele) return;
+  if (typeof etageCourant !== 'number') { message('Choisissez d\'abord un étage (onglets au-dessus du plan) pour déplacer un scan.', 'warn'); return; }
+  if (Assemblage.scans(donneesCourantes).length < 2) { message('Il n\'y a qu\'un scan dans ce relevé : ajoutez d\'abord le scan d\'une autre pièce (« ＋ Scan »), puis déplacez-le où vous voulez.', 'warn'); return; }
+  trace = null; majBarreTrace(); fermerEditeur(); liaison = null; majBarreLiaison();
+  deplaceScan = { n: null, gel: null }; majBarreDeplace();
+  message('Glissez une pièce scannée où vous voulez : tout son scan la suit. ⟲ ⟳ la tournent d\'un quart de tour.', 'ok');
+}
+function tournerScan(quarts) {
+  if (!deplaceScan || !deplaceScan.n) { message('Touchez ou glissez d\'abord une pièce du scan à tourner.', 'warn'); return; }
+  const avant = JSON.stringify(donneesCourantes);
+  try { donneesCourantes = Assemblage.deplacerScan(donneesCourantes, deplaceScan.n, 0, 0, quarts).donnees; } catch (e) { message(e.message, 'err'); return; }
+  reanalyser(avant, null, 'Scan tourné d\'un quart de tour.');
+}
+$('btnDeplacerScan').addEventListener('click', () => { if (deplaceScan) { deplaceScan = null; majBarreDeplace(); } else demarrerDeplace(); });
+$('btnFinDeplace').addEventListener('click', () => { deplaceScan = null; majBarreDeplace(); });
+$('btnScanG').addEventListener('click', () => tournerScan(-1));
+$('btnScanD').addEventListener('click', () => tournerScan(1));
+window.addEventListener('keydown', e => { if (e.key === 'Escape' && deplaceScan) { deplaceScan = null; majBarreDeplace(); } });
 
 $('btnAnnulerTrace').addEventListener('click', () => { trace = null; majBarreTrace(); });
 window.addEventListener('keydown', e => { if (e.key === 'Escape' && trace) { trace = null; majBarreTrace(); } });

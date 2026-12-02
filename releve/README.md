@@ -99,6 +99,13 @@ reprise sur PC. Adresse : `https://cpconstructionsmo.github.io/Private/releve/`.
 - **Plan avant / après sur plusieurs niveaux** : un plan ne montre qu'un niveau
   à la fois ; « Niveau affiché : RDC / Étage » (étapes 3 et 4 du plan) choisit
   lequel, l'autre reste en pointillés. Test `releve_niveaux_plan_navigateur.js`.
+- **Scans pièce par pièce, placer où l'on veut** : après « ＋ Scan », « ✥ Déplacer
+  un scan » (dans « Plus d'outils » du plan coté) : on glisse une pièce
+  scannée, tout son scan la suit, sans rien déformer ; ⟲ ⟳ le tournent d'un
+  quart de tour ; ↶ défait. Portes, fenêtres et symboles du scan suivent.
+  Pas d'aimant : la pièce reste où on la lâche (un chevauchement est possible,
+  à surveiller). Tests : `t_releve_deplacer_scan.js`,
+  `releve_deplacer_scan_navigateur.js`.
 - **« Approfondir »** (replié) : ajustements (état, accès, imprévus) et
   postes détaillés avec quantités (l'ancien mode, qui s'ajoute au total).
 - **« ⚙ Prix au m² »** : mini, médian, maxi de chaque travail (TTC posé).
