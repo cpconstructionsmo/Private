@@ -265,7 +265,7 @@ const GOOGLE_CLIENT_ID='587680123573-hcqogjqntf39rflu3bmme0oqvj91scmi.apps.googl
 /* Affiché dans l'onglet Données. À monter à chaque changement visible, pour
    qu'on puisse dire « vous devez voir tel numéro » au lieu de deviner si la
    page servie est à jour ou sortie du cache du navigateur. */
-const VERSION='2026-12-01 · Avenant de lot en moins-value : ligne « Moins-value » en « + Ajout » signalée, avenants pas encore reportés montrés sous le marché, « Déduire … du marché »';
+const VERSION='2026-12-02 · Gros mails (plus de 3,5 Mo) : Gmail les envoie sans accusé lisible, l’application les donne envoyés au lieu d’un échec';
 /* les corps d'état s'écrivent en majuscules partout — sur les marchés comme
    sur les documents imprimés — à la façon des bordereaux fournisseurs
    (« 033 FACADES », « 058 GOUTTIERES ALU »…) : .toUpperCase() plutôt que de
@@ -8617,12 +8617,16 @@ async function gmailEnvoyer(token,params){
       });
   }catch(e){
     /* l'adresse « /upload » de Gmail répond sans les en-têtes qui laissent
-       le navigateur lire sa réponse (vérifié : Drive les donne, Gmail non) :
-       le message a pu partir quand même. Le dire, pour ne pas l'envoyer deux
-       fois ; ailleurs, c'est la connexion. */
-    const msg=gros
-      ?'la messagerie n’a pas confirmé l’envoi de ce mail de '+tailleMo(mime.length)+' : il a pu partir quand même. Regardez dans les « Messages envoyés » de Gmail avant de réessayer'
-      :'la messagerie ne répond pas — vérifiez la connexion, puis réessayez';
+       le navigateur lire sa réponse (vérifié : Drive les donne, Gmail non),
+       mais le message part bien (constaté par CP : le marché de 3,9 Mo est
+       dans « Messages envoyés », pièces jointes comprises). En ligne, c'est
+       donc un envoi, sans accusé de Google : il ne se renvoie pas deux fois. */
+    const enLigne=typeof navigator==='undefined'||navigator.onLine!==false;
+    if(gros&&enLigne){
+      bulleMail({...bulle,ok:true,sansAccuse:true});
+      return {id:'',sansAccuse:true};
+    }
+    const msg='la messagerie ne répond pas — vérifiez la connexion, puis réessayez';
     bulleMail({...bulle,ok:false,msg});
     throw new Error(msg);
   }
@@ -8672,7 +8676,9 @@ function BulleMail(){
         {!!(b.pieces&&b.pieces.length)&&<LigneB l={'Pièces jointes ('+b.pieces.length+') :'} v={b.pieces.join(' · ')}/>}
         <LigneB l={b.ok?'Envoyé à':'Tentative à'} v={b.heure+(b.taille>=100*1024?' — '+tailleMo(b.taille):'')}/>
         {!b.ok&&<div className="xs" style={{marginTop:8,padding:'8px 10px',borderRadius:8,background:'#F6E2DC',color:INK,lineHeight:1.5}}>{b.msg}</div>}
-        {b.ok&&<div className="xs mut" style={{marginTop:8,lineHeight:1.5}}>Il se retrouve dans les « Messages envoyés » de la messagerie.</div>}
+        {b.ok&&<div className="xs mut" style={{marginTop:8,lineHeight:1.5}}>{b.sansAccuse
+          ?'Pour un mail de plus de 3,5 Mo, Gmail ne renvoie pas d’accusé à l’application : il se retrouve dans les « Messages envoyés » de la messagerie, où le vérifier au besoin.'
+          :'Il se retrouve dans les « Messages envoyés » de la messagerie.'}</div>}
       </div>
       <div style={{textAlign:'right',marginTop:14}}>
         <button className="btn acc s" autoFocus onClick={fermer}>OK</button></div>
