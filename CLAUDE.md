@@ -286,9 +286,9 @@ qu'on ait à les redire.
   jusqu'à 3,5 Mo de message (`GMAIL_ENVOI_SIMPLE_MAX` ; Google y refuse
   plus de 5 Mo, et le base64 grossit d'un tiers), au-delà par
   `/upload/gmail/…/messages/send?uploadType=media` en `message/rfc822`
-  (35 Mo au plus ; cette adresse répond sans en-têtes CORS : une réponse
-  illisible y dit que le mail a pu partir, à vérifier dans « Messages
-  envoyés » avant de réessayer). Chaque envoi (et chaque échec) s'affiche dans une bulle
+  (35 Mo au plus ; cette adresse répond sans en-têtes CORS mais envoie bien
+  — constaté par CP : sans réponse lisible et en ligne, le mail est donné
+  parti, « sans accusé » dans la bulle, `sansAccuse` ; hors ligne, échec). Chaque envoi (et chaque échec) s'affiche dans une bulle
   au milieu de l'écran (`BulleMail`, montée dans `Root` ; `bulleMail` pour
   qu'un écran y redise un échec avec ses mots ; `mailErreurTexte`). Tests :
   `t_lot_mails.js`.

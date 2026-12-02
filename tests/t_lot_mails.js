@@ -8,8 +8,8 @@
    - l'avenant revenu signé se dépose (glissé), se garde aussitôt et repart
      au(x) client(s) et à l'entreprise ;
    - l'avenant à signer part aussi à l'entreprise, pour signature ;
-   - l'adresse « /upload » de Gmail répond sans en-têtes CORS : un échec
-     y dit que le mail a pu partir (à vérifier avant de réessayer) ;
+   - l'adresse « /upload » de Gmail répond sans en-têtes CORS mais envoie :
+     sans réponse lisible, le mail est donné parti, sans accusé ;
    - le nom de l'entreprise ouvre et ferme la fiche du lot, sans perdre une
      saisie ; la fiche se range en rubriques repliables.
    Drive et messagerie simulés. */
@@ -83,14 +83,20 @@ function monter(lot,ch){
     chk(/dépassent ce que la messagerie accepte/.test(M.mailErreurTexte('Request payload size exceeds the limit: 5242880 bytes.','',6*1024*1024))
       &&/\(6 Mo\)/.test(M.mailErreurTexte('Request payload size exceeds the limit','',6*1024*1024)),'l’erreur de taille est dite avec le poids réel');
   }
-  /* 1 bis. « /upload » sans réponse lisible : le mail a pu partir */
+  /* 1 bis. « /upload » sans réponse lisible : le mail est parti (constaté
+     par CP), sans accusé de Google ; hors ligne, c'est un échec */
   {
-    uploadMuet=true;let err='';
-    try{await M.gmailEnvoyer('jeton',{destinataire:'a@example.fr',sujet:'Gros',corps:'x',pieces:[{nom:'gros.pdf',type:'application/pdf',data:new Uint8Array(GROS)}]})}
-    catch(e){err=e.message}
+    uploadMuet=true;let r=null,err='';
+    let tr;TR.act(()=>{tr=TR.create(React.createElement(M.BulleMail))});
+    await TR.act(async()=>{try{r=await M.gmailEnvoyer('jeton',{destinataire:'a@example.fr',sujet:'Gros',corps:'x',pieces:[{nom:'gros.pdf',type:'application/pdf',data:new Uint8Array(GROS)}]})}catch(e){err=e.message}});
+    const t=norm(texteInst(tr.root));
+    chk(r&&r.sansAccuse&&!err&&/Mail envoyé/.test(t)&&/ne renvoie pas d’accusé/.test(t),'gros mail sans réponse lisible : envoyé, sans accusé de Google, dit dans la bulle');
+    TR.act(()=>tr.unmount());
+    const nav=global.navigator;Object.defineProperty(global,'navigator',{value:{onLine:false},configurable:true});
+    try{await M.gmailEnvoyer('jeton',{destinataire:'a@example.fr',sujet:'Gros',corps:'x',pieces:[{nom:'gros.pdf',type:'application/pdf',data:new Uint8Array(GROS)}]})}catch(e){err=e.message}
+    Object.defineProperty(global,'navigator',{value:nav,configurable:true});
     uploadMuet=false;
-    chk(/n’a pas confirmé l’envoi/.test(err)&&/a pu partir quand même/.test(err)&&/Messages envoyés/.test(err)&&/de 5,5 Mo/.test(err),
-      'gros mail sans réponse lisible : « il a pu partir », à vérifier avant de réessayer');
+    chk(/ne répond pas/.test(err),'hors ligne : échec, à réessayer');
   }
   /* 2. la bulle : succès, puis échec */
   {
