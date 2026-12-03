@@ -3504,7 +3504,26 @@ function ecranExpress() {
   const noteFaite = !!(M.valeur(v, 'assistant.texte') || M.valeur(v, 'client.nom'));
   const pieces = piecesBudget(v), planLu = !!dessinGardeDe(v, 'dessin') || pieces.length > 0;
   const scanFait = !!M.valeur(v, 'scan.fichier');
-  const terrain = M.valeur(v, 'terrain') || {}, terrainFait = !!(terrain.parcelle || terrain.zone || terrain.urbanisme || terrain.risques || terrain.localise || terrain.adresse);
+  const inf = M.valeur(v, 'terrain.infos'), pos = M.valeur(v, 'terrain.position');
+  const terrainFait = !!(inf || pos || M.valeur(v, 'terrain.surface') || M.valeur(v, 'terrain.plan'));
+  // ce que dit le terrain (services publics : indicatif, à vérifier) : adresse, parcelle, zone du PLU, risques, points d'attention
+  const infosTerrain = (() => {
+    if (!terrainFait) return null;
+    const u = (inf && inf.urbanisme) || {}, r = (inf && inf.risques) || {}, p = inf && inf.parcelle, nature = M.natureDe(v);
+    const avere = x => /existant|concern/i.test(x.statut || '') && !/non concern|inconnu|non connu/i.test(x.statut || '');
+    // même règle que l'écran Terrain : « même adresse » est coché d'office en agrandissement seulement
+    const adresseT = !(M.valeur(v, 'terrain.adresseIdem') ?? nature === 'agrandissement') ? [M.valeur(v, 'terrain.adresse'), [M.valeur(v, 'terrain.codePostal'), M.valeur(v, 'terrain.ville')].filter(Boolean).join(' ')].filter(Boolean).join(', ')
+      : [M.valeur(v, 'client.adresse'), M.valeur(v, 'client.codePostal'), M.valeur(v, 'client.ville')].filter(Boolean).join(' ');
+    return {
+      adresse: adresseT,
+      parcelle: p && p.section ? 'Section ' + p.section + ' n° ' + p.numero + (p.commune ? ' (' + p.commune + ')' : '') : '',
+      surface: M.valeur(v, 'terrain.surface') ? Number(M.valeur(v, 'terrain.surface')).toLocaleString('fr-FR') + ' m²' : '',
+      urbanisme: u.rnu ? 'Règlement national d’urbanisme (pas de PLU)' : u.zone ? [u.document && (u.document.titre || u.document.type), 'zone ' + u.zone.libelle].filter(Boolean).join(' — ') : '',
+      risques: [r.argile ? 'Argiles : ' + String(r.argile.libelle || '').toLowerCase() : '', r.seisme ? 'Sismicité : zone ' + String(r.seisme.libelle || '').toLowerCase() : '',
+        ...[...(r.naturels || []), ...(r.technologiques || [])].filter(x => avere(x) && x.cle !== 'seisme' && x.cle !== 'retraitGonflementArgile').map(x => x.libelle)].filter(Boolean),
+      points: inf ? T.pointsAttention(inf, { nature, surfaceProjet: nature === 'construction' ? M.valeur(v, 'construction.surface') : M.valeur(v, 'agrandissement.surface'), surfaceExistante: M.valeur(v, 'agrandissement.surfaceExistante') }) : [],
+    };
+  })();
   const surfaceTotale = Math.round(pieces.reduce((t, p) => t + (+p.sol || 0), 0) * 10) / 10;
   const fr = n => String(n).replace('.', ',');
   const aller = (i, apres) => { S.etape = i; S.ecran = 'visite'; S.message = null; if (apres) apres(); dessiner(); window.scrollTo(0, 0); };
@@ -3532,6 +3551,13 @@ function ecranExpress() {
             h('div', { class: 'rang', style: 'justify-content:space-between;margin-top:6px;border-top:1px solid #ddd;padding-top:6px' }, h('b', {}, 'Total'), h('b', { id: 'totalExpress' }, fr(surfaceTotale) + ' m²')),
             h('p', { class: 'mut petit' }, 'Surfaces lues sur le plan : à comparer avec un mètre.')]
           : h('p', { class: 'mut' }, 'Pas encore de plan : touchez « Plan » ou « Scan pièce par pièce ».'),
+        infosTerrain ? h('div', { id: 'terrainExpressResultat', style: 'margin-top:12px;border-top:1px solid #ddd;padding-top:8px' },
+          h('b', {}, '🌍 Terrain'),
+          h('div', { class: 'petit' }, [infosTerrain.adresse, infosTerrain.parcelle, infosTerrain.surface].filter(Boolean).join(' · ') || 'Terrain commencé : localisez l’adresse pour lire la parcelle et l’urbanisme.'),
+          infosTerrain.urbanisme ? h('div', { class: 'petit', 'data-terrain-urbanisme': '1' }, '🏛 ' + infosTerrain.urbanisme) : null,
+          infosTerrain.risques.length ? h('div', { class: 'petit', 'data-terrain-risques': '1' }, '⚠ ' + infosTerrain.risques.join(' · ')) : null,
+          infosTerrain.points.length ? h('ul', { class: 'petit', style: 'margin:6px 0 0 18px;padding:0' }, infosTerrain.points.slice(0, 6).map(x => h('li', { 'data-terrain-point': x.niveau }, h('b', {}, x.titre)))) : null,
+          h('p', { class: 'mut petit', style: 'margin:6px 0 0' }, 'Lu sur les services publics : indicatif, à vérifier (mairie, règlement du PLU).')) : null,
         h('div', { class: 'rang', style: 'flex-wrap:wrap;gap:8px;margin-top:8px' },
           h('button', { class: 'gros sec', type: 'button', id: 'expressBudget', style: 'flex:1 1 200px;margin:0', onclick: () => aller(iBudget) }, '💶 Budget, pièce par pièce'),
           h('button', { class: 'gros', type: 'button', id: 'expressDossier', style: 'flex:1 1 200px;margin:0', onclick: () => { S.ecran = 'dossier'; S.message = null; dessiner(); window.scrollTo(0, 0); } }, '📄 Dossier client'))),

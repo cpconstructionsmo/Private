@@ -115,8 +115,10 @@ reprise sur PC. Adresse : `https://cpconstructionsmo.github.io/Private/releve/`.
   express ») ; un « ✓ fait » vert marque ce qui est fait ; le résultat liste
   les pièces et leurs surfaces, avec « 💶 Budget, pièce par pièce » et
   « 📄 Dossier client ». C'est une visite ordinaire : « Ouvrir la visite
-  complète » donne les 7 étapes. Rien de l'existant n'est retiré. Test :
-  `releve_express_navigateur.js`.
+  complète » donne les 7 étapes. Rien de l'existant n'est retiré. Le résultat
+  montre aussi le terrain une fois localisé : adresse du terrain, parcelle,
+  surface, zone du PLU, risques, points d'attention (indicatif, à vérifier).
+  Test : `releve_express_navigateur.js`.
 - **« Approfondir »** (replié) : ajustements (état, accès, imprévus) et
   postes détaillés avec quantités (l'ancien mode, qui s'ajoute au total).
 - **« ⚙ Prix au m² »** : mini, médian, maxi de chaque travail (TTC posé).
