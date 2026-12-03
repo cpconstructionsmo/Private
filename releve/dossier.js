@@ -105,7 +105,9 @@ export function dossierClient(v, opt = {}) {
     const u = (inf && inf.urbanisme) || {}, r = (inf && inf.risques) || {}, p = inf && inf.parcelle;
     const avere = x => /existant|concern/i.test(x.statut || '') && !/non concern|inconnu|non connu/i.test(x.statut || '');
     return {
-      adresse: val('terrain.adresseIdem') === false ? [txt(val('terrain.adresse')), [txt(val('terrain.codePostal')), txt(val('terrain.ville'))].filter(Boolean).join(' ')].filter(Boolean).join(', ') : adresse,
+      // même règle que l'écran Terrain : « même adresse » est coché d'office en agrandissement seulement ; sans adresse de terrain saisie, celle du client
+      adresse: !(val('terrain.adresseIdem') ?? nature === 'agrandissement') && (txt(val('terrain.adresse')) || txt(val('terrain.ville')))
+        ? [txt(val('terrain.adresse')), [txt(val('terrain.codePostal')), txt(val('terrain.ville'))].filter(Boolean).join(' ')].filter(Boolean).join(', ') : adresse,
       parcelle: p && p.section ? 'Section ' + p.section + ' n° ' + p.numero + (p.commune ? ' (' + p.commune + ')' : '') : '',
       surface: val('terrain.surface') ? Number(val('terrain.surface')).toLocaleString('fr-FR') + ' m²' : '',
       configuration: [txt(val('terrain.forme')), txt(val('terrain.pente')), val('terrain.orientation') ? 'jardin orienté ' + txt(val('terrain.orientation')) : ''].filter(Boolean).join(' · '),

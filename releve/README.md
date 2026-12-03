@@ -118,7 +118,10 @@ reprise sur PC. Adresse : `https://cpconstructionsmo.github.io/Private/releve/`.
   complète » donne les 7 étapes. Rien de l'existant n'est retiré. Le résultat
   montre aussi le terrain une fois localisé : adresse du terrain, parcelle,
   surface, zone du PLU, risques, points d'attention (indicatif, à vérifier).
-  Test : `releve_express_navigateur.js`.
+  Test : `releve_express_navigateur.js`. Même règle d'adresse dans le dossier
+  client (page « Le terrain », `t_releve_dossier.js`) : l'adresse du terrain
+  saisie l'emporte quand « même adresse » n'est pas cochée (cochée d'office en
+  agrandissement seulement) ; sans adresse de terrain saisie, celle du client.
 - **« Approfondir »** (replié) : ajustements (état, accès, imprévus) et
   postes détaillés avec quantités (l'ancien mode, qui s'ajoute au total).
 - **« ⚙ Prix au m² »** : mini, médian, maxi de chaque travail (TTC posé).

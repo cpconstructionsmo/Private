@@ -26,6 +26,15 @@ const {chk,fin}=verif();
   { const vp=M.modifier(v,'budget',{ouvrages:[{id:'o9',ouvrageId:'cuisine',piece:'p1',surface:null,niveau:'standard'}],lignes:[],ajust:{}});
     const e=D.dossierClient(vp,{table:B.OUVRAGES}).estimation;
     chk(e&&e.lignes.length===1&&e.lignes[0].libelle==='Cuisine — Cuisine'&&/12,5 m²/.test(e.lignes[0].quantite),'estimation du dossier : « Cuisine — <pièce> », surface de la pièce'); }
+  /* la page « Le terrain » : l'adresse du terrain saisie l'emporte, même si la case « même adresse » n'a jamais été touchée */
+  { const terr=(nature,extra)=>{let w=M.modifier(M.nouvelleVisite(),'projet.nature',nature);
+      [['client.adresse','1 rue Imaginaire'],['client.codePostal','61000'],['client.ville','Alençon'],['terrain.surface',812],...extra].forEach(([k,x])=>{w=M.modifier(w,k,x)});
+      return D.dossierClient(w,{table:B.OUVRAGES}).terrain};
+    chk(terr('construction',[['terrain.adresse','12 rue du Terrain'],['terrain.codePostal','53100'],['terrain.ville','Mayenne']]).adresse==='12 rue du Terrain, 53100 Mayenne','construction, case jamais touchée : l’adresse du terrain saisie (pas celle du client)');
+    chk(terr('construction',[]).adresse==='1 rue Imaginaire, 61000 Alençon','construction sans adresse de terrain saisie : celle du client (rien de vide)');
+    chk(terr('construction',[['terrain.adresseIdem',true],['terrain.adresse','12 rue du Terrain']]).adresse==='1 rue Imaginaire, 61000 Alençon','« même adresse » cochée : celle du client, même si une autre est tapée');
+    chk(terr('agrandissement',[['terrain.adresse','12 rue du Terrain']]).adresse==='1 rue Imaginaire, 61000 Alençon','agrandissement : « même adresse » est cochée d’office (celle du client)');
+    chk(terr('agrandissement',[['terrain.adresseIdem',false],['terrain.adresse','12 rue du Terrain'],['terrain.ville','Mayenne']]).adresse==='12 rue du Terrain, Mayenne','agrandissement, case décochée : l’adresse du terrain'); }
   const d=D.dossierClient(v,{table:B.OUVRAGES});
   const tout=JSON.stringify(d);
   chk(d.client==='Mme Anne FICTIF'&&d.adresse==='1 rue Imaginaire, 61000 Alençon'&&d.garde&&d.garde.id==='g','page de garde : client, adresse des travaux, photo de garde');
