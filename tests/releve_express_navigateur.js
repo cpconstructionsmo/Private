@@ -4,6 +4,7 @@ require('fs').mkdirSync(require('os').tmpdir()+'/cp-tests',{recursive:true});
 const {chromium}=require('playwright-core');const fs=require('fs');const path=require('path');
 const {fauxSupabase}=require('./releve_faux_supabase');
 const {scan}=require('./releve_scan_fictif');
+const F=require('./fixtures/terrain_fictif');
 const R=path.resolve(__dirname,'..'), SORTIE=require('os').tmpdir()+'/cp-tests';
 let ko=0;const chk=(c,m)=>{console.log((c?'OK  ':'KO  ')+m);if(!c)ko++};
 const PHOTO=path.join(__dirname,'fixtures','portrait.jpg');
@@ -21,6 +22,14 @@ let b;
     if(m){let f=path.join(R,decodeURIComponent(m[1]));if(fs.existsSync(f)&&fs.statSync(f).isDirectory())f=path.join(f,'index.html');
       if(fs.existsSync(f)&&fs.statSync(f).isFile())return r.fulfill({path:f,contentType:/\.js$/.test(f)?'text/javascript':/\.html$/.test(f)?'text/html':undefined});
       return r.fulfill({status:404,body:''})}
+    const json=o=>r.fulfill({contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify(o)});
+    if(/data\.geopf\.fr\/geocodage\/search/.test(u))return json(F.geocodage);
+    if(/apicarto\.ign\.fr\/api\/cadastre\/parcelle/.test(u))return json(F.parcelle);
+    const g=u.match(/apicarto\.ign\.fr\/api\/gpu\/([a-z-]+)/);
+    if(g)return json({'zone-urba':F.zone,'document':F.document,'assiette-sup-s':F.servitudes,'info-surf':F.informations,'prescription-surf':F.prescriptions,'municipality':F.commune}[g[1]]||{features:[]});
+    if(/georisques\.gouv\.fr\/api\/v1\/resultats_rapport_risque/.test(u))return json(F.rapport);
+    if(/georisques\.gouv\.fr\/api\/v1\/rga/.test(u))return json(F.argile);
+    if(/georisques\.gouv\.fr\/api\/v1\/zonage_sismique/.test(u))return json(F.seisme);
     return r.fulfill({status:204,body:''});});
 
   const p=await ctx.newPage();p.setDefaultTimeout(15000);const erreurs=[];p.on('pageerror',e=>erreurs.push(String(e)));p.on('dialog',d=>d.accept());
@@ -67,7 +76,18 @@ let b;
   /* 4. Terrain : écran dédié, même en rénovation */
   await p.tap('#expressTerrain');await p.waitForSelector('#localiserAdresse');
   chk(await p.locator('#terrainTermine').count()===1&&/Express/.test(await p.textContent('header .lienRetour')),'« Terrain » ouvre l’étude du terrain (adresse, localiser…), avec retour à l’express');
-  await p.tap('#terrainTermine');await p.waitForSelector('#expressNote');
+  chk(await p.locator('#terrainExpressResultat').count()===0,'avant la localisation, le résultat ne montre pas de bloc Terrain');
+  await p.fill('input[name="terrain.adresse"]','12 rue Fictive');await p.fill('input[name="terrain.codePostal"]','61000');await p.fill('input[name="terrain.ville"]','Alençon');
+  await p.tap('#localiserAdresse');
+  await p.waitForSelector('#pointsAttention');
+  await p.tap('#terrainTermine');await p.waitForSelector('#terrainExpressResultat');
+  chk(await p.locator('#expressTerrain').getAttribute('data-fait')==='true','la localisation faite, Terrain ✓ fait');
+  const tx=await p.textContent('#terrainExpressResultat');
+  chk(/12 rue Fictive/.test(tx)&&!/3 rue Imaginaire/.test(tx),'l’adresse du terrain saisie (12 rue Fictive) est celle affichée, pas celle du client');
+  chk(/Section/.test(tx)&&/zone UB/.test(tx),'le résultat montre la parcelle (section, numéro) et la zone du PLU (UB)');
+  chk(await p.locator('[data-terrain-risques]').count()===1&&/Argiles/i.test(await p.textContent('[data-terrain-risques]')),'les risques (argiles…) apparaissent');
+  chk(await p.locator('[data-terrain-point]').count()>=1,'les points d’attention sont listés ('+await p.locator('[data-terrain-point]').count()+')');
+  chk(/indicatif, à vérifier/.test(tx),'la mention « indicatif, à vérifier » est là');
 
   /* 5. résultat : budget et dossier client */
   await p.tap('#expressBudget');await p.waitForSelector('#totalBudget');
