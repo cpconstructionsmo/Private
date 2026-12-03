@@ -106,6 +106,17 @@ reprise sur PC. Adresse : `https://cpconstructionsmo.github.io/Private/releve/`.
   Pas d'aimant : la pièce reste où on la lâche (un chevauchement est possible,
   à surveiller). Tests : `t_releve_deplacer_scan.js`,
   `releve_deplacer_scan_navigateur.js`.
+- **⚡ Visite express** (accueil, à côté de « Nouvelle visite ») : une visite
+  en quatre gros boutons. « 📝 Note » ouvre l'assistant (dictée, écrit, photo
+  d'une note), « 🖼 Plan » la lecture d'un plan ou d'une esquisse en photo,
+  « 📡 Scan pièce par pièce » l'étape Scan (OpenPlan 3D, « ＋ Scan »,
+  « ✥ Déplacer un scan »), « 🌍 Terrain » l'étude du terrain (même en
+  rénovation). Chaque outil ramène à l'express (« ⚡ Retour à la visite
+  express ») ; un « ✓ fait » vert marque ce qui est fait ; le résultat liste
+  les pièces et leurs surfaces, avec « 💶 Budget, pièce par pièce » et
+  « 📄 Dossier client ». C'est une visite ordinaire : « Ouvrir la visite
+  complète » donne les 7 étapes. Rien de l'existant n'est retiré. Test :
+  `releve_express_navigateur.js`.
 - **« Approfondir »** (replié) : ajustements (état, accès, imprévus) et
   postes détaillés avec quantités (l'ancien mode, qui s'ajoute au total).
 - **« ⚙ Prix au m² »** : mini, médian, maxi de chaque travail (TTC posé).

@@ -312,6 +312,7 @@ function ecranAccueil() {
         h('button', { class: 'lienRetour', id: 'reglerFourchettes', onclick: () => { S.retour = 'accueil'; S.ecran = 'fourchettes'; S.brouillonF = null; S.message = null; dessiner(); } }, '⚙ Postes détaillés'))),
     h('div', { class: 'barreBas' }, h('div', { class: 'in' },
       h('button', { class: 'gros sec', id: 'lancerDemo', onclick: () => { S.ecran = 'demo'; S.demoEtape = 0; S.message = null; dessiner(); window.scrollTo(0, 0); } }, '▶ Démo'),
+      h('button', { class: 'gros sec', id: 'visiteExpress', onclick: nouvelleVisiteExpress }, '⚡ Visite express'),
       h('button', { class: 'gros', id: 'nouvelleVisite', onclick: nouvelleVisite }, '📷 Nouvelle visite'))),
   ];
 }
@@ -360,6 +361,7 @@ function ecranVisite() {
       // la barre de progression est aussi un sommaire : toucher une étape y va directement
       h('nav', { class: 'progres', 'aria-label': 'Étapes de la visite' }, ETP.map((e, i) => h('button', { type: 'button', class: i < S.etape ? 'fait' : i === S.etape ? 'ici' : '',
         title: e.titre, 'aria-label': 'Étape ' + (i + 1) + ' : ' + e.titre, 'aria-current': i === S.etape ? 'step' : null, onclick: () => { if (i !== S.etape) allerEtape(i); } }, h('i')))),
+      S.express === v.id ? h('button', { class: 'puce', type: 'button', id: 'retourExpress', style: 'margin-bottom:8px', onclick: versExpress }, '⚡ Retour à la visite express') : null,
       h('div', { class: 'rang', style: 'justify-content:space-between;align-items:center' },
         h('div', { class: 'etapeNom' }, 'Étape ' + (S.etape + 1) + ' sur ' + ETP.length + ' · ' + titreEtape(et.titre)),
         h('button', { class: 'puce assistantBouton', type: 'button', id: 'ouvrirAssistant', onclick: () => { S.ecran = 'assistant'; S.propAssistant = null; S.message = null; dessiner(); window.scrollTo(0, 0); } }, '🎙 Assistant')),
@@ -3441,7 +3443,8 @@ async function lancerAssistant(btn, info) {
 function ecranAssistant() {
   const v = visite();
   if (!v) { S.ecran = 'accueil'; return ecranAccueil(); }
-  const retour = () => { S.ecran = 'visite'; S.propAssistant = null; dessiner(); window.scrollTo(0, 0); };
+  const versOu = () => S.express === v.id ? 'express' : 'visite';
+  const retour = () => { S.ecran = versOu(); S.propAssistant = null; dessiner(); window.scrollTo(0, 0); };
   const P = S.propAssistant;
   let info;
   const affiche = x => Array.isArray(x) ? x.join(', ') : x == null || x === '' ? '—' : String(x);
@@ -3450,12 +3453,12 @@ function ecranAssistant() {
     if (!n) return;
     await changer(w => A.appliquer(w, P));
     feter(e.currentTarget);
-    S.propAssistant = null; S.ecran = 'visite';
+    S.propAssistant = null; S.ecran = versOu();
     S.message = { type: 'ok', texte: '✨ Fiche complétée par l’assistant : ' + n + ' élément' + (n > 1 ? 's' : '') + ' rangé' + (n > 1 ? 's' : '') + '. Relisez les étapes Client, Projet et Pièces.' };
     dessiner(); window.scrollTo(0, 0);
   };
   return [
-    h('header', { class: 'haut' }, h('button', { class: 'lienRetour', onclick: retour }, '‹ Visite'), h('span', { class: 'titre' }, 'Assistant de visite'), pastilleEtat()),
+    h('header', { class: 'haut' }, h('button', { class: 'lienRetour', onclick: retour }, S.express === v.id ? '‹ Express' : '‹ Visite'), h('span', { class: 'titre' }, 'Assistant de visite'), pastilleEtat()),
     h('main', {},
       h('h1', {}, '🎙 Racontez la visite'),
       h('p', { class: 'mut' }, 'Parlez librement : qui est le client, comment le joindre, l’adresse, la maison, ce qui ne va pas, ce qu’il veut, son budget, son délai, les pièces à transformer. L’assistant range tout dans la fiche ; vous relisez avant que rien n’y entre.'),
@@ -3477,6 +3480,71 @@ function ecranAssistant() {
         h('div', { class: 'rang', style: 'margin-top:12px' },
           h('button', { class: 'gros sec', type: 'button', onclick: () => { S.propAssistant = null; redessiner(); } }, 'Recommencer'),
           h('button', { class: 'gros', id: 'appliquerAssistant', type: 'button', onclick: appliquer }, '✓ Ranger dans la fiche'))) : null),
+  ];
+}
+
+
+/* ---------- « ⚡ Visite express » : l'essentiel d'un premier rendez-vous, en quatre gros boutons ----------
+   Rien de nouveau dessous : chaque bouton ouvre l'outil qui existe déjà (assistant de note, lecture du plan en photo,
+   scan OpenPlan 3D, étude du terrain), puis on revient ici. Le résultat (pièces, surfaces, budget par pièce, dossier
+   client) se lit en bas ; la visite est une visite ordinaire, que l'on peut compléter par les étapes habituelles. */
+async function nouvelleVisiteExpress() {
+  const v = M.nouvelleVisite();
+  await stock.creer(v);
+  S.visites.unshift({ id: v.id, visite: v, enAttente: true, rev: 1 });
+  S.courante = v.id; S.express = v.id; S.etape = 0; S.ecran = 'express'; S.message = null;
+  dessiner(); planifierSync(300); window.scrollTo(0, 0);
+}
+const versExpress = () => { S.ecran = 'express'; S.message = null; dessiner(); window.scrollTo(0, 0); };
+function ecranExpress() {
+  const v = visite();
+  if (!v) { S.ecran = 'accueil'; S.express = null; return ecranAccueil(); }
+  S.express = v.id;
+  const ETP = M.etapesDe(v), iScan = Math.max(0, ETP.findIndex(x => x.id === 'scan')), iBudget = Math.max(0, ETP.findIndex(x => x.id === 'budget'));
+  const noteFaite = !!(M.valeur(v, 'assistant.texte') || M.valeur(v, 'client.nom'));
+  const pieces = piecesBudget(v), planLu = !!dessinGardeDe(v, 'dessin') || pieces.length > 0;
+  const scanFait = !!M.valeur(v, 'scan.fichier');
+  const terrain = M.valeur(v, 'terrain') || {}, terrainFait = !!(terrain.parcelle || terrain.zone || terrain.urbanisme || terrain.risques || terrain.localise || terrain.adresse);
+  const surfaceTotale = Math.round(pieces.reduce((t, p) => t + (+p.sol || 0), 0) * 10) / 10;
+  const fr = n => String(n).replace('.', ',');
+  const aller = (i, apres) => { S.etape = i; S.ecran = 'visite'; S.message = null; if (apres) apres(); dessiner(); window.scrollTo(0, 0); };
+  const gros = (id, icone, titre, aide, fait, onclick) => h('button', { class: 'gros sec expressBouton' + (fait ? ' fait' : ''), type: 'button', id, 'data-fait': String(fait), onclick, style: 'display:block;width:100%;text-align:left;margin:0 0 10px;padding:16px;border-left:6px solid ' + (fait ? '#2B9348' : '#C5563A') },
+    h('span', { style: 'font-size:26px;margin-right:10px' }, icone), h('b', {}, titre), fait ? h('span', { style: 'float:right;color:#2B9348;font-weight:700' }, '✓ fait') : null,
+    h('div', { class: 'mut petit', style: 'margin-top:4px;font-weight:400' }, aide));
+  return [
+    h('header', { class: 'haut' }, h('button', { class: 'lienRetour', onclick: () => { S.ecran = 'accueil'; S.express = null; S.message = null; dessiner(); } }, '‹ Visites'),
+      h('span', { class: 'titre' }, 'Visite express'), pastilleEtat()),
+    h('main', {},
+      S.message && h('div', { class: 'message ' + S.message.type }, S.message.texte),
+      h('p', { class: 'mut' }, 'Touchez ce que vous avez à faire chez le client. Chaque outil vous ramène ici.'),
+      gros('expressNote', '📝', 'Note', 'Dictez, écrivez ou photographiez une note : la fiche se remplit.', noteFaite,
+        () => { S.ecran = 'assistant'; S.propAssistant = null; S.message = null; dessiner(); window.scrollTo(0, 0); }),
+      gros('expressPlan', '🖼', 'Plan', 'Photo d’un plan ou d’une esquisse à la main : les pièces sont lues.', planLu,
+        () => { aller(iScan, () => { S.etapePlan = planLu ? 2 : 1; }); if (!planLu) choisirFichier({ accept: 'image/*,application/pdf', multiple: true }, fs => { S.guidePlan = true; lirePlan2D(fs); }); }),
+      gros('expressScan', '📡', 'Scan pièce par pièce', 'Export OpenPlan 3D (LiDAR) : plan coté et 3D ; « ＋ Scan » ajoute la pièce suivante.', scanFait,
+        () => aller(iScan, () => { try { localStorage.setItem('releve:outilsAvances', '1'); } catch (e) { /* réglage non gardé */ } })),
+      gros('expressTerrain', '🌍', 'Terrain', 'Adresse, parcelle, urbanisme, risques : points d’attention à vérifier.', terrainFait,
+        () => { S.ecran = 'terrainExpress'; S.message = null; dessiner(); window.scrollTo(0, 0); }),
+      h('div', { class: 'carte', id: 'resultatExpress', style: 'margin-top:14px' },
+        h('h2', {}, 'Résultat'),
+        pieces.length
+          ? [h('div', { class: 'piecesExpress' }, pieces.map(p => h('div', { class: 'rang', style: 'justify-content:space-between', 'data-piece-express': p.nom }, h('span', {}, p.nom), h('b', {}, fr(Math.round((+p.sol || 0) * 100) / 100) + ' m²')))),
+            h('div', { class: 'rang', style: 'justify-content:space-between;margin-top:6px;border-top:1px solid #ddd;padding-top:6px' }, h('b', {}, 'Total'), h('b', { id: 'totalExpress' }, fr(surfaceTotale) + ' m²')),
+            h('p', { class: 'mut petit' }, 'Surfaces lues sur le plan : à comparer avec un mètre.')]
+          : h('p', { class: 'mut' }, 'Pas encore de plan : touchez « Plan » ou « Scan pièce par pièce ».'),
+        h('div', { class: 'rang', style: 'flex-wrap:wrap;gap:8px;margin-top:8px' },
+          h('button', { class: 'gros sec', type: 'button', id: 'expressBudget', style: 'flex:1 1 200px;margin:0', onclick: () => aller(iBudget) }, '💶 Budget, pièce par pièce'),
+          h('button', { class: 'gros', type: 'button', id: 'expressDossier', style: 'flex:1 1 200px;margin:0', onclick: () => { S.ecran = 'dossier'; S.message = null; dessiner(); window.scrollTo(0, 0); } }, '📄 Dossier client'))),
+      h('p', { class: 'mut petit', style: 'text-align:center' }, h('button', { class: 'lienRetour', type: 'button', id: 'expressComplet', onclick: () => aller(0) }, 'Ouvrir la visite complète (toutes les étapes)'))),
+  ];
+}
+function ecranTerrainExpress() {
+  const v = visite();
+  if (!v) { S.ecran = 'accueil'; return ecranAccueil(); }
+  return [
+    h('header', { class: 'haut' }, h('button', { class: 'lienRetour', onclick: versExpress }, '‹ Express'), h('span', { class: 'titre' }, 'Terrain'), pastilleEtat()),
+    h('main', {}, S.message && h('div', { class: 'message ' + S.message.type }, S.message.texte), h('div', { class: 'anime' }, etapeTerrain(v)),
+      h('button', { class: 'gros', type: 'button', id: 'terrainTermine', style: 'margin-top:12px', onclick: versExpress }, '✓ Terminé, retour à la visite express')),
   ];
 }
 
@@ -3580,7 +3648,7 @@ function ecranDossier() {
   if (!v) { S.ecran = 'accueil'; return ecranAccueil(); }
   const o = optionsDossier();
   const d = dossierClient(v, { ...o, table: tableOuv(), fourchettes: fourchettes() });
-  const retour = () => { S.ecran = 'visite'; dessiner(); window.scrollTo(0, 0); };
+  const retour = () => { S.ecran = S.express === v.id ? 'express' : 'visite'; dessiner(); window.scrollTo(0, 0); };
   const basculer = k => { o[k] = !o[k]; try { localStorage.setItem(CLE_OPT_DOSSIER, JSON.stringify(o)); } catch (e) { /* option non gardée */ } redessiner(); };
   const imprimer = async e => {
     const b = e.currentTarget; b.disabled = true; b.textContent = 'Préparation des photos…';
@@ -3591,7 +3659,7 @@ function ecranDossier() {
   };
   const option = (k, lib) => h('label', { class: 'case' }, h('input', { type: 'checkbox', checked: !!o[k], name: 'opt-' + k, onchange: () => basculer(k) }), h('span', {}, lib));
   return [
-    h('header', { class: 'haut sansImpression' }, h('button', { class: 'lienRetour', onclick: retour }, '‹ Visite'), h('span', { class: 'titre' }, 'Dossier client'), pastilleEtat()),
+    h('header', { class: 'haut sansImpression' }, h('button', { class: 'lienRetour', onclick: retour }, S.express === v.id ? '‹ Express' : '‹ Visite'), h('span', { class: 'titre' }, 'Dossier client'), pastilleEtat()),
     h('main', { class: 'mainDossier' },
       h('div', { class: 'carte sansImpression outilsDossier' },
         h('b', {}, 'Ce que le dossier contient'),
@@ -4314,7 +4382,7 @@ window.addEventListener('popstate', async e => {
 function dessiner() {
   arreterDictee(); // le champ dicté va être remplacé
   const app = document.getElementById('app');
-  const ecran = S.ecran === 'connexion' ? ecranConnexion() : S.ecran === 'visite' ? ecranVisite() : S.ecran === 'plan' ? ecranPlan() : S.ecran === 'fourchettes' ? ecranFourchettes() : S.ecran === 'ouvrages' ? ecranOuvrages() : S.ecran === 'dossier' ? ecranDossier() : S.ecran === 'assistant' ? ecranAssistant() : S.ecran === 'dessin' ? ecranDessin() : S.ecran === 'annoter' ? ecranAnnoter() : S.ecran === 'demo' ? ecranDemo() : ecranAccueil();
+  const ecran = S.ecran === 'connexion' ? ecranConnexion() : S.ecran === 'visite' ? ecranVisite() : S.ecran === 'plan' ? ecranPlan() : S.ecran === 'fourchettes' ? ecranFourchettes() : S.ecran === 'ouvrages' ? ecranOuvrages() : S.ecran === 'dossier' ? ecranDossier() : S.ecran === 'assistant' ? ecranAssistant() : S.ecran === 'express' ? ecranExpress() : S.ecran === 'terrainExpress' ? ecranTerrainExpress() : S.ecran === 'dessin' ? ecranDessin() : S.ecran === 'annoter' ? ecranAnnoter() : S.ecran === 'demo' ? ecranDemo() : ecranAccueil();
   app.replaceChildren(...ecran.flat(Infinity).filter(Boolean));
   // en quittant le plan annoté (bouton, retour du navigateur…), son image est refaite
   if (S.dernierEcran === 'annoter' && S.ecran !== 'annoter' && S.courante) exporterAnnotations(S.courante);
