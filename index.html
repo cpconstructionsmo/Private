@@ -265,7 +265,7 @@ const GOOGLE_CLIENT_ID='587680123573-hcqogjqntf39rflu3bmme0oqvj91scmi.apps.googl
 /* Affiché dans l'onglet Données. À monter à chaque changement visible, pour
    qu'on puisse dire « vous devez voir tel numéro » au lieu de deviner si la
    page servie est à jour ou sortie du cache du navigateur. */
-const VERSION='2026-12-02 · Gros mails (plus de 3,5 Mo) : Gmail les envoie sans accusé lisible, l’application les donne envoyés au lieu d’un échec';
+const VERSION='2026-12-03 · Marchés : reprendre le chiffrage vendu du prospect en lots de marché (modifiables)';
 /* les corps d'état s'écrivent en majuscules partout — sur les marchés comme
    sur les documents imprimés — à la façon des bordereaux fournisseurs
    (« 033 FACADES », « 058 GOUTTIERES ALU »…) : .toUpperCase() plutôt que de
@@ -13021,6 +13021,150 @@ function AttestationMarche({a,raison,data,save,ressortir}){
   </div>;
 }
 
+/* ---------- le chiffrage vendu repris en lots de marché ----------
+   Le prospect vendu porte déjà, poste par poste, tout ce qu'un lot demande :
+   le quantitatif (articles, quantités, prix unitaires relevés de la
+   rétrocession), la remise, la rétrocession, la TVA. Chaque poste devient
+   donc un lot ordinaire du chantier, modifiable comme les autres, sans rien
+   ressaisir. Le lot part du prix du poste au chiffrage (prix de l'artisan,
+   rétrocession comprise, comme un marché) ; la majoration de tarif par
+   corps d'état ne touche que le prix de vente : elle n'y entre pas, elle est
+   signalée. Rien n'écrase un lot existant : un poste déjà repris
+   (depuisProspect), ou dont le corps d'état a déjà son lot, est décoché
+   d'office. L'entreprise est proposée quand le bordereau du poste n'en
+   connaît qu'une. Les options vendues sont nommées, à reporter à la main
+   dans leur lot. */
+const cleLot=s=>deaccent(String(s||'')).toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+function lotsDepuisChiffrage(data,ch,p){
+  const ms=((data&&data.marches)||[]).filter(m=>m.chantierId===ch.id);
+  const artisans=(data&&data.artisans)||[], tvaCh=tvaRate(ch);
+  return ((p&&p.postes)||[]).map(x=>{
+    /* les lignes telles qu'au chiffrage, sans la règle qui les liait au plan de la visite */
+    const lignes=((x.quantitatif&&x.quantitatif.lignes)||[]).map(l=>{const {regle,...r}=l;return {...r}});
+    const avecArticles=lignes.some(estArticle);
+    let lot={lot:majCorps(x.libelle||'')||'Lot',artisanId:'',statut:'consulter',dateSignature:'',notes:'',factures:[],contratLien:'',
+      montantHT:avecArticles?quantitatifNet(lignes,remisePct(x)):Math.round((+x.montant||0)*100)/100,
+      ...(lignes.length?{quantitatif:{...x.quantitatif,lignes}}:{}),
+      ...(saisi(x.remisePct)?{remisePct:+x.remisePct||0}:{}),
+      ...(saisi(x.retroPct)?{retroPct:+x.retroPct||0}:{}),
+      ...(+x.retroPctApplique>0?{retroPctApplique:+x.retroPctApplique}:{}),
+      ...(+x.prixBase>0?{prixBase:+x.prixBase}:{})};
+    /* un taux de rétrocession changé au chiffrage sans être encore porté sur
+       les prix : le lot prend les prix tels que le chiffrage les compte */
+    if((+x.retroPct||0)!==(+x.retroPctApplique||0)&&(avecArticles||+x.prixBase>0))lot={...lot,...releverMarche(lot,x.retroPct)};
+    const t=posteTva(x,p);
+    if(t!==tvaCh)lot.tva=t;
+    const b=x.quantitatif&&((data&&data.bordereaux)||[]).find(y=>y.id===x.quantitatif.bordereauId);
+    const arts=bordArtisans(b).filter(id=>artisans.some(a=>a.id===id));
+    if(arts.length===1)lot.artisanId=arts[0];
+    const repris=ms.find(m=>m.depuisProspect&&m.depuisProspect.prospectId===p.id&&m.depuisProspect.posteId===x.id)||null;
+    const memeLot=repris?null:(ms.find(m=>cleLot(m.lot)&&cleLot(m.lot)===cleLot(x.libelle))||null);
+    /* le quantitatif fait foi dans le lot ; s'il ne redonne pas le prix du chiffrage, on le dit */
+    const vendu=Math.round(posteMontantVente(x)*100)/100;
+    return {poste:x,lot:{...lot,depuisProspect:{prospectId:p.id,posteId:x.id}},
+      ecart:Math.abs((+lot.montantHT||0)-vendu)>=0.01?vendu:null,
+      articles:lignes.filter(l=>estArticle(l)&&ligneQt(l)!==0).length,artisans:arts,repris,memeLot,
+      majPct:majorationPourCorps(data&&data.majorationsCorps,x.libelle),retroForfait:saisi(x.retroMontant)};
+  });
+}
+/* les lots cochés, avec l'entreprise choisie, ajoutés à la suite des autres */
+function reprendreChiffrageEnLots(data,ch,p,choix){
+  const le=today();
+  const neufs=lotsDepuisChiffrage(data,ch,p).filter(x=>!x.repris&&choix[x.poste.id]&&choix[x.poste.id].on)
+    .map(x=>({...x.lot,id:uid(),chantierId:ch.id,
+      artisanId:choix[x.poste.id].artisanId!==undefined?choix[x.poste.id].artisanId:x.lot.artisanId,
+      depuisProspect:{...x.lot.depuisProspect,le}}));
+  return {data:{...data,marches:[...((data&&data.marches)||[]),...neufs]},lots:neufs,
+    ht:Math.round(neufs.reduce((t,m)=>t+(+m.montantHT||0),0)*100)/100};
+}
+function ChiffrageVersLots({data,ch,save}){
+  const P=((data&&data.prospects)||[]).filter(p=>(p.postes||[]).length);
+  const lies=P.filter(p=>p.id===ch.prospectId||p.chantierId===ch.id);
+  const [pid,setPid]=useState('');
+  const [choix,setChoix]=useState(null);
+  const [fait,setFait]=useState(null);
+  const p=P.find(x=>x.id===pid)||lies[0]||null;
+  const props=p?lotsDepuisChiffrage(data,ch,p):[];
+  /* un poste dont le corps d'état a déjà son lot est couvert : il ne se rappelle pas */
+  const restants=props.filter(x=>!x.repris&&!x.memeLot);
+  const ouvrir=pr=>{
+    if(pr)setPid(pr.id);
+    const L=pr?lotsDepuisChiffrage(data,ch,pr):[];
+    setChoix(Object.fromEntries(L.map(x=>[x.poste.id,{on:!x.repris&&!x.memeLot,artisanId:x.lot.artisanId}])));
+    setFait(null);
+  };
+  const nomArt=id=>{const a=((data&&data.artisans)||[]).find(x=>x.id===id);return a?a.nom:''};
+  if(!P.length)return null;
+  if(!choix){
+    if(fait)return <div className="card xs" role="status" style={{marginBottom:12,padding:'10px 12px',borderLeft:'3px solid '+GREEN,lineHeight:1.5}}>
+      <b style={{color:GREEN}}>✓ {fait.n} lot{fait.n>1?'s':''} créé{fait.n>1?'s':''} depuis le chiffrage vendu</b> — {eur(fait.ht)} HT, à la suite des lots.
+      Chacun s’ouvre et se modifie comme les autres (quantitatif, entreprise, montant…).
+      <button className="btn gh s" style={{marginLeft:8}} onClick={()=>setFait(null)}>Fermer</button></div>;
+    /* un chantier lié à son prospect : rappelé tant qu'un poste n'est pas repris */
+    if(lies.length&&restants.length)return <div className="card" style={{marginBottom:12,padding:'10px 12px',borderLeft:'3px solid '+NAVY}}>
+      <div className="row" style={{gap:10,alignItems:'center',flexWrap:'wrap'}}>
+        <span className="xs" style={{flex:'1 1 280px',lineHeight:1.5}}>Le chiffrage vendu de <b>{p.nom}</b> compte {restants.length} poste{restants.length>1?'s':''}
+          {' '}pas encore repris en lot{restants.length>1?'s':''} ({eur(restants.reduce((t,x)=>t+(+x.lot.montantHT||0),0))} HT).</span>
+        <button className="btn acc s" onClick={()=>ouvrir(p)}>Reprendre le chiffrage en lots de marché</button>
+      </div></div>;
+    if(!lies.length)return <div className="xs" style={{marginBottom:10}}>
+      <button className="btn gh s" onClick={()=>ouvrir(P[0])}>Reprendre le chiffrage d’un prospect en lots</button></div>;
+    return null;
+  }
+  const L=props;
+  const coches=L.filter(x=>!x.repris&&choix[x.poste.id]&&choix[x.poste.id].on);
+  const options=optionsInclues(p);
+  const maj=(id,patch)=>setChoix(c=>({...c,[id]:{...c[id],...patch}}));
+  const creer=()=>{
+    const r=reprendreChiffrageEnLots(data,ch,p,choix);
+    if(!r.lots.length)return;
+    save(r.data);
+    setChoix(null);setFait({n:r.lots.length,ht:r.ht});
+  };
+  return <div className="card" style={{marginBottom:12,padding:'12px 14px',borderLeft:'3px solid '+NAVY}}>
+    <div className="b sm" style={{color:NAVY,marginBottom:4}}>Reprendre le chiffrage vendu en lots de marché</div>
+    <div className="xs mut" style={{lineHeight:1.5,marginBottom:8}}>Chaque poste coché devient un lot du chantier, avec son quantitatif, sa remise,
+      sa rétrocession et sa TVA ; tout reste modifiable ensuite, comme un lot saisi à la main. Rien n’est créé avant le clic.</div>
+    {(!lies.length||P.length>1)&&<Fld label="PROSPECT">
+      <select className="in" value={p?p.id:''} onChange={e=>{setPid(e.target.value);ouvrir(P.find(x=>x.id===e.target.value))}}>
+        {P.map(x=><option key={x.id} value={x.id}>{x.nom}{x.id===ch.prospectId?' — prospect du chantier':''}</option>)}</select></Fld>}
+    <div style={{overflowX:'auto'}}>
+    <table style={{width:'100%',borderCollapse:'collapse',fontSize:12}}>
+      <thead><tr style={{textAlign:'left',borderBottom:'2px solid '+RULE}}>
+        <th style={{padding:'4px'}}></th><th style={{padding:'4px'}}>Poste → lot</th><th style={{padding:'4px',textAlign:'right'}}>Montant HT</th>
+        <th style={{padding:'4px'}}>Entreprise</th></tr></thead>
+      <tbody>{L.map(x=>{const c=choix[x.poste.id]||{};
+        return <tr key={x.poste.id} style={{borderBottom:'1px solid '+RULE,verticalAlign:'top',opacity:x.repris?.55:1}}>
+          <td style={{padding:'6px 4px'}}><input type="checkbox" disabled={!!x.repris} checked={!x.repris&&!!c.on}
+            aria-label={'Reprendre le poste '+x.lot.lot} onChange={e=>maj(x.poste.id,{on:e.target.checked})}/></td>
+          <td style={{padding:'6px 4px'}}><div className="b">{x.lot.lot}</div>
+            <div className="mut">{x.articles?x.articles+' article'+(x.articles>1?'s':''):'sans quantitatif'}
+              {+x.lot.retroPct>0?' · rétrocession '+nb2(x.lot.retroPct)+' %':''}{x.lot.tva!==undefined?' · TVA '+nb2(x.lot.tva)+' %':''}
+              {remisePct(x.lot)?' · remise '+nb2(remisePct(x.lot))+' %':''}</div>
+            {x.repris&&<div style={{color:GREEN}}>✓ déjà repris{x.repris.depuisProspect.le?' le '+fd(x.repris.depuisProspect.le):''}</div>}
+            {x.memeLot&&<div style={{color:AMBER}}>Un lot « {x.memeLot.lot} » existe déjà : décoché, pour ne pas le doubler.</div>}
+            {x.majPct?<div style={{color:AMBER}}>Majoration de tarif de {nb2(x.majPct)} % au chiffrage (prix de vente) : non reprise dans le marché.</div>:null}
+            {x.retroForfait&&<div style={{color:AMBER}}>Rétrocession en forfait au chiffrage : à reporter à la main sur le lot.</div>}
+            {x.ecart!==null&&<div style={{color:AMBER}}>Le chiffrage retient {eur(x.ecart)} HT, son quantitatif fait {eur(x.lot.montantHT)} : le lot part du quantitatif, vérifiez-le.</div>}</td>
+          <td style={{padding:'6px 4px',textAlign:'right',whiteSpace:'nowrap'}}>{eur(x.lot.montantHT)}</td>
+          <td style={{padding:'6px 4px'}}>{x.repris?<span className="mut">{nomArt(x.repris.artisanId)||'—'}</span>
+            :<select className="in" style={{fontSize:12,padding:'3px 6px',maxWidth:220}} value={c.artisanId||''} aria-label={'Entreprise du lot '+x.lot.lot}
+              onChange={e=>maj(x.poste.id,{artisanId:e.target.value})}>
+              <option value="">— à attribuer —</option>
+              {((data&&data.artisans)||[]).map(a=><option key={a.id} value={a.id}>{a.nom}</option>)}</select>}
+            {!x.repris&&x.artisans.length===1&&c.artisanId===x.artisans[0]&&<div className="mut">d’après le bordereau</div>}</td>
+        </tr>})}</tbody>
+    </table></div>
+    {!!options.length&&<div className="xs" style={{marginTop:8,padding:'6px 10px',borderRadius:8,background:'#FBF3E2',borderLeft:'3px solid '+AMBER,lineHeight:1.5}}>
+      Options vendues, à reporter à la main dans leur lot : {options.map(o=>(o.libelle||'option')+(o.moinsValue?' (moins-value)':'')).join(' · ')}.</div>}
+    <div className="row" style={{gap:8,alignItems:'center',flexWrap:'wrap',marginTop:10}}>
+      <button className="btn acc s" disabled={!coches.length} onClick={creer}>
+        Créer {coches.length} lot{coches.length>1?'s':''} ({eur(coches.reduce((t,x)=>t+(+x.lot.montantHT||0),0))} HT)</button>
+      <button className="btn gh s" onClick={()=>setChoix(null)}>Annuler</button>
+    </div>
+  </div>;
+}
+
 /* ---------- la fiche d'un lot, rangée en rubriques ----------
    Tout s'empilait dans un seul long formulaire : chiffrage, marché, mail,
    marché signé, avenants, PV, factures. La fiche se range maintenant en
@@ -14277,6 +14421,8 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
     {showLire&&<LireMarches data={data} ch={ch} save={save} close={()=>setShowLire(false)}/>}
     {showFact&&<LireFactures data={data} ch={ch} save={save} close={()=>setShowFact(false)}/>}
     {showImport&&<ImportMarches data={data} ch={ch} save={save} close={()=>setShowImport(false)}/>}
+    {/* le chiffrage vendu du prospect, poste par poste, repris en lots */}
+    <ChiffrageVersLots data={data} ch={ch} save={save}/>
     {brouillon.bandeau}
     {/* un lot tout neuf n'a pas encore de ligne : il s'ouvre en haut */}
     {f&&!f.id&&formulaireLot}

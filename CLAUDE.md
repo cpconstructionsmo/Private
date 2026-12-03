@@ -258,6 +258,19 @@ qu'on ait à les redire.
   cochés d'office (`PIECES_MAIL_SIGNE`) ; la date est gardée
   (`mailSigneLe`) ; l'aperçu s'ouvre sous le bouton cliqué (`mail.ou`,
   `apercuMail`). Tests : `t_marche_signe_mail.js`, `t_lot_mails.js`.
+- **Chiffrage vendu repris en lots** (Marchés › « Reprendre le chiffrage en
+  lots de marché », `ChiffrageVersLots`) : chaque poste du prospect du
+  chantier (`ch.prospectId`, sinon prospect choisi) devient un lot ordinaire,
+  modifiable : quantitatif copié (sans la règle du plan), remise,
+  rétrocession (taux non encore porté sur les prix : relevé,
+  `releverMarche`), TVA du poste si elle diffère du chantier, entreprise
+  proposée quand le bordereau du poste n'en a qu'une (`lotsDepuisChiffrage`).
+  Aperçu d'abord, rien avant le clic (`reprendreChiffrageEnLots`, trace
+  `m.depuisProspect`) ; un poste déjà repris ou dont le corps d'état a déjà
+  son lot n'est pas doublé ; la majoration de tarif par corps (prix de
+  vente) n'entre pas ; un quantitatif qui ne redonne pas le prix retenu, une
+  rétrocession en forfait et les options vendues sont signalés. Tests :
+  `t_chiffrage_lots.js`.
 - **Fiche d'un lot** (Marchés) : le nom de l'entreprise (et « Modifier le
   lot › » / « ‹ Fermer le lot ») ouvre et ferme la fiche (`basculerLot`) ;
   fermer une fiche modifiée demande d'enregistrer, sinon elle reste ouverte
