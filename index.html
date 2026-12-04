@@ -265,7 +265,7 @@ const GOOGLE_CLIENT_ID='587680123573-hcqogjqntf39rflu3bmme0oqvj91scmi.apps.googl
 /* Affiché dans l'onglet Données. À monter à chaque changement visible, pour
    qu'on puisse dire « vous devez voir tel numéro » au lieu de deviner si la
    page servie est à jour ou sortie du cache du navigateur. */
-const VERSION='2026-12-03 · Marchés : reprendre le chiffrage vendu du prospect en lots de marché (modifiables)';
+const VERSION='2026-12-04 · Pièces : « Remplacer » un fichier (même lien sur le Drive) ; supprimer met aussi le fichier à la corbeille du Drive';
 /* les corps d'état s'écrivent en majuscules partout — sur les marchés comme
    sur les documents imprimés — à la façon des bordereaux fournisseurs
    (« 033 FACADES », « 058 GOUTTIERES ALU »…) : .toUpperCase() plutôt que de
@@ -8195,6 +8195,55 @@ async function driveBordereauxFolder(token){
    à scanner l'adresse du PDF lui-même plutôt que celle de la page Drive.
    Le périmètre drive.file suffit : ce sont des fichiers déposés par l'app. */
 const lienPdfDirect=id=>id?'https://drive.google.com/uc?export=download&id='+id:'';
+/* ---------- remplacer un fichier, le supprimer : le Drive suit ----------
+   Remplacer un plan, c'est changer le contenu du fichier déjà sur le Drive,
+   pas en déposer un autre : il garde son identifiant, donc son lien, son
+   partage « sans compte Google » et le QR des marchés déjà sortis — tous
+   mènent au nouveau plan — et le Drive garde l'ancien contenu dans
+   l'historique des versions du fichier. Supprimer met le fichier à la
+   corbeille du Drive (récupérable 30 jours), jamais une suppression
+   définitive. L'accès « drive.file » ne permet l'un et l'autre que sur les
+   fichiers que ce compte a déposés par l'application : un refus est
+   rapporté, jamais caché. */
+async function driveRemplacerContenu(token,fileId,file){
+  const type=file.type||'application/octet-stream';
+  const meta={name:file.name};
+  const url='https://www.googleapis.com/upload/drive/v3/files/'+encodeURIComponent(fileId);
+  let r;
+  if((+file.size||0)>DRIVE_ENVOI_SIMPLE_MAX){
+    const o=await fetch(url+'?uploadType=resumable&fields=id,name,webViewLink',{
+      method:'PATCH',body:JSON.stringify(meta),
+      headers:{Authorization:'Bearer '+token,'Content-Type':'application/json; charset=UTF-8',
+        'X-Upload-Content-Type':type,'X-Upload-Content-Length':String(file.size)},
+    });
+    if(!o.ok)throw await driveErreur(o,'Remplacement du fichier sur le Drive impossible','fichier');
+    const session=o.headers&&o.headers.get&&o.headers.get('Location');
+    if(!session)throw new Error('Google n’a pas ouvert la session d’envoi : réessayez');
+    r=await fetch(session,{method:'PUT',headers:{'Content-Type':type},body:file});
+  }else{
+    const form=new FormData();
+    form.append('metadata',new Blob([JSON.stringify(meta)],{type:'application/json'}));
+    form.append('file',file);
+    r=await fetch(url+'?uploadType=multipart&fields=id,name,webViewLink',{
+      method:'PATCH',headers:{Authorization:'Bearer '+token},body:form,
+    });
+  }
+  if(!r.ok)throw await driveErreur(r,'Remplacement du fichier sur le Drive impossible','fichier');
+  return r.json();
+}
+async function driveCorbeille(token,fileId){
+  const r=await fetch('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(fileId)+'?fields=id,trashed',{
+    method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:JSON.stringify({trashed:true}),
+  });
+  if(!r.ok)throw await driveErreur(r,'Mise à la corbeille sur le Drive impossible','fichier');
+  return true;
+}
+/* un fichier du Drive qui sert encore ailleurs dans l'application (une autre
+   pièce, un marché signé, un PV, une facture…) ne part pas à la corbeille :
+   on le retire seulement de la pièce */
+const fichierDriveUtiliseAilleurs=(data,fileId)=>!!fileId&&JSON.stringify(data||{}).includes(fileId);
+
 async function drivePartagePublic(fileId){
   const token=await getDriveToken();
   const r=await fetch('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(fileId)+'/permissions',{
@@ -19777,6 +19826,8 @@ function Docs({data,ch,up,save}){
   const [signe,setSigne]=useState(null);
   const [planElec,setPlanElec]=useState(false);
   const [partage,setPartage]=useState(null);
+  /* ce que le dernier remplacement ou la dernière suppression a fait, sous sa pièce */
+  const [infoPiece,setInfoPiece]=useState(null);
   /* ouvrir le plan à qui n'a pas de compte Google : sans quoi le QR du marché
      bute sur une demande de connexion, et l'artisan reste devant la porte */
   const ouvrirATous=async id=>{
@@ -19816,9 +19867,81 @@ function Docs({data,ch,up,save}){
     else if(erreur)alert((ajoutes.length?ajoutes.length+" fichier(s) importé(s), mais l'envoi s'est interrompu — ":"Import Google Drive impossible — ")+"détail technique : "+erreur);
     setBusy(null);
   };
-  const retirerFichier=(id,fid)=>{
+  /* supprimer : retiré de la pièce et mis à la corbeille du Drive — sauf un
+     lien saisi à la main, ou un fichier qui sert encore ailleurs dans
+     l'application, qui restent sur le Drive. Le plan ouvert à tous (QR des
+     marchés) le dit avant : « Remplacer » garde ce lien, pas la suppression. */
+  const supprimerFichier=async(id,f)=>{
     const c=d[id]||{};
-    up({docs:{...d,[id]:{...c,fichiers:fichiersDe(c).filter(f=>f.id!==fid),lien:''}}});
+    const fid=f.id==='ancien'?'':driveIdDepuisLien(f.lien);
+    const reste={...c,fichiers:fichiersDe(c).filter(x=>x.id!==f.id),lien:''};
+    const public_=!!(fid&&c.lienPublic&&c.lienPublic.includes(fid));
+    if(public_)reste.lienPublic='';
+    const apres={...data,chantiers:(data.chantiers||[]).map(x=>x.id===ch.id?{...x,docs:{...d,[id]:reste}}:x)};
+    const ailleurs=fid&&fichierDriveUtiliseAilleurs(apres,fid);
+    const aLaCorbeille=!!fid&&!ailleurs;
+    if(!confirm(aLaCorbeille
+      ?'Supprimer « '+f.nom+' » ?\n\nIl est retiré de cette pièce et mis à la corbeille du Google Drive (récupérable 30 jours depuis la corbeille du Drive).'
+        +(public_?'\n\nAttention : c’est le plan ouvert à tous — le QR code des marchés déjà sortis y mène et ne s’ouvrira plus. Pour publier une nouvelle version sans casser ce lien, utilisez plutôt « Remplacer ».':'')
+      :'Retirer « '+f.nom+' » de cette pièce ?\n\n'+(ailleurs?'Ce fichier sert aussi ailleurs dans l’application : il reste sur le Drive.'
+        :'Lien saisi à la main : rien n’est supprimé sur le Drive.')))return;
+    up({docs:{...d,[id]:reste}});
+    if(!aLaCorbeille){setInfoPiece({id,ok:true,texte:'« '+f.nom+' » retiré de la pièce'+(ailleurs?' ; il reste sur le Drive, car il sert ailleurs.':'.')});return}
+    try{
+      await driveCorbeille(await getDriveToken(),fid);
+      setInfoPiece({id,ok:true,texte:'✓ « '+f.nom+' » supprimé de la pièce et mis à la corbeille du Drive.'});
+    }catch(e){
+      setInfoPiece({id,ok:false,texte:'« '+f.nom+' » est retiré de la pièce, mais le Drive ne l’a pas mis à la corbeille — '
+        +(e&&e.error==='auth_required'?'Google Drive n’est pas connecté':((e&&e.message)||String(e)))
+        +'. Supprimez-le à la main dans Drive › '+ch.nom+' › Pièces si vous le souhaitez.'});
+    }
+  };
+  /* remplacer : le contenu du même fichier du Drive change (même lien, même
+     partage, QR des marchés compris ; l'ancien contenu reste dans
+     l'historique des versions du Drive). Un fichier que ce compte ne peut pas
+     réécrire (déposé depuis un autre compte, lien saisi à la main) : le
+     nouveau est déposé à côté, l'ancien reste sur le Drive, et c'est dit. */
+  const remplacerFichier=async(id,f,file)=>{
+    const c=d[id]||{};
+    const fid=f.id==='ancien'?'':driveIdDepuisLien(f.lien);
+    const public_=!!(fid&&c.lienPublic&&c.lienPublic.includes(fid));
+    if(!confirm('Remplacer « '+f.nom+' » par « '+file.name+' » ?\n\n'
+      +(fid?'Le fichier garde son lien sur le Drive : '+(public_?'le QR code des marchés et ':'')
+        +'les liens déjà envoyés mèneront au nouveau contenu. L’ancienne version reste dans l’historique des versions du fichier sur le Drive.'
+        :'Le nouveau fichier est déposé dans Drive › '+ch.nom+' › Pièces.')))return;
+    setBusy(id);
+    try{
+      const token=await getDriveToken();
+      let lienN=f.lien, nouveau=false, raison='';
+      try{
+        if(!fid)throw new Error('lien saisi à la main');
+        const j=await driveRemplacerContenu(token,fid,file);
+        lienN=j.webViewLink||f.lien;
+      }catch(x){
+        if(x&&x.error==='auth_required')throw x;
+        raison=(x&&x.message)||String(x);
+        const folderId=await driveSousDossier(token,ch.id,ch.nom,'Pièces');
+        lienN=(await uploadToDrive(file,folderId)).webViewLink;nouveau=true;
+      }
+      const entree={...f,id:f.id==='ancien'?uid():f.id,nom:file.name,lien:lienN,
+        precedents:[...(f.precedents||[]),{nom:f.nom,remplaceLe:today(),...(nouveau?{lien:f.lien}:{})}]};
+      const maj={...c,fichiers:fichiersDe(c).map(x=>x.id===f.id?entree:x),lien:'',fait:true,date:today()};
+      let partageNote='';
+      /* déposé à côté, le nouveau plan reprend l'ouverture à tous de l'ancien */
+      if(nouveau&&public_){
+        const nid=driveIdDepuisLien(lienN);
+        try{await drivePartagePublic(nid);maj.lienPublic=lienPdfDirect(nid);partageNote=' Il est, comme l’ancien, lisible sans compte Google.'}
+        catch(e){maj.lienPublic='';partageNote=' Rendez-le lisible sans compte Google (bouton ci-dessous) pour le QR des marchés.'}
+      }
+      up({docs:{...d,[id]:maj}});
+      setInfoPiece({id,ok:!nouveau,texte:nouveau
+        ?'« '+file.name+' » déposé à la place de « '+f.nom+' ». L’ancien fichier n’a pas pu être réécrit ('+raison+') : il reste sur le Drive.'+partageNote
+        :'✓ « '+f.nom+' » remplacé par « '+file.name+' » — même lien sur le Drive ; l’ancienne version reste dans l’historique des versions du fichier.'});
+    }catch(e){
+      alert(e&&e.error==='auth_required'?"Connectez d'abord Google Drive (bouton ci-dessus), puis réessayez."
+        :'Remplacement impossible — '+((e&&(e.error||e.message))||String(e)));
+    }
+    setBusy(null);
   };
   const enregistrerSignature=async(doc,{nom,qualite,image})=>{
     const sid=uid(), date=new Date().toISOString();
@@ -19870,11 +19993,17 @@ function Docs({data,ch,up,save}){
             <div style={{flex:1}}>
               <div className="sm">{x.l}</div>
               {r.fait&&<div className="xs mut">Reçu le {fd(r.date)}</div>}
-              {fichiersDe(r).map(f=><div key={f.id} className="row xs" style={{gap:8,marginTop:4,alignItems:'center'}}>
+              {fichiersDe(r).map(f=><div key={f.id} className="row xs" style={{gap:8,marginTop:4,alignItems:'center',flexWrap:'wrap'}}>
                 <Transmis/>
-                <a href={f.lien} target="_blank" rel="noreferrer" style={{color:TERRA,flex:1,wordBreak:'break-word'}}>{f.nom}</a>
-                <button style={{color:MUTED,background:'none',border:'none',padding:0}} onClick={()=>{if(confirm('Retirer « '+f.nom+' » de cette pièce ? Le fichier reste sur le Drive.'))retirerFichier(x.id,f.id)}}>✕</button>
+                <a href={f.lien} target="_blank" rel="noreferrer" style={{color:TERRA,flex:'1 1 200px',wordBreak:'break-word'}}>{f.nom}</a>
+                {/* une nouvelle version : cliquer, ou glisser le fichier sur « Remplacer » */}
+                <ZoneDepot lien titre={busy===x.id?'…':'Remplacer'} label={'Remplacer '+f.nom} accept={PIECES_ACCEPT}
+                  occupe={busy===x.id} onFiles={([file])=>remplacerFichier(x.id,f,file)}/>
+                <button aria-label={'Supprimer '+f.nom} title="Supprimer (retiré de la pièce et mis à la corbeille du Drive)"
+                  style={{color:MUTED,background:'none',border:'none',padding:0}} onClick={()=>supprimerFichier(x.id,f)}>✕</button>
               </div>)}
+              {infoPiece&&infoPiece.id===x.id&&<div className="xs" role="status" style={{marginTop:4,lineHeight:1.5,color:infoPiece.ok?GREEN:AMBER}}>
+                {infoPiece.texte} <button style={{color:MUTED,background:'none',border:'none',padding:0}} onClick={()=>setInfoPiece(null)}>OK</button></div>}
               {!fichiersDe(r).length&&<input className="in" style={{border:'none',borderBottom:'1px solid '+RULE,padding:'4px 0',marginTop:4,fontSize:13}} placeholder="Lien Drive…" value={r.lien||''} onChange={e=>lien(x.id,e.target.value)}/>}
               <div className="row" style={{gap:14,marginTop:6,alignItems:'center',flexWrap:'wrap'}}>
                 <label className="xs" style={{color:NAVY}} title="ou glissez les fichiers sur la pièce">{busy===x.id?'Import…':(fichiersDe(r).length?'Ajouter des fichiers':'Importer des fichiers')}

@@ -407,6 +407,20 @@ qu'on ait à les redire.
   gardent le marché signé (`marcheAvoirsHT` rajouté). Une prestation
   retirée à la demande du client passe plutôt par un avenant client en
   moins-value. Tests : `t_avoir_solde.js`.
+- **Fichiers d'une pièce** (PIÈCES, `Docs`) : « Remplacer » (clic ou fichier
+  glissé dessus, `remplacerFichier`) réécrit le contenu du même fichier du
+  Drive (`driveRemplacerContenu`, PATCH ; reprenable au-delà de 5 Mo) :
+  même lien, même partage « sans compte Google », QR des marchés compris ;
+  l'ancien contenu reste dans l'historique des versions du Drive, l'ancien
+  nom dans `precedents`. Un fichier que ce compte ne peut pas réécrire :
+  le nouveau est déposé à côté (et rendu lisible à tous si l'ancien
+  l'était), l'ancien reste, c'est dit. ✕ (`supprimerFichier`) retire de la
+  pièce et met à la corbeille du Drive (`driveCorbeille`, récupérable 30
+  jours, jamais de suppression définitive), sauf un fichier qui sert
+  ailleurs dans l'application (`fichierDriveUtiliseAilleurs`) ou un lien
+  saisi à la main ; supprimer le plan ouvert à tous prévient (QR des
+  marchés) et fait tomber `lienPublic` ; un refus du Drive est dit sous la
+  pièce. Tests : `t_pieces_remplacer.js`.
 - **Glisser-déposer** (`ZoneDepot`) : une facture se glisse sur sa zone
   (volet de la facture : « Importer la facture », « Remplacer »), plusieurs
   sur « Lire des factures », et tout fichier sur la carte de sa pièce
