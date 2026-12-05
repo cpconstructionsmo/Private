@@ -68,7 +68,7 @@ const champ=()=>zone().findAll(n=>n.type==='input')[0];
   let m=data.marches[0];
   chk(m.signes.length===2&&m.statut==='signe'&&m.contratLien==='https://drive.google.com/file/d/s2/view'&&m.contratRedige===LOT.contratLien,
     'enregistré aussitôt : liste, statut « signé », contrat du lot, contrat rédigé gardé');
-  chk(/2 fichiers déposés sur le Drive — le lot passe « Marché signé »\./.test(t())&&/signé \(2\)\.jpg/.test(t())&&/déposé le \d\d\/\d\d\/\d{4}/.test(t()),
+  chk(/2 fichiers déposés sur le Drive — le lot passe « Signé »\./.test(t())&&/signé \(2\)\.jpg/.test(t())&&/déposé le \d\d\/\d\d\/\d{4}/.test(t()),
     'l’écran le confirme et liste les fichiers');
   chk(/La date de signature n’est pas renseignée/.test(t()),'la date de signature manquante est rappelée');
   chk(/Le contrat rédigé avant signature reste ici/.test(t()),'le contrat rédigé reste accessible');

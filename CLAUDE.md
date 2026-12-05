@@ -258,6 +258,15 @@ qu'on ait à les redire.
   cochés d'office (`PIECES_MAIL_SIGNE`) ; la date est gardée
   (`mailSigneLe`) ; l'aperçu s'ouvre sous le bouton cliqué (`mail.ou`,
   `apercuMail`). Tests : `t_marche_signe_mail.js`, `t_lot_mails.js`.
+- **Statut d'un lot** (`STATUTS`, liste voulue par CP, décembre 2026) :
+  « À réaliser » (d'office), « Réalisé », « À signer », « Signé ». Il avance
+  seul, jamais en arrière (`avancerStatut`, `ORDRE_STATUT`) : marché rédigé →
+  « Réalisé », envoyé à l'artisan → « À signer », marché signé déposé →
+  « Signé » (`ajouterMarcheSigne`, `STATUTS_AVANT_SIGNATURE`). Les anciens
+  statuts (« À consulter », « Devis reçu », « En cours », « Réceptionné »,
+  `STATUTS_ANCIENS`) restent lisibles et proposés dans la liste du lot qui
+  les porte, jamais réécrits ; `marcheSigne` compte toujours « En cours » et
+  « Réceptionné » comme signés. Tests : `t_statuts_marche.js`.
 - **Chiffrage vendu repris en lots** (Marchés › « Reprendre le chiffrage en
   lots de marché », `ChiffrageVersLots`) : chaque poste du prospect du
   chantier (`ch.prospectId`, sinon prospect choisi) devient un lot ordinaire,
