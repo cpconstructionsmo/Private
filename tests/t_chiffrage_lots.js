@@ -51,7 +51,7 @@ const base=()=>({...M.EMPTY,chantiers:[CH],prospects:[P],commandes:[],
   const P2={...P,postes:[{...P.postes[0],montant:1500}]};
   chk(M.lotsDepuisChiffrage(data,CH,P2)[0].ecart===1500,'un quantitatif qui ne redonne pas le prix retenu : l’écart est signalé');
   const r=M.reprendreChiffrageEnLots(data,CH,P,{x1:{on:true,artisanId:'a1'},x2:{on:true,artisanId:'a3'},x5:{on:false}});
-  chk(r.lots.length===2&&r.data.marches.length===3&&r.lots[1].artisanId==='a3'&&r.lots[0].chantierId==='c1'&&r.lots[0].statut==='consulter'
+  chk(r.lots.length===2&&r.data.marches.length===3&&r.lots[1].artisanId==='a3'&&r.lots[0].chantierId==='c1'&&r.lots[0].statut==='a_realiser'
     &&r.lots[0].depuisProspect.posteId==='x1'&&r.lots[0].depuisProspect.le&&r.ht===3040.8,'création : les lots cochés, l’entreprise choisie, la trace du poste');
   const L2=M.lotsDepuisChiffrage(r.data,CH,P);
   chk(L2.find(y=>y.poste.id==='x1').repris&&!L2.find(y=>y.poste.id==='x3').repris,'un poste repris ne se reprend pas deux fois');

@@ -227,7 +227,7 @@ function monter(lot,ch){
     let t=o.t();
     chk(/1\. Le lot et son prix/.test(t)&&/2\. Le marché de travaux/.test(t)&&/3\. Avenants/.test(t)&&/4\. Réception des travaux \(PV\)/.test(t)&&/5\. Factures et notes/.test(t),
       'le nom ouvre la fiche, rangée en cinq rubriques');
-    chk(/1\. Le lot et son prix15 000 € HT/.test(t)&&/Marché signé · n° 7 · marché signé déposé/.test(t)&&/1 avenant · − 2 904 € HT/.test(t)&&/0 facture — 0 €/.test(t),'chaque rubrique a son résumé');
+    chk(/1\. Le lot et son prix15 000 € HT/.test(t)&&/Signé · n° 7 · marché signé déposé/.test(t)&&/1 avenant · − 2 904 € HT/.test(t)&&/0 facture — 0 €/.test(t),'chaque rubrique a son résumé');
     chk(!!o.btn(/^Enregistrer le lot$/)&&!!o.btn(/^Fermer ✕$/)&&/‹ Fermer le lot/.test(t),'en haut : Enregistrer le lot, Fermer');
     /* replier une rubrique */
     const titre=()=>o.tr.root.findAll(n=>n.type==='button'&&n.props['aria-expanded']!==undefined&&/^[▾▸]5\. Factures et notes/.test(norm(texteInst(n))))[0];

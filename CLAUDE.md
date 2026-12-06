@@ -258,6 +258,15 @@ qu'on ait à les redire.
   cochés d'office (`PIECES_MAIL_SIGNE`) ; la date est gardée
   (`mailSigneLe`) ; l'aperçu s'ouvre sous le bouton cliqué (`mail.ou`,
   `apercuMail`). Tests : `t_marche_signe_mail.js`, `t_lot_mails.js`.
+- **Statut d'un lot** (`STATUTS`, liste voulue par CP, décembre 2026) :
+  « À réaliser » (d'office), « Réalisé », « À signer », « Signé ». Il avance
+  seul, jamais en arrière (`avancerStatut`, `ORDRE_STATUT`) : marché rédigé →
+  « Réalisé », envoyé à l'artisan → « À signer », marché signé déposé →
+  « Signé » (`ajouterMarcheSigne`, `STATUTS_AVANT_SIGNATURE`). Les anciens
+  statuts (« À consulter », « Devis reçu », « En cours », « Réceptionné »,
+  `STATUTS_ANCIENS`) restent lisibles et proposés dans la liste du lot qui
+  les porte, jamais réécrits ; `marcheSigne` compte toujours « En cours » et
+  « Réceptionné » comme signés. Tests : `t_statuts_marche.js`.
 - **Chiffrage vendu repris en lots** (Marchés › « Reprendre le chiffrage en
   lots de marché », `ChiffrageVersLots`) : chaque poste du prospect du
   chantier (`ch.prospectId`, sinon prospect choisi) devient un lot ordinaire,
@@ -295,6 +304,12 @@ qu'on ait à les redire.
   ligne au libellé de moins-value laissée en « + Ajout » est signalée
   (`AV_LIBELLE_MOINS`, « Passer en − Suppression »). Tests :
   `t_avenant_moins_value.js`.
+- **Marchés sur téléphone** (tableaux `table.tab-lots` : marchés, achats,
+  honoraires) : jusqu'à 760 px de large, l'entreprise et le marché restent
+  côte à côte et les factures (`td.col-fac`) passent dessous sur toute la
+  largeur, avec le volet d'une facture et l'aperçu de son mail ; une adresse
+  trop longue se coupe au lieu de faire déborder la page. Au-delà, les trois
+  colonnes ne changent pas. Tests : `marches_telephone_navigateur.js`.
 - **Envoi des mails (Gmail)** : `gmailEnvoyer` passe par l'adresse ordinaire
   jusqu'à 3,5 Mo de message (`GMAIL_ENVOI_SIMPLE_MAX` ; Google y refuse
   plus de 5 Mo, et le base64 grossit d'un tiers), au-delà par

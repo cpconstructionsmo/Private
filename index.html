@@ -246,6 +246,24 @@
   .bilan>span+span::before{content:'|';color:#D4CFC5;margin:0 10px}
   @media (max-width:640px){.bilan{display:block}.bilan>span{display:block;white-space:normal}.bilan>span+span::before{content:none}}
   tr.lot-solde:hover,tr.lot-solde:focus-within{opacity:1}
+  /* Marchés, achats, honoraires : trois colonnes (entreprise, marché,
+     factures). Sur un téléphone, un tiers d'écran ne suffit pas : le volet
+     d'une facture et l'aperçu de son mail s'y écrasaient mot par mot et
+     faisaient déborder la page. L'entreprise et le marché restent côte à
+     côte, les factures passent dessous sur toute la largeur — leur volet
+     avec elles. Une adresse trop longue se coupe plutôt que de déborder. */
+  table.tab-lots td{overflow-wrap:break-word}
+  @media (max-width:760px){
+    table.tab-lots,table.tab-lots tbody{display:block;width:100%}
+    table.tab-lots thead{display:none}
+    table.tab-lots tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:8px}
+    table.tab-lots td{display:block;min-width:0}
+    table.tab-lots td.col-fac,table.tab-lots td[colspan]{grid-column:1/-1}
+    table.tab-lots td.col-fac{border-top:1px dashed var(--rule);padding-top:6px!important}
+    /* l'intitulé à gauche de la première facture, pas sur une ligne à lui */
+    table.tab-lots td.col-fac::before{content:attr(data-lbl);float:left;margin-top:3px;font-size:10.5px;
+      font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
+  }
 </style>
 </head>
 <body>
@@ -265,7 +283,7 @@ const GOOGLE_CLIENT_ID='587680123573-hcqogjqntf39rflu3bmme0oqvj91scmi.apps.googl
 /* Affiché dans l'onglet Données. À monter à chaque changement visible, pour
    qu'on puisse dire « vous devez voir tel numéro » au lieu de deviner si la
    page servie est à jour ou sortie du cache du navigateur. */
-const VERSION='2026-12-04 · Pièces : « Remplacer » un fichier (même lien sur le Drive) ; supprimer met aussi le fichier à la corbeille du Drive';
+const VERSION='2026-12-06 · Marchés sur téléphone : les factures sous le lot, sur toute la largeur (volet et mail lisibles, plus de débordement)';
 /* les corps d'état s'écrivent en majuscules partout — sur les marchés comme
    sur les documents imprimés — à la façon des bordereaux fournisseurs
    (« 033 FACADES », « 058 GOUTTIERES ALU »…) : .toUpperCase() plutôt que de
@@ -299,7 +317,17 @@ const OPTIONS_MODELES=[
   'Porte d’entrée — remplacement ou surclassement',
   'Option sur mesure',
 ];
-const STATUTS=[{id:'consulter',label:'À consulter',c:MUTED},{id:'devis',label:'Devis reçu',c:AMBER},{id:'signe',label:'Marché signé',c:NAVY},{id:'encours',label:'En cours',c:TERRA},{id:'receptionne',label:'Réceptionné',c:GREEN}];
+/* le statut d'un lot suit son marché de travaux, de la rédaction à la
+   signature (liste voulue par CP Constructions, décembre 2026). Il avance
+   seul : rédigé, le marché est « Réalisé » ; envoyé à l'artisan, « À
+   signer » ; déposé signé, « Signé » — jamais en arrière (avancerStatut).
+   Les statuts d'avant restent lisibles sur les lots qui les portent, et
+   dans la liste de ces lots, sans être réécrits. */
+const STATUTS=[{id:'a_realiser',label:'À réaliser',c:MUTED},{id:'realise',label:'Réalisé',c:AMBER},{id:'a_signer',label:'À signer',c:TERRA},{id:'signe',label:'Signé',c:NAVY}];
+const STATUTS_ANCIENS=[{id:'consulter',label:'À consulter',c:MUTED},{id:'devis',label:'Devis reçu',c:AMBER},{id:'encours',label:'En cours',c:TERRA},{id:'receptionne',label:'Réceptionné',c:GREEN}];
+const statutMarche=id=>STATUTS.find(s=>s.id===id)||STATUTS_ANCIENS.find(s=>s.id===id)||null;
+const ORDRE_STATUT={consulter:0,devis:0,a_realiser:0,realise:1,a_signer:2,signe:3,encours:4,receptionne:5};
+const avancerStatut=(actuel,vers)=>{const a=ORDRE_STATUT[actuel]===undefined?0:ORDRE_STATUT[actuel];return a<ORDRE_STATUT[vers]?vers:actuel};
 const CMD_ST=[{id:'a_commander',label:'À commander',c:TERRA},{id:'commande',label:'Commandé',c:AMBER},{id:'livre',label:'Livré',c:GREEN},{id:'litige',label:'Litige / manquant',c:TERRA}];
 /* les pièces d'un chantier, rangées par dossier : l'id de chaque pièce est ce
    qui la relie à ce qui est déjà coché/déposé sur les chantiers existants —
@@ -3470,7 +3498,7 @@ const nomFichierMarche=(numero,lot,entreprise,ex)=>'Marché '+numero+' — '+(lo
    le dernier marché signé — c'est lui qu'on ouvre désormais ; le contrat
    qu'il remplace se garde à part (contratRedige), jamais perdu. */
 const marcheSignes=m=>((m&&m.signes)||[]).filter(Boolean);
-const STATUTS_AVANT_SIGNATURE=['consulter','devis'];
+const STATUTS_AVANT_SIGNATURE=['consulter','devis','a_realiser','realise','a_signer'];
 const ajouterMarcheSigne=(m,doc)=>{
   const avant=marcheSignes(m);
   const patch={signes:[...avant,doc],contratLien:doc.lien};
@@ -13091,7 +13119,7 @@ function lotsDepuisChiffrage(data,ch,p){
     /* les lignes telles qu'au chiffrage, sans la règle qui les liait au plan de la visite */
     const lignes=((x.quantitatif&&x.quantitatif.lignes)||[]).map(l=>{const {regle,...r}=l;return {...r}});
     const avecArticles=lignes.some(estArticle);
-    let lot={lot:majCorps(x.libelle||'')||'Lot',artisanId:'',statut:'consulter',dateSignature:'',notes:'',factures:[],contratLien:'',
+    let lot={lot:majCorps(x.libelle||'')||'Lot',artisanId:'',statut:'a_realiser',dateSignature:'',notes:'',factures:[],contratLien:'',
       montantHT:avecArticles?quantitatifNet(lignes,remisePct(x)):Math.round((+x.montant||0)*100)/100,
       ...(lignes.length?{quantitatif:{...x.quantitatif,lignes}}:{}),
       ...(saisi(x.remisePct)?{remisePct:+x.remisePct||0}:{}),
@@ -13473,7 +13501,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
       const exemplaires={le:today(),client:liens.client,entreprise:liens.entreprise,moe:liens.moe,
         attestation:att.pages.length>0,...(att.pages.length?{}:{attestationRaison:att.raison}),
         ...(impression?{impression}:{}),...(sansDecennale?{sansDecennale:true}:{})};
-      setF(p=>({...p,contratLien:liens.moe,numeroMarche:numero,exemplaires}));
+      setF(p=>({...p,contratLien:liens.moe,numeroMarche:numero,exemplaires,statut:avancerStatut(p.statut,'realise')}));
       setSortie({etat:'ok',numero,liens,noms,att:{n:att.pages.length,total:att.total||0,raison:att.raison},pb,impression,impressionErreur,sansDecennale});
     }catch(e){
       const c=String((e&&(e.error||e.message))||e);
@@ -13606,7 +13634,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
         /* gardé tout de suite, comme le dépôt du marché signé lui-même */
         setF(p=>({...p,mailSigneLe:today()}));
         if(f.id)majMarche(f.id,{mailSigneLe:today()});
-      }else setF(p=>({...p,numeroMarche:numero,mailArtisanLe:today()}));
+      }else setF(p=>({...p,numeroMarche:numero,mailArtisanLe:today(),statut:avancerStatut(p.statut,'a_signer')}));
       setMail(p=>({...p,etat:'ok',le:today()}));
     }catch(e){
       const c=String((e&&(e.error||e.message))||e);
@@ -13996,7 +14024,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
       </div>}
   </div>;
   const resumesLot=f?(()=>{
-    const st=STATUTS.find(x=>x.id===f.statut), avs=f.avenants||[], pv=f.id?pvDe(ch,f.id):null, nf=(f.factures||[]).length;
+    const st=statutMarche(f.statut), avs=f.avenants||[], pv=f.id?pvDe(ch,f.id):null, nf=(f.factures||[]).length;
     return {
       prix:[eur(+f.montantHT||0)+' HT',f.quantitatif?(f.quantitatif.lignes||[]).filter(l=>ligneQt(l)!==0).length+' articles servis':''].filter(Boolean).join(' · '),
       marche:[st&&st.label,f.numeroMarche?'n° '+f.numeroMarche:'',f.dateSignature?'signé le '+fd(f.dateSignature):'',
@@ -14082,7 +14110,11 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
       <LotVersionsSauvegardees f={f} setF={setF}/>
       </RubriqueLot>
       <RubriqueLot {...rub('marche')} n={2} titre="Le marché de travaux" resume={resumesLot.marche}>
-      <Fld label="STATUT"><select className="in" value={f.statut} onChange={e=>setF({...f,statut:e.target.value})}>{STATUTS.map(s=><option key={s.id} value={s.id}>{s.label}</option>)}</select></Fld>
+      <Fld label="STATUT"><select className="in" value={f.statut||'a_realiser'} onChange={e=>setF({...f,statut:e.target.value})}>
+        {STATUTS.map(s=><option key={s.id} value={s.id}>{s.label}</option>)}
+        {/* un ancien statut reste affiché tel quel, jusqu'à ce qu'on en choisisse un autre */}
+        {STATUTS_ANCIENS.filter(s=>s.id===f.statut).map(s=><option key={s.id} value={s.id}>{s.label} (ancien statut)</option>)}</select>
+        <div className="xs mut" style={{marginTop:4,lineHeight:1.5}}>Il avance seul : « Réalisé » quand le marché est rédigé, « À signer » quand il est envoyé à l’artisan, « Signé » quand le marché signé est déposé.</div></Fld>
       <Fld label="DATE DE SIGNATURE"><input className="in" type="date" value={f.dateSignature} onChange={e=>setF({...f,dateSignature:e.target.value})}/></Fld>
       <Fld label="CONTRAT DE MARCHÉ (PDF)">
         {f.contratLien
@@ -14210,7 +14242,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
         return <Fld label={'MARCHÉ SIGNÉ PAR L’ENTREPRISE'+(signes.length?' ('+signes.length+')':'')}>
           <div className="xs mut" style={{lineHeight:1.5}}>
             Déposez ici le marché revenu signé (PDF ou photo, un ou plusieurs fichiers) : il part aussitôt sur
-            le Drive › {ch.nom} › Marché travaux signé, et le lot passe « Marché signé ».
+            le Drive › {ch.nom} › Marché travaux signé, et le lot passe « Signé ».
           </div>
           {signes.map(s=><div key={s.id} className="row xs" style={{gap:10,alignItems:'center',flexWrap:'wrap',marginTop:6}}>
             {/* la coche reste collée au nom quand la ligne se replie sur téléphone */}
@@ -14235,7 +14267,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
           </label>
           {depotSigne&&depotSigne.etat!=='envoi'&&!!depotSigne.noms.length&&<div className="xs" style={{marginTop:6,color:GREEN,lineHeight:1.5}}>
             {depotSigne.noms.length>1?depotSigne.noms.length+' fichiers déposés':'Déposé'} sur le Drive
-            {depotSigne.signe?' — le lot passe « Marché signé »':''}{f.id?'.':' : enregistrez le lot pour le garder.'}</div>}
+            {depotSigne.signe?' — le lot passe « Signé »':''}{f.id?'.':' : enregistrez le lot pour le garder.'}</div>}
           {depotSigne&&depotSigne.etat==='erreur'&&<div className="xs" style={{marginTop:6,color:TERRA,lineHeight:1.5}}>{depotSigne.msg}</div>}
           {!!signes.length&&!f.dateSignature&&<div className="xs" style={{marginTop:6,color:AMBER,lineHeight:1.5}}>
             La date de signature n’est pas renseignée : indiquez-la plus haut (DATE DE SIGNATURE).</div>}
@@ -14464,7 +14496,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
         <button className="btn gh s" onClick={()=>{setShowLire(!showLire);setShowImport(false);setShowFact(false)}}>Lire des contrats</button>
         <button className="btn gh s" onClick={()=>{setShowFact(!showFact);setShowLire(false);setShowImport(false)}}>Lire des factures</button>
         <button className="btn gh s" onClick={()=>{setShowImport(!showImport);setShowLire(false);setShowFact(false)}}>Import rapide</button>
-        <button className="btn acc s" onClick={()=>setF({lot:'',artisanId:'',montantHT:'',statut:'consulter',dateSignature:'',notes:'',factures:[],contratLien:''})}>+ Lot</button>
+        <button className="btn acc s" onClick={()=>setF({lot:'',artisanId:'',montantHT:'',statut:'a_realiser',dateSignature:'',notes:'',factures:[],contratLien:''})}>+ Lot</button>
       </div>
     </div>
     {showLire&&<LireMarches data={data} ch={ch} save={save} close={()=>setShowLire(false)}/>}
@@ -14477,7 +14509,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
     {f&&!f.id&&formulaireLot}
     {!ms.length&&!f&&<Empty>Aucun lot. Ajoutez les corps d'état à consulter, ou utilisez « Import rapide ».</Empty>}
     {!!ms.length&&<div>
-      <table style={{width:'100%',borderCollapse:'collapse',fontSize:12,tableLayout:'fixed'}}>
+      <table className="tab-lots" style={{width:'100%',borderCollapse:'collapse',fontSize:12,tableLayout:'fixed'}}>
         <thead><tr style={{textAlign:'left',borderBottom:'2px solid '+RULE}}>
           <th style={{padding:'6px 4px'}}>Entreprise</th>
           <th style={{padding:'6px 4px',textAlign:'right'}}>Marché de travaux</th>
@@ -14485,7 +14517,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
         </tr></thead>
         <tbody>
           {ms.map((m,i)=>{
-            const st=STATUTS.find(x=>x.id===m.statut);
+            const st=statutMarche(m.statut);
             const art=data.artisans.find(a=>a.id===m.artisanId);
             const kE='m-ent:'+m.id, kD='m-doc:'+m.id, solde=marcheSolde(m);
             return <React.Fragment key={m.id}>
@@ -14538,7 +14570,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
                   })}
                 </td>
                 {/* à droite chaque facture, une par une */}
-                <td style={{padding:'8px 4px'}}>
+                <td className="col-fac" data-lbl="Factures" style={{padding:'8px 4px'}}>
                   <ColFactures liste={m.factures} engage={+m.montantHT||0} ouv={ouv} setOuv={setOuv}
                     cle={'m-fac:'+m.id} onLien={(fid,file)=>joindreFactureMarche(m.id,fid,file)}
                     onCorriger={(fid,patch)=>corrigerFactureMarche(m.id,fid,patch)}
@@ -14582,7 +14614,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
         Achetés en direct, hors marchés de travaux. Ils se facturent comme un lot : le « + » ouvre les devis et les justificatifs.
       </div>
       <div>
-        <table style={{width:'100%',borderCollapse:'collapse',fontSize:12,tableLayout:'fixed'}}>
+        <table className="tab-lots" style={{width:'100%',borderCollapse:'collapse',fontSize:12,tableLayout:'fixed'}}>
           <thead><tr style={{textAlign:'left',borderBottom:'2px solid '+RULE}}>
             <th style={{padding:'6px 4px'}}>Fournisseur</th>
             <th style={{padding:'6px 4px',textAlign:'right'}}>Commande</th>
@@ -14618,7 +14650,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
                     <div className="mut" style={{marginTop:2,whiteSpace:'nowrap'}}>
                       {c.dateCommande?'commandé le '+fd(c.dateCommande):'non commandé'}</div>
                   </td>
-                  <td style={{padding:'8px 4px'}}>
+                  <td className="col-fac" data-lbl="Factures" style={{padding:'8px 4px'}}>
                     <ColFactures liste={c.factures} engage={+c.montant||0} ouv={ouv} setOuv={setOuv}
                       cle={'c-fac:'+c.id} onLien={(fid,file)=>joindreFactureCmd(c.id,fid,file)}
                       onCorriger={(fid,patch)=>corrigerFactureCmd(c.id,fid,patch)}
@@ -14655,7 +14687,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
     {!!honoAmount(ch)&&<div style={{marginTop:18}}>
       <div className="h2" style={{marginBottom:8}}>HONORAIRES DE MAÎTRISE D’ŒUVRE</div>
       <div>
-        <table style={{width:'100%',borderCollapse:'collapse',fontSize:12,tableLayout:'fixed'}}>
+        <table className="tab-lots" style={{width:'100%',borderCollapse:'collapse',fontSize:12,tableLayout:'fixed'}}>
           <thead><tr style={{textAlign:'left',borderBottom:'2px solid '+RULE}}>
             <th style={{padding:'6px 4px'}}>Maître d’œuvre</th>
             <th style={{padding:'6px 4px',textAlign:'right'}}>Honoraires</th>
@@ -14686,7 +14718,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
                     <div className="mut" style={{marginTop:2,whiteSpace:'nowrap'}}>{eur(honoTTCm(du,ch))} TTC · TVA {honoTva(ch)} %</div>
                     {!!ch.honorairesPct&&<div className="mut" style={{marginTop:2,whiteSpace:'nowrap'}}>{ch.honorairesPct} % des travaux</div>}
                   </td>
-                  <td style={{padding:'8px 4px'}}>
+                  <td className="col-fac" data-lbl="Factures" style={{padding:'8px 4px'}}>
                     <ColFactures liste={ch.honoFactures} engage={du} ouv={ouv} setOuv={setOuv}
                       cle="h-fac" onLien={(fid,file)=>joindreFactureHono(fid,file)}
                       onCorriger={(fid,patch)=>corrigerFactureHono(fid,patch)}/>
@@ -27210,8 +27242,7 @@ function RelanceMarche({ch,m,a,majMarche}){
       <b>{a?a.nom:'Entreprise non renseignée'}</b>
       <span className="mut"> — {m.lot||'lot sans intitulé'}</span>
       <div className="mut">
-        {eur(+m.montantHT||0)} HT · {STATUTS.find(s=>s.id===m.statut)
-          ?STATUTS.find(s=>s.id===m.statut).label:m.statut}
+        {eur(+m.montantHT||0)} HT · {statutMarche(m.statut)?statutMarche(m.statut).label:m.statut}
         {m.mailArtisanLe?' · envoyé par mail le '+fd(m.mailArtisanLe)
           :m.dateSignature?' · daté du '+fd(m.dateSignature):''}
         {j>0?<span style={{color:TERRA}}> · en attente depuis {j} jour{j>1?'s':''}</span>:null}
