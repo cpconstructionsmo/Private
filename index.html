@@ -246,6 +246,24 @@
   .bilan>span+span::before{content:'|';color:#D4CFC5;margin:0 10px}
   @media (max-width:640px){.bilan{display:block}.bilan>span{display:block;white-space:normal}.bilan>span+span::before{content:none}}
   tr.lot-solde:hover,tr.lot-solde:focus-within{opacity:1}
+  /* Marchés, achats, honoraires : trois colonnes (entreprise, marché,
+     factures). Sur un téléphone, un tiers d'écran ne suffit pas : le volet
+     d'une facture et l'aperçu de son mail s'y écrasaient mot par mot et
+     faisaient déborder la page. L'entreprise et le marché restent côte à
+     côte, les factures passent dessous sur toute la largeur — leur volet
+     avec elles. Une adresse trop longue se coupe plutôt que de déborder. */
+  table.tab-lots td{overflow-wrap:break-word}
+  @media (max-width:760px){
+    table.tab-lots,table.tab-lots tbody{display:block;width:100%}
+    table.tab-lots thead{display:none}
+    table.tab-lots tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:8px}
+    table.tab-lots td{display:block;min-width:0}
+    table.tab-lots td.col-fac,table.tab-lots td[colspan]{grid-column:1/-1}
+    table.tab-lots td.col-fac{border-top:1px dashed var(--rule);padding-top:6px!important}
+    /* l'intitulé à gauche de la première facture, pas sur une ligne à lui */
+    table.tab-lots td.col-fac::before{content:attr(data-lbl);float:left;margin-top:3px;font-size:10.5px;
+      font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
+  }
 </style>
 </head>
 <body>
@@ -265,7 +283,7 @@ const GOOGLE_CLIENT_ID='587680123573-hcqogjqntf39rflu3bmme0oqvj91scmi.apps.googl
 /* Affiché dans l'onglet Données. À monter à chaque changement visible, pour
    qu'on puisse dire « vous devez voir tel numéro » au lieu de deviner si la
    page servie est à jour ou sortie du cache du navigateur. */
-const VERSION='2026-12-05 · Marchés : statuts « À réaliser », « Réalisé », « À signer », « Signé » (avancent seuls ; anciens statuts lisibles)';
+const VERSION='2026-12-06 · Marchés sur téléphone : les factures sous le lot, sur toute la largeur (volet et mail lisibles, plus de débordement)';
 /* les corps d'état s'écrivent en majuscules partout — sur les marchés comme
    sur les documents imprimés — à la façon des bordereaux fournisseurs
    (« 033 FACADES », « 058 GOUTTIERES ALU »…) : .toUpperCase() plutôt que de
@@ -14491,7 +14509,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
     {f&&!f.id&&formulaireLot}
     {!ms.length&&!f&&<Empty>Aucun lot. Ajoutez les corps d'état à consulter, ou utilisez « Import rapide ».</Empty>}
     {!!ms.length&&<div>
-      <table style={{width:'100%',borderCollapse:'collapse',fontSize:12,tableLayout:'fixed'}}>
+      <table className="tab-lots" style={{width:'100%',borderCollapse:'collapse',fontSize:12,tableLayout:'fixed'}}>
         <thead><tr style={{textAlign:'left',borderBottom:'2px solid '+RULE}}>
           <th style={{padding:'6px 4px'}}>Entreprise</th>
           <th style={{padding:'6px 4px',textAlign:'right'}}>Marché de travaux</th>
@@ -14552,7 +14570,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
                   })}
                 </td>
                 {/* à droite chaque facture, une par une */}
-                <td style={{padding:'8px 4px'}}>
+                <td className="col-fac" data-lbl="Factures" style={{padding:'8px 4px'}}>
                   <ColFactures liste={m.factures} engage={+m.montantHT||0} ouv={ouv} setOuv={setOuv}
                     cle={'m-fac:'+m.id} onLien={(fid,file)=>joindreFactureMarche(m.id,fid,file)}
                     onCorriger={(fid,patch)=>corrigerFactureMarche(m.id,fid,patch)}
@@ -14596,7 +14614,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
         Achetés en direct, hors marchés de travaux. Ils se facturent comme un lot : le « + » ouvre les devis et les justificatifs.
       </div>
       <div>
-        <table style={{width:'100%',borderCollapse:'collapse',fontSize:12,tableLayout:'fixed'}}>
+        <table className="tab-lots" style={{width:'100%',borderCollapse:'collapse',fontSize:12,tableLayout:'fixed'}}>
           <thead><tr style={{textAlign:'left',borderBottom:'2px solid '+RULE}}>
             <th style={{padding:'6px 4px'}}>Fournisseur</th>
             <th style={{padding:'6px 4px',textAlign:'right'}}>Commande</th>
@@ -14632,7 +14650,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
                     <div className="mut" style={{marginTop:2,whiteSpace:'nowrap'}}>
                       {c.dateCommande?'commandé le '+fd(c.dateCommande):'non commandé'}</div>
                   </td>
-                  <td style={{padding:'8px 4px'}}>
+                  <td className="col-fac" data-lbl="Factures" style={{padding:'8px 4px'}}>
                     <ColFactures liste={c.factures} engage={+c.montant||0} ouv={ouv} setOuv={setOuv}
                       cle={'c-fac:'+c.id} onLien={(fid,file)=>joindreFactureCmd(c.id,fid,file)}
                       onCorriger={(fid,patch)=>corrigerFactureCmd(c.id,fid,patch)}
@@ -14669,7 +14687,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
     {!!honoAmount(ch)&&<div style={{marginTop:18}}>
       <div className="h2" style={{marginBottom:8}}>HONORAIRES DE MAÎTRISE D’ŒUVRE</div>
       <div>
-        <table style={{width:'100%',borderCollapse:'collapse',fontSize:12,tableLayout:'fixed'}}>
+        <table className="tab-lots" style={{width:'100%',borderCollapse:'collapse',fontSize:12,tableLayout:'fixed'}}>
           <thead><tr style={{textAlign:'left',borderBottom:'2px solid '+RULE}}>
             <th style={{padding:'6px 4px'}}>Maître d’œuvre</th>
             <th style={{padding:'6px 4px',textAlign:'right'}}>Honoraires</th>
@@ -14700,7 +14718,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
                     <div className="mut" style={{marginTop:2,whiteSpace:'nowrap'}}>{eur(honoTTCm(du,ch))} TTC · TVA {honoTva(ch)} %</div>
                     {!!ch.honorairesPct&&<div className="mut" style={{marginTop:2,whiteSpace:'nowrap'}}>{ch.honorairesPct} % des travaux</div>}
                   </td>
-                  <td style={{padding:'8px 4px'}}>
+                  <td className="col-fac" data-lbl="Factures" style={{padding:'8px 4px'}}>
                     <ColFactures liste={ch.honoFactures} engage={du} ouv={ouv} setOuv={setOuv}
                       cle="h-fac" onLien={(fid,file)=>joindreFactureHono(fid,file)}
                       onCorriger={(fid,patch)=>corrigerFactureHono(fid,patch)}/>
