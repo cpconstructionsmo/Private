@@ -20,9 +20,14 @@ function charger(noms,opts){
     code=babel.transform(src,{presets:[['react',{runtime:'classic'}]]}).code;
   }
   const drive=opts.drive||{};
+  /* le stockage des photos (cachets, signatures) : opts.photos = {id: octets},
+     servis par une adresse « photo:<id> » comme le ferait l'URL signée */
+  const photos=opts.photos||null;
   global.__driveAppels=[];
   global.fetch=async(url,init)=>{
     const u=String(url);
+    const pm=photos&&u.match(/^photo:(.+)$/);
+    if(pm){const b=photos[pm[1]];if(!b)return {ok:false,status:404};return {ok:true,status:200,arrayBuffer:async()=>b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength)}}
     const m=u.match(/^assets\/(.+)$/);
     if(m){
       const p=path.join(RACINE,'assets',m[1]);
@@ -47,7 +52,9 @@ function charger(noms,opts){
   global.indexedDB={open(){const r={};setTimeout(()=>r.onerror&&r.onerror(),0);return r}};
   global.document=opts.document||{getElementById:()=>({}),createElement:()=>({click(){},remove(){}}),body:{appendChild(){}},head:{appendChild(){}}};
   global.URL.createObjectURL=()=>'blob:x';global.URL.revokeObjectURL=()=>{};
-  global.supabase={createClient:()=>({auth:{getSession:()=>Promise.resolve({data:{session:null}}),onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}})},from:()=>({select:()=>({eq:()=>({single:()=>Promise.resolve({data:null})})}),upsert:()=>Promise.resolve({})}),channel:()=>({on(){return this},subscribe(){return this}}),removeChannel(){},storage:{from:()=>({})}})};
+  global.supabase={createClient:()=>({auth:{getSession:()=>Promise.resolve({data:{session:null}}),onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}})},from:()=>({select:()=>({eq:()=>({single:()=>Promise.resolve({data:null})})}),upsert:()=>Promise.resolve({})}),channel:()=>({on(){return this},subscribe(){return this}}),removeChannel(){},
+    storage:{from:()=>photos?{createSignedUrl:async nom=>({data:{signedUrl:'photo:'+String(nom).replace(/\.jpg$/,'')},error:null}),
+      upload:async()=>({error:null}),remove:async()=>({})}:({})}})};
   global.ReactDOM={createRoot:()=>({render(){}})};
   global.alert=opts.alert||(()=>{});global.confirm=opts.confirm||(()=>true);global.prompt=opts.prompt||(()=>null);
   const f=new Function('React','ReactDOM','supabase','window','location','history','sessionStorage','localStorage','indexedDB','document','fetch','crypto','TextEncoder','TextDecoder','alert','confirm','prompt',

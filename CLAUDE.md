@@ -246,7 +246,18 @@ qu'on ait à les redire.
   (`decennaleAFournir`), jamais « annexée » ; le lot le garde
   (`exemplaires.sansDecennale`). Tout autre blocage reste bloquant. Tests :
   `t_marche_exemplaires.js`, `t_marche_impression.js`,
-  `t_marche_sans_decennale.js`. Le marché revenu signé se dépose dans la
+  `t_marche_sans_decennale.js`. Signé et tamponné pour l'entreprise avec son
+  accord, sans aller-retour (fiche du lot, au-dessus de « Rédiger le marché »,
+  `SignatureMarche`) : l'accord se note sur le lot, daté
+  (`m.accordSignature`) ; sa signature et son cachet (`artisan.visa`, les
+  mêmes que pour le PV ; `marcheSignataires`, images `signaturesMarcheImages`
+  en rId60 et suivants) s'apposent alors sur les 3 exemplaires, le fichier à
+  imprimer et le PDF envoyé, avec la mention de l'accord et de sa date ; visa
+  de CP Constructions en option (`m.visaCp`, `data.cpVisa`). Les exemplaires
+  le gardent (`exemplaires.signatureEntreprise`, `visaCp`) ; une image
+  illisible laisse la case à signer à la main, et l'écran le dit. Reste la
+  signature du client. Tests : `t_marche_signature_entreprise.js` (stockage
+  des photos simulé : option `photos` du harness). Le marché revenu signé se dépose dans la
   section « Marché signé par l'entreprise » de la fiche du lot (aussi
   depuis la liste des lots et le tableau de bord) : chaque fichier part
   sur le Drive › Marché travaux signé, renommé d'après le lot
@@ -278,8 +289,20 @@ qu'on ait à les redire.
   `m.depuisProspect`) ; un poste déjà repris ou dont le corps d'état a déjà
   son lot n'est pas doublé ; la majoration de tarif par corps (prix de
   vente) n'entre pas ; un quantitatif qui ne redonne pas le prix retenu, une
-  rétrocession en forfait et les options vendues sont signalés. Tests :
-  `t_chiffrage_lots.js`.
+  rétrocession en forfait et les options vendues sont signalés. Un poste au
+  bordereau d'un fournisseur (sans artisan) est proposé en « Achat chez un
+  fournisseur » : il devient un achat de matériaux, pas un lot
+  (`achatDepuisLot`, `choix.achat`). Tests : `t_chiffrage_lots.js`,
+  `t_lot_vers_achat.js`.
+- **Lot passé en achat de matériaux** (fiche du lot, sous ARTISAN : « Pas un
+  artisan mais un fournisseur ? Passer ce lot en achat de matériaux »,
+  `lotVersAchat`) : aperçu d'abord ; le lot quitte les marchés et devient une
+  commande (désignation, quantitatif et prix tels qu'au lot, rétrocession
+  comprise, remise, TVA, notes, factures, `depuisProspect`, `depuisLot`),
+  fournisseur repris du bordereau quand il n'en a qu'un. Refusé, raison dite,
+  pour un lot engagé comme un marché (`lotVersAchatBlocages` : marché signé,
+  avenant, PV, facture répartie, avoir déduit) ; un poste passé en achat
+  reste « repris » pour la reprise du chiffrage. Tests : `t_lot_vers_achat.js`.
 - **Fiche d'un lot** (Marchés) : le nom de l'entreprise (et « Modifier le
   lot › » / « ‹ Fermer le lot ») ouvre et ferme la fiche (`basculerLot`) ;
   fermer une fiche modifiée demande d'enregistrer, sinon elle reste ouverte

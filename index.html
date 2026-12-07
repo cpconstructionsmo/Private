@@ -283,7 +283,7 @@ const GOOGLE_CLIENT_ID='587680123573-hcqogjqntf39rflu3bmme0oqvj91scmi.apps.googl
 /* Affiché dans l'onglet Données. À monter à chaque changement visible, pour
    qu'on puisse dire « vous devez voir tel numéro » au lieu de deviner si la
    page servie est à jour ou sortie du cache du navigateur. */
-const VERSION='2026-12-07 · Chantier : un deuxième client (fiche, mails aux deux adresses, « X et Y » sur les documents)';
+const VERSION='2026-12-07 · Marchés : un lot acheté chez un fournisseur passe en achat de matériaux (et la reprise du chiffrage le propose)';
 /* les corps d'état s'écrivent en majuscules partout — sur les marchés comme
    sur les documents imprimés — à la façon des bordereaux fournisseurs
    (« 033 FACADES », « 058 GOUTTIERES ALU »…) : .toUpperCase() plutôt que de
@@ -3315,19 +3315,34 @@ function quantitatifMarche(d){
   return tbl(G,rows,{});
 }
 
-/* ---------- les signatures ---------- */
+/* ---------- les signatures ----------
+   La case de l'entreprise peut porter sa signature et son cachet, quand elle
+   a donné son accord pour ce marché (d.sigImg, voir marcheSignataires) ; la
+   case du maître d'œuvre, le visa de CP Constructions. La mention dit que
+   l'image a été apposée avec l'accord, et quand. Sans image, la case reste
+   blanche, à signer à la main, comme avant. */
 function signaturesMarche(d){
-  const bloc=(titre,sous,mention)=>[
+  const S=d.sigImg||{};
+  let docPr=800;
+  const dessin=(im,nom,maxL,maxH)=>{if(!im||!im.rid)return '';const [l,h]=pvAjuster(im.w,im.h,maxL,maxH);return photoXml(im.rid,docPr++,nom,l,h)};
+  const images=(s,cachet)=>{
+    const L=[s&&s.ensemble?dessin(s,'Cachet et signature',1850000,950000):dessin(s,'Signature',1000000,500000),
+      s&&s.rid?dessin(cachet,'Cachet',850000,560000):''].filter(Boolean);
+    return L.length?'<w:p><w:pPr><w:spacing w:before="40" w:after="20" w:line="240" w:lineRule="auto"/></w:pPr>'+L.join(run('  ',{sz:14}))+'</w:p>':'';
+  };
+  const bloc=(titre,sous,mention,img,note)=>[
     par(titre,{b:true,sz:18,c:DOC_TERRA,caps:true,sp:16,ap:40}),
     par(sous||'',{sz:17,c:DOC_GRIS,ap:mention?40:0}),
     mention?par(mention,{i:true,sz:16,c:DOC_GRIS,ap:0}):'',
-    vide(560),
+    img?img+par(note,{sz:13,c:DOC_GRIS,ap:0}):vide(560),
   ].join('');
+  const ent=S.entreprise, moe=S.moe;
   const cadre=tcB({c:DOC_BRUN,sz:4,t:4,bs:4});
   return tbl([3460,3460,3480],[tr([
     tc(3460,bloc('Le maître de l’ouvrage',d.client||'','« Lu et approuvé — bon pour accord »'),{bords:cadre,v:'top',mg:120}),
-    tc(3460,bloc('L’entreprise',d.entreprise||'','Cachet — « Lu et approuvé — bon pour accord »'),{bords:cadre,v:'top',mg:120}),
-    tc(3480,bloc('Le maître d’œuvre',CP.nom,'Visa'),{bords:cadre,v:'top',mg:120}),
+    tc(3460,bloc('L’entreprise',d.entreprise||'','Cachet — « Lu et approuvé — bon pour accord »',images(ent,S.cachetEntreprise),
+      'Signature et cachet apposés avec l’accord de l’entreprise'+(ent&&ent.date?', donné le '+pvDate(ent.date):'')),{bords:cadre,v:'top',mg:120}),
+    tc(3480,bloc('Le maître d’œuvre',CP.nom,'Visa',images(moe,S.cachetMoe),'Visa apposé'+(moe&&moe.date?' le '+pvDate(moe.date):'')),{bords:cadre,v:'top',mg:120}),
   ])],{});
 }
 
@@ -3834,12 +3849,33 @@ async function imagesMarche(d){
   try{qrPlan=qrPourDocument(d.planExeUrl)}catch(e){/* sans plan déposé, ou QR indisponible : le marché reste valable */}
   return {logo,qr,qrPlan};
 }
+/* les images de signature apposées sur le marché (d.signatures : celles que
+   pvChargerImages a lues, {data, w, h, date, ensemble}) : rId60 et suivants,
+   au-delà de l'attestation (rId20…) et de l'en-tête et du pied (rId50, rId51).
+   Une image illisible est laissée de côté — la case reste à signer à la main —
+   et un cachet ne s'appose jamais sans la signature de son titulaire. */
+function signaturesMarcheImages(sig){
+  const sigImg={}, extra=[];let n=60;
+  const poser=k=>{
+    const im=sig&&sig[k];
+    if(!im||!im.data)return;
+    const dim=ptrDimensionsBrutes(im.data)||{w:im.w||400,h:im.h||200,ext:'jpeg'};
+    const rid='rId'+(n++);
+    extra.push({id:rid,nom:'signature-'+k+'.'+(dim.ext||'jpeg'),data:im.data});
+    const {data,...reste}=im;
+    sigImg[k]={...reste,rid,w:dim.w,h:dim.h};
+  };
+  poser('entreprise');if(sigImg.entreprise)poser('cachetEntreprise');
+  poser('moe');if(sigImg.moe)poser('cachetMoe');
+  return {sigImg,extra};
+}
 async function genererMarcheDocx(d){
   const {logo,qr,qrPlan}=await imagesMarche(d);
-  const xml=marcheDocumentXml({...d,qr,qrPlan},logo);
+  const {sigImg,extra:extraSig}=signaturesMarcheImages(d.signatures);
+  const xml=marcheDocumentXml({...d,qr,qrPlan,sigImg},logo);
   /* les pages de l'attestation annexée (exemplaire du client) : une image
      chacune, rId20 et suivants, hors de la plage du logo et des QR */
-  const extra=(d.attestation||[]).map((p,i)=>({id:'rId'+(20+i),nom:'attestation-'+(i+1)+'.'+p.ext,data:p.data}));
+  const extra=[...(d.attestation||[]).map((p,i)=>({id:'rId'+(20+i),nom:'attestation-'+(i+1)+'.'+p.ext,data:p.data})),...extraSig];
   return fabriquerDocx(xml,'Marché de travaux n° '+(d.numero||'')+' — '+(d.lot||'')+(d.exemplaire?' — '+d.exemplaire:''),
     logo,qr,qrPlan,extra.length?extra:undefined);
 }
@@ -3853,11 +3889,14 @@ const corpsDocumentXml=xml=>xml.slice(xml.indexOf('<w:body>')+8,xml.lastIndexOf(
 async function genererMarcheImpressionDocx(d,attestation){
   const {logo,qr,qrPlan}=await imagesMarche(d);
   const P=attestation||[];
-  const xmls=MARCHE_EXEMPLAIRES.map(ex=>marcheDocumentXml({...d,qr,qrPlan,exemplaire:ex.titre,attestation:ex.attestation?P:null},logo));
+  /* la signature de l'entreprise (et le visa) : une seule image, reprise par
+     les trois exemplaires */
+  const {sigImg,extra:extraSig}=signaturesMarcheImages(d.signatures);
+  const xmls=MARCHE_EXEMPLAIRES.map(ex=>marcheDocumentXml({...d,qr,qrPlan,sigImg,exemplaire:ex.titre,attestation:ex.attestation?P:null},logo));
   const corps=xmls.map((x,k)=>corpsDocumentXml(x).replace(/<wp:docPr id="(\d+)"/g,(m,n)=>'<wp:docPr id="'+(+n+1000*k)+'"'));
   const x0=xmls[0];
   const xml=x0.slice(0,x0.indexOf('<w:body>')+8)+corps.join(sautPage)+x0.slice(x0.lastIndexOf('<w:sectPr>'));
-  const extra=P.map((p,i)=>({id:'rId'+(20+i),nom:'attestation-'+(i+1)+'.'+p.ext,data:p.data}));
+  const extra=[...P.map((p,i)=>({id:'rId'+(20+i),nom:'attestation-'+(i+1)+'.'+p.ext,data:p.data})),...extraSig];
   return fabriquerDocx(xml,'Marché de travaux n° '+(d.numero||'')+' — '+(d.lot||'')+' — 3 exemplaires',
     logo,qr,qrPlan,extra.length?extra:undefined);
 }
@@ -3950,6 +3989,23 @@ function pvSignataires(pv,art,data){
      à l'écran */
   return {moa:S.moa?{...S.moa,source:'ecran'}:null,
     entreprise:ent,cachetEntreprise:ent&&vEnt.cachet&&!ensembleEnt?vEnt.cachet:null,
+    moe,cachetMoe:moe&&vCp.cachet&&!ensembleCp?vCp.cachet:null};
+}
+/* le marché de travaux signé et tamponné pour l'entreprise, sans aller-retour :
+   sa signature et son cachet (fournis une fois, sur sa fiche, comme pour le
+   PV) ne s'apposent que si son accord pour ce marché est noté sur le lot
+   (m.accordSignature, daté). Le visa de CP Constructions, lui, se coche sur le
+   lot (m.visaCp). Le cachet accompagne la signature, jamais seul ; une image
+   « ensemble » (cachet signé) s'appose seule. */
+function marcheSignataires(m,art,data){
+  const vEnt=(art&&art.visa)||{}, vCp=(data&&data.cpVisa)||{};
+  const ensembleEnt=!vEnt.signature&&!!vEnt.cachet, ensembleCp=!vCp.signature&&!!vCp.cachet;
+  const fEnt=vEnt.signature||vEnt.cachet, fCp=vCp.signature||vCp.cachet;
+  const ent=m&&m.accordSignature&&fEnt?{id:fEnt.id,nom:(art&&art.nom)||'',qualite:'Entreprise',
+    date:m.accordSignature.le||'',ensemble:ensembleEnt}:null;
+  const moe=m&&m.visaCp&&fCp?{id:fCp.id,nom:'CP Constructions',qualite:'Maître d’œuvre',
+    date:m.visaCp.le||'',ensemble:ensembleCp}:null;
+  return {entreprise:ent,cachetEntreprise:ent&&vEnt.cachet&&!ensembleEnt?vEnt.cachet:null,
     moe,cachetMoe:moe&&vCp.cachet&&!ensembleCp?vCp.cachet:null};
 }
 /* une image dans une boîte, sans la déformer (EMU) */
@@ -12731,6 +12787,55 @@ function CachetSignature({valeur,onChange,qui}){
   </div>;
 }
 
+/* ---------- la signature de l'entreprise sur son marché ----------
+   Dans la fiche du lot, au-dessus de « Rédiger le marché » : quand
+   l'entreprise a donné son accord (mail, téléphone), sa signature et son
+   cachet — déposés une fois sur sa fiche, les mêmes que pour le PV —
+   s'apposent sur les trois exemplaires, le fichier à imprimer et le marché
+   envoyé par mail. L'accord se note sur le lot, daté (accordSignature) ; il
+   s'enregistre avec le lot. Le visa de CP Constructions peut s'y ajouter
+   (visaCp). Cachets et signatures, eux, s'enregistrent aussitôt déposés. */
+function SignatureMarche({f,setF,a,data,save}){
+  const ref=useRef(data);ref.current=data;
+  const vEnt=(a&&a.visa)||{}, vCp=(data&&data.cpVisa)||{};
+  const aEnt=!!(vEnt.signature||vEnt.cachet), aCp=!!(vCp.signature||vCp.cachet);
+  const majArtisan=visa=>{const d=ref.current;save({...d,artisans:(d.artisans||[]).map(x=>x.id===a.id?{...x,visa}:x)})};
+  const majCp=visa=>{const d=ref.current;save({...d,cpVisa:visa})};
+  const ex=f.exemplaires;
+  /* des exemplaires déjà sortis qui ne portent pas ce qui est coché maintenant */
+  const aRessortir=!!ex&&(((!!f.accordSignature&&aEnt)!==!!ex.signatureEntreprise)||((!!f.visaCp&&aCp)!==!!ex.visaCp));
+  return <div style={{marginTop:8,padding:'8px 10px',borderRadius:8,background:'#F4F1EB'}}>
+    <div className="xs b" style={{color:NAVY}}>Signature de l’entreprise</div>
+    <label className="row xs" style={{gap:6,alignItems:'flex-start',lineHeight:1.5,marginTop:4,opacity:aEnt?1:.55}}>
+      <input type="checkbox" disabled={!aEnt} checked={!!f.accordSignature&&aEnt}
+        onChange={e=>setF(p=>({...p,accordSignature:e.target.checked?{le:today()}:null}))}/>
+      <span>{a.nom} a donné son accord : apposer sa signature et son cachet sur ce marché (les 3 exemplaires).</span></label>
+    {!!f.accordSignature&&aEnt&&<div className="row xs" style={{gap:8,alignItems:'center',flexWrap:'wrap',margin:'4px 0 0 22px'}}>
+      <span className="mut">Accord donné le</span>
+      <input className="in" type="date" aria-label="Date de l’accord de l’entreprise" style={{padding:'3px 6px',fontSize:12,width:150}}
+        value={f.accordSignature.le||''} onChange={e=>{const le=e.target.value;setF(p=>({...p,accordSignature:{...(p.accordSignature||{}),le}}))}}/>
+      <span className="mut" style={{flex:'1 1 240px',lineHeight:1.5}}>Gardez-en la trace (mail, SMS). Le marché sort signé et tamponné
+        pour l’entreprise : reste la signature du client.</span></div>}
+    {!aEnt&&<div className="xs" style={{marginTop:4,color:AMBER,lineHeight:1.5}}>
+      Déposez d’abord le cachet et la signature de {a.nom} (ci-dessous) : ils serviront aussi pour ses PV de réception.</div>}
+    <details style={{marginTop:6}}><summary className="xs" style={{color:NAVY,cursor:'pointer'}}>
+      Cachet et signature de {a.nom}{aEnt?'':' — à déposer'}</summary>
+      <div style={{marginTop:6}}><CachetSignature valeur={vEnt} onChange={majArtisan} qui={a.nom}/></div>
+      <div className="xs mut" style={{marginTop:4,lineHeight:1.5}}>Fournis par l’entreprise ; aussi dans ARTISANS › sa fiche.</div>
+    </details>
+    <label className="row xs" style={{gap:6,alignItems:'center',marginTop:8,opacity:aCp?1:.55}}>
+      <input type="checkbox" disabled={!aCp} checked={!!f.visaCp&&aCp}
+        onChange={e=>setF(p=>({...p,visaCp:e.target.checked?{le:today()}:null}))}/>
+      Apposer aussi le visa de CP Constructions (signature et cachet enregistrés)</label>
+    <details style={{marginTop:6}}><summary className="xs" style={{color:NAVY,cursor:'pointer'}}>
+      Cachet et signature de CP Constructions{aCp?'':' — à déposer'}</summary>
+      <div style={{marginTop:6}}><CachetSignature valeur={vCp} onChange={majCp} qui="CP Constructions"/></div>
+    </details>
+    {aRessortir&&<div className="xs" style={{marginTop:6,color:AMBER,lineHeight:1.5}}>
+      Les exemplaires déjà sortis ne portent pas ce choix : rédigez de nouveau le marché.</div>}
+  </div>;
+}
+
 /* ---------- le PV de réception, dans la fiche du lot ---------- */
 function PvReception({data,ch,m,save}){
   const dataRef=useRef(data);dataRef.current=data;
@@ -13174,8 +13279,53 @@ function AttestationMarche({a,raison,data,save,ressortir}){
    connaît qu'une. Les options vendues sont nommées, à reporter à la main
    dans leur lot. */
 const cleLot=s=>deaccent(String(s||'')).toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+/* ---------- un lot qui est en fait un achat chez un fournisseur ----------
+   Un poste acheté en direct chez un fournisseur (menuiseries, matériaux…)
+   n'a ni marché ni décennale : il se suit dans les achats de matériaux
+   (fournisseur, devis, livraison, factures). Le lot y passe sans rien
+   ressaisir : désignation, quantitatif et prix tels qu'au lot (rétrocession
+   comprise), remise, TVA, notes, factures et la trace du chiffrage. Le
+   fournisseur se reprend du bordereau du quantitatif quand il n'en connaît
+   qu'un. Un lot déjà engagé comme un marché (marché signé déposé, avenant,
+   PV de réception, facture répartie, avoir déduit) ne passe pas. */
+const fournisseursDuQuantitatif=(data,q)=>{
+  const b=q&&((data&&data.bordereaux)||[]).find(y=>y.id===q.bordereauId);
+  return {b,F:bordFournisseurs(b).map(id=>((data&&data.fournisseurs)||[]).find(x=>x.id===id)).filter(Boolean)};
+};
+function achatDepuisLot(data,m){
+  const {F}=fournisseursDuQuantitatif(data,m.quantitatif);
+  return {designation:m.lot||'',fournisseur:F.length===1?(F[0].nom||''):'',
+    montant:Math.round((+m.montantHT||0)*100)/100,tva:saisi(m.tva)?+m.tva:'',
+    ...(m.quantitatif?{quantitatif:m.quantitatif}:{}),
+    ...(saisi(m.remisePct)?{remisePct:+m.remisePct||0}:{}),
+    ...(saisi(m.retroPct)?{retroPct:+m.retroPct||0}:{}),
+    ...(+m.retroPctApplique>0?{retroPctApplique:+m.retroPctApplique}:{}),
+    ...(+m.prixBase>0?{prixBase:+m.prixBase}:{}),
+    lot:'',statut:'a_commander',dateCommande:'',livrPrevue:'',livrReelle:'',notes:m.notes||'',devis:[],
+    factures:(m.factures||[]).map(x=>({...x})),facture:facturesTotal(m.factures||[]),
+    ...(m.depuisProspect?{depuisProspect:{...m.depuisProspect}}:{})};
+}
+function lotVersAchatBlocages(ch,m){
+  const R=[], pv=ch&&ch.pvs&&ch.pvs[m.id];
+  if(marcheSignes(m).length)R.push('un marché signé est déposé sur ce lot');
+  if((m.avenants||[]).length)R.push('il porte '+(m.avenants.length>1?m.avenants.length+' avenants':'un avenant'));
+  if(pv&&(pv.genere||pvSignes(pv).length||Object.keys(pv.signatures||{}).length))R.push('un PV de réception est produit');
+  if((m.factures||[]).some(x=>x.repartition))R.push('une facture est répartie sur plusieurs lots');
+  if((m.avoirsDeduits||[]).length)R.push('un avoir est déduit du marché');
+  return R;
+}
+/* m : le lot tel qu'il est dans le formulaire (une quantité tout juste
+   saisie suit) ; il quitte les marchés, l'achat le remplace */
+function lotVersAchat(data,ch,m){
+  const R=lotVersAchatBlocages(ch,m);
+  if(R.length)throw new Error('Ce lot ne peut pas passer en achat : '+R.join(' ; ')+'.');
+  const c={...achatDepuisLot(data,m),id:uid(),chantierId:m.chantierId||ch.id,depuisLot:{id:m.id,le:today()}};
+  return {data:{...data,marches:((data&&data.marches)||[]).filter(x=>x.id!==m.id),commandes:[...((data&&data.commandes)||[]),c]},commande:c};
+}
 function lotsDepuisChiffrage(data,ch,p){
   const ms=((data&&data.marches)||[]).filter(m=>m.chantierId===ch.id);
+  /* un poste déjà passé en achat de matériaux est repris, lui aussi */
+  const cs=((data&&data.commandes)||[]).filter(c=>c.chantierId===ch.id);
   const artisans=(data&&data.artisans)||[], tvaCh=tvaRate(ch);
   return ((p&&p.postes)||[]).map(x=>{
     /* les lignes telles qu'au chiffrage, sans la règle qui les liait au plan de la visite */
@@ -13193,28 +13343,37 @@ function lotsDepuisChiffrage(data,ch,p){
     if((+x.retroPct||0)!==(+x.retroPctApplique||0)&&(avecArticles||+x.prixBase>0))lot={...lot,...releverMarche(lot,x.retroPct)};
     const t=posteTva(x,p);
     if(t!==tvaCh)lot.tva=t;
-    const b=x.quantitatif&&((data&&data.bordereaux)||[]).find(y=>y.id===x.quantitatif.bordereauId);
+    const {b,F}=fournisseursDuQuantitatif(data,x.quantitatif);
     const arts=bordArtisans(b).filter(id=>artisans.some(a=>a.id===id));
     if(arts.length===1)lot.artisanId=arts[0];
-    const repris=ms.find(m=>m.depuisProspect&&m.depuisProspect.prospectId===p.id&&m.depuisProspect.posteId===x.id)||null;
-    const memeLot=repris?null:(ms.find(m=>cleLot(m.lot)&&cleLot(m.lot)===cleLot(x.libelle))||null);
+    const duPoste=m=>m.depuisProspect&&m.depuisProspect.prospectId===p.id&&m.depuisProspect.posteId===x.id;
+    const repris=ms.find(duPoste)||cs.find(duPoste)||null;
+    const memeLot=repris?null:(ms.find(m=>cleLot(m.lot)&&cleLot(m.lot)===cleLot(x.libelle))
+      ||cs.find(c=>cleLot(c.designation)&&cleLot(c.designation)===cleLot(x.libelle))||null);
     /* le quantitatif fait foi dans le lot ; s'il ne redonne pas le prix du chiffrage, on le dit */
     const vendu=Math.round(posteMontantVente(x)*100)/100;
     return {poste:x,lot:{...lot,depuisProspect:{prospectId:p.id,posteId:x.id}},
       ecart:Math.abs((+lot.montantHT||0)-vendu)>=0.01?vendu:null,
       articles:lignes.filter(l=>estArticle(l)&&ligneQt(l)!==0).length,artisans:arts,repris,memeLot,
+      /* le bordereau d'un fournisseur, sans artisan : un achat de matériaux, pas un marché */
+      achat:F.length>0&&!arts.length,fournisseur:F.length===1?(F[0].nom||''):'',
       majPct:majorationPourCorps(data&&data.majorationsCorps,x.libelle),retroForfait:saisi(x.retroMontant)};
   });
 }
-/* les lots cochés, avec l'entreprise choisie, ajoutés à la suite des autres */
+/* les lots cochés, avec l'entreprise choisie, ajoutés à la suite des autres ;
+   un poste marqué « achat chez un fournisseur » devient un achat de matériaux */
 function reprendreChiffrageEnLots(data,ch,p,choix){
   const le=today();
-  const neufs=lotsDepuisChiffrage(data,ch,p).filter(x=>!x.repris&&choix[x.poste.id]&&choix[x.poste.id].on)
+  const L=lotsDepuisChiffrage(data,ch,p).filter(x=>!x.repris&&choix[x.poste.id]&&choix[x.poste.id].on);
+  const estAchat=x=>choix[x.poste.id].achat!==undefined?!!choix[x.poste.id].achat:x.achat;
+  const neufs=L.filter(x=>!estAchat(x))
     .map(x=>({...x.lot,id:uid(),chantierId:ch.id,
       artisanId:choix[x.poste.id].artisanId!==undefined?choix[x.poste.id].artisanId:x.lot.artisanId,
       depuisProspect:{...x.lot.depuisProspect,le}}));
-  return {data:{...data,marches:[...((data&&data.marches)||[]),...neufs]},lots:neufs,
-    ht:Math.round(neufs.reduce((t,m)=>t+(+m.montantHT||0),0)*100)/100};
+  const achats=L.filter(estAchat).map(x=>({...achatDepuisLot(data,x.lot),id:uid(),chantierId:ch.id,
+    depuisProspect:{...x.lot.depuisProspect,le}}));
+  return {data:{...data,marches:[...((data&&data.marches)||[]),...neufs],commandes:[...((data&&data.commandes)||[]),...achats]},lots:neufs,achats,
+    ht:Math.round([...neufs.map(m=>+m.montantHT||0),...achats.map(c=>+c.montant||0)].reduce((t,v)=>t+v,0)*100)/100};
 }
 function ChiffrageVersLots({data,ch,save}){
   const P=((data&&data.prospects)||[]).filter(p=>(p.postes||[]).length);
@@ -13229,14 +13388,15 @@ function ChiffrageVersLots({data,ch,save}){
   const ouvrir=pr=>{
     if(pr)setPid(pr.id);
     const L=pr?lotsDepuisChiffrage(data,ch,pr):[];
-    setChoix(Object.fromEntries(L.map(x=>[x.poste.id,{on:!x.repris&&!x.memeLot,artisanId:x.lot.artisanId}])));
+    setChoix(Object.fromEntries(L.map(x=>[x.poste.id,{on:!x.repris&&!x.memeLot,artisanId:x.lot.artisanId,achat:x.achat}])));
     setFait(null);
   };
   const nomArt=id=>{const a=((data&&data.artisans)||[]).find(x=>x.id===id);return a?a.nom:''};
   if(!P.length)return null;
   if(!choix){
     if(fait)return <div className="card xs" role="status" style={{marginBottom:12,padding:'10px 12px',borderLeft:'3px solid '+GREEN,lineHeight:1.5}}>
-      <b style={{color:GREEN}}>✓ {fait.n} lot{fait.n>1?'s':''} créé{fait.n>1?'s':''} depuis le chiffrage vendu</b> — {eur(fait.ht)} HT, à la suite des lots.
+      <b style={{color:GREEN}}>✓ {[fait.n?fait.n+' lot'+(fait.n>1?'s':''):'',fait.a?fait.a+' achat'+(fait.a>1?'s':'')+' de matériaux':''].filter(Boolean).join(' et ')}
+        {' '}créé{fait.n+(fait.a||0)>1?'s':''} depuis le chiffrage vendu</b> — {eur(fait.ht)} HT, à la suite des lots{fait.a?' et des achats':''}.
       Chacun s’ouvre et se modifie comme les autres (quantitatif, entreprise, montant…).
       <button className="btn gh s" style={{marginLeft:8}} onClick={()=>setFait(null)}>Fermer</button></div>;
     /* un chantier lié à son prospect : rappelé tant qu'un poste n'est pas repris */
@@ -13252,18 +13412,22 @@ function ChiffrageVersLots({data,ch,save}){
   }
   const L=props;
   const coches=L.filter(x=>!x.repris&&choix[x.poste.id]&&choix[x.poste.id].on);
+  const enAchat=x=>!!(choix[x.poste.id]&&choix[x.poste.id].achat);
+  const nLots=coches.filter(x=>!enAchat(x)).length, nAchats=coches.filter(enAchat).length;
   const options=optionsInclues(p);
   const maj=(id,patch)=>setChoix(c=>({...c,[id]:{...c[id],...patch}}));
   const creer=()=>{
     const r=reprendreChiffrageEnLots(data,ch,p,choix);
-    if(!r.lots.length)return;
+    if(!r.lots.length&&!r.achats.length)return;
     save(r.data);
-    setChoix(null);setFait({n:r.lots.length,ht:r.ht});
+    setChoix(null);setFait({n:r.lots.length,a:r.achats.length,ht:r.ht});
   };
   return <div className="card" style={{marginBottom:12,padding:'12px 14px',borderLeft:'3px solid '+NAVY}}>
     <div className="b sm" style={{color:NAVY,marginBottom:4}}>Reprendre le chiffrage vendu en lots de marché</div>
     <div className="xs mut" style={{lineHeight:1.5,marginBottom:8}}>Chaque poste coché devient un lot du chantier, avec son quantitatif, sa remise,
-      sa rétrocession et sa TVA ; tout reste modifiable ensuite, comme un lot saisi à la main. Rien n’est créé avant le clic.</div>
+      sa rétrocession et sa TVA ; tout reste modifiable ensuite, comme un lot saisi à la main. Un poste acheté chez un fournisseur
+      (« Achat chez un fournisseur », coché d’office pour le bordereau d’un fournisseur) devient un achat de matériaux, sans marché.
+      Rien n’est créé avant le clic.</div>
     {(!lies.length||P.length>1)&&<Fld label="PROSPECT">
       <select className="in" value={p?p.id:''} onChange={e=>{setPid(e.target.value);ouvrir(P.find(x=>x.id===e.target.value))}}>
         {P.map(x=><option key={x.id} value={x.id}>{x.nom}{x.id===ch.prospectId?' — prospect du chantier':''}</option>)}</select></Fld>}
@@ -13280,25 +13444,33 @@ function ChiffrageVersLots({data,ch,save}){
             <div className="mut">{x.articles?x.articles+' article'+(x.articles>1?'s':''):'sans quantitatif'}
               {+x.lot.retroPct>0?' · rétrocession '+nb2(x.lot.retroPct)+' %':''}{x.lot.tva!==undefined?' · TVA '+nb2(x.lot.tva)+' %':''}
               {remisePct(x.lot)?' · remise '+nb2(remisePct(x.lot))+' %':''}</div>
-            {x.repris&&<div style={{color:GREEN}}>✓ déjà repris{x.repris.depuisProspect.le?' le '+fd(x.repris.depuisProspect.le):''}</div>}
-            {x.memeLot&&<div style={{color:AMBER}}>Un lot « {x.memeLot.lot} » existe déjà : décoché, pour ne pas le doubler.</div>}
+            {x.repris&&<div style={{color:GREEN}}>✓ déjà repris{x.repris.designation!==undefined?' en achat de matériaux':''}{x.repris.depuisProspect.le?' le '+fd(x.repris.depuisProspect.le):''}</div>}
+            {x.memeLot&&<div style={{color:AMBER}}>{x.memeLot.designation!==undefined?'Un achat « '+x.memeLot.designation+' »':'Un lot « '+x.memeLot.lot+' »'} existe déjà : décoché, pour ne pas le doubler.</div>}
             {x.majPct?<div style={{color:AMBER}}>Majoration de tarif de {nb2(x.majPct)} % au chiffrage (prix de vente) : non reprise dans le marché.</div>:null}
             {x.retroForfait&&<div style={{color:AMBER}}>Rétrocession en forfait au chiffrage : à reporter à la main sur le lot.</div>}
             {x.ecart!==null&&<div style={{color:AMBER}}>Le chiffrage retient {eur(x.ecart)} HT, son quantitatif fait {eur(x.lot.montantHT)} : le lot part du quantitatif, vérifiez-le.</div>}</td>
           <td style={{padding:'6px 4px',textAlign:'right',whiteSpace:'nowrap'}}>{eur(x.lot.montantHT)}</td>
-          <td style={{padding:'6px 4px'}}>{x.repris?<span className="mut">{nomArt(x.repris.artisanId)||'—'}</span>
+          <td style={{padding:'6px 4px'}}>{x.repris?<span className="mut">{(x.repris.designation!==undefined?x.repris.fournisseur:nomArt(x.repris.artisanId))||'—'}</span>
+            :c.achat?<div><b>{x.fournisseur||'fournisseur à préciser'}</b>
+              <div className="mut">{x.fournisseur?'fournisseur du bordereau':'sur l’achat, ensuite'}</div></div>
             :<select className="in" style={{fontSize:12,padding:'3px 6px',maxWidth:220}} value={c.artisanId||''} aria-label={'Entreprise du lot '+x.lot.lot}
               onChange={e=>maj(x.poste.id,{artisanId:e.target.value})}>
               <option value="">— à attribuer —</option>
               {((data&&data.artisans)||[]).map(a=><option key={a.id} value={a.id}>{a.nom}</option>)}</select>}
-            {!x.repris&&x.artisans.length===1&&c.artisanId===x.artisans[0]&&<div className="mut">d’après le bordereau</div>}</td>
+            {!x.repris&&!c.achat&&x.artisans.length===1&&c.artisanId===x.artisans[0]&&<div className="mut">d’après le bordereau</div>}
+            {/* un fournisseur, pas un artisan : un achat de matériaux, sans marché */}
+            {!x.repris&&<label className="row" style={{gap:5,alignItems:'center',marginTop:4,whiteSpace:'nowrap'}}>
+              <input type="checkbox" checked={!!c.achat} aria-label={'Achat chez un fournisseur : '+x.lot.lot}
+                onChange={e=>maj(x.poste.id,{achat:e.target.checked})}/>
+              <span className="mut">Achat chez un fournisseur</span></label>}</td>
         </tr>})}</tbody>
     </table></div>
     {!!options.length&&<div className="xs" style={{marginTop:8,padding:'6px 10px',borderRadius:8,background:'#FBF3E2',borderLeft:'3px solid '+AMBER,lineHeight:1.5}}>
       Options vendues, à reporter à la main dans leur lot : {options.map(o=>(o.libelle||'option')+(o.moinsValue?' (moins-value)':'')).join(' · ')}.</div>}
     <div className="row" style={{gap:8,alignItems:'center',flexWrap:'wrap',marginTop:10}}>
       <button className="btn acc s" disabled={!coches.length} onClick={creer}>
-        Créer {coches.length} lot{coches.length>1?'s':''} ({eur(coches.reduce((t,x)=>t+(+x.lot.montantHT||0),0))} HT)</button>
+        Créer {[nLots||!nAchats?nLots+' lot'+(nLots>1?'s':''):'',nAchats?nAchats+' achat'+(nAchats>1?'s':''):''].filter(Boolean).join(' et ')}
+        {' '}({eur(coches.reduce((t,x)=>t+(+x.lot.montantHT||0),0))} HT)</button>
       <button className="btn gh s" onClick={()=>setChoix(null)}>Annuler</button>
     </div>
   </div>;
@@ -13480,6 +13652,10 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
      rouvrir celui-ci) repart d'un écran neutre, sans les liens d'un autre */
   const lotOuvert=f?(f.id||'nouveau'):'';
   useEffect(()=>{setSortie(null)},[lotOuvert]);
+  /* passer le lot ouvert en achat de matériaux : l'aperçu, puis le résultat */
+  const [versAchat,setVersAchat]=useState(false);
+  const [achatFait,setAchatFait]=useState(null);
+  useEffect(()=>{setVersAchat(false)},[lotOuvert]);
   const numeroSuivant=()=>{
     const n=data.marches.filter(m=>m.chantierId===ch.id)
       .map(m=>+String(m.numeroMarche||'').replace(/\D/g,'')||0);
@@ -13511,13 +13687,16 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
       lignes:((f.quantitatif||{}).lignes||[]).filter(l=>!estArticle(l)||ligneQt(l)!==0),
     };
   };
-  const construireMarcheDoc=(a,numero,ex,attestation)=>genererMarcheDocx({...donneesMarcheDoc(a,numero),
-    exemplaire:ex?ex.titre:'', attestation:attestation||null});
+  /* la signature et le cachet de l'entreprise (son accord noté sur le lot),
+     le visa de CP Constructions : lus une fois, apposés sur chaque document */
+  const imagesSignatureMarche=a=>pvChargerImages(marcheSignataires(f,a,data));
+  const construireMarcheDoc=async(a,numero,ex,attestation,sign)=>genererMarcheDocx({...donneesMarcheDoc(a,numero),
+    exemplaire:ex?ex.titre:'', attestation:attestation||null,signatures:(sign||await imagesSignatureMarche(a)).images});
   /* les trois exemplaires en un seul fichier, à imprimer d'un coup : un PDF
      tiré par le Drive (le moteur qui affiche déjà les exemplaires) ; s'il
      ne se tire pas, le Word d'ensemble, qui s'imprime depuis le Drive */
-  const deposerImpression=async(token,a,numero,att,folderId)=>{
-    const doc=await genererMarcheImpressionDocx(donneesMarcheDoc(a,numero),att.pages);
+  const deposerImpression=async(token,a,numero,att,folderId,sign)=>{
+    const doc=await genererMarcheImpressionDocx({...donneesMarcheDoc(a,numero),signatures:(sign||await imagesSignatureMarche(a)).images},att.pages);
     const nom=nomFichierMarche(numero,f.lot,a.nom,MARCHE_IMPRESSION);
     let fichier, repli='';
     try{fichier=new File([await driveDocxEnPdf(token,doc,nom.replace(/\.docx$/,''))],nom.replace(/\.docx$/,'.pdf'),{type:'application/pdf'})}
@@ -13542,9 +13721,11 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
       /* l'attestation se reprend une fois, pour le seul exemplaire du client */
       const att=await attestationPourMarche(token,a);
       const folderId=await driveMarchesFolder(token,ch.id,ch.nom);
+      const sign=await imagesSignatureMarche(a);
+      const lu=k=>!!(sign.images[k]&&sign.images[k].data);
       const liens={}, noms={};
       for(const ex of MARCHE_EXEMPLAIRES){
-        const doc=await construireMarcheDoc(a,numero,ex,ex.attestation?att.pages:null);
+        const doc=await construireMarcheDoc(a,numero,ex,ex.attestation?att.pages:null,sign);
         const nomFichier=nomFichierMarche(numero,f.lot,a.nom,ex);
         const fichier=new File([doc],nomFichier,
           {type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'});
@@ -13555,16 +13736,21 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
          exemplaires sont là quand même, et il se prépare plus tard */
       setSortie({etat:'travail',etape:'impression'});
       let impression=null, impressionErreur='';
-      try{impression=await deposerImpression(token,a,numero,att,folderId)}
+      try{impression=await deposerImpression(token,a,numero,att,folderId,sign)}
       catch(x){impressionErreur=x&&x.error==='auth_required'?'connexion Google expirée':((x&&x.message)||String(x))}
       /* le lien du lot reste « le contrat » : celui de CP Constructions, que
          l'on ouvre depuis l'application ; les deux autres se gardent à côté.
          Sans attestation, la raison se garde : elle se relit à la réouverture. */
+      /* ce que portent les exemplaires : la signature de l'entreprise (date
+         de son accord) et le visa, seulement s'ils ont bien été apposés */
+      const signature={...(lu('entreprise')?{signatureEntreprise:(f.accordSignature&&f.accordSignature.le)||today()}:{}),
+        ...(lu('moe')?{visaCp:true}:{})};
       const exemplaires={le:today(),client:liens.client,entreprise:liens.entreprise,moe:liens.moe,
         attestation:att.pages.length>0,...(att.pages.length?{}:{attestationRaison:att.raison}),
-        ...(impression?{impression}:{}),...(sansDecennale?{sansDecennale:true}:{})};
+        ...(impression?{impression}:{}),...(sansDecennale?{sansDecennale:true}:{}),...signature};
       setF(p=>({...p,contratLien:liens.moe,numeroMarche:numero,exemplaires,statut:avancerStatut(p.statut,'realise')}));
-      setSortie({etat:'ok',numero,liens,noms,att:{n:att.pages.length,total:att.total||0,raison:att.raison},pb,impression,impressionErreur,sansDecennale});
+      setSortie({etat:'ok',numero,liens,noms,att:{n:att.pages.length,total:att.total||0,raison:att.raison},pb,impression,impressionErreur,sansDecennale,
+        signe:{entreprise:lu('entreprise'),cachet:lu('cachetEntreprise'),moe:lu('moe'),manquantes:sign.manquantes}});
     }catch(e){
       const c=String((e&&(e.error||e.message))||e);
       setSortie({etat:'erreur',msg:
@@ -14109,7 +14295,33 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
       <RubriqueLot {...rub('prix')} n={1} titre="Le lot et son prix" resume={resumesLot.prix}>
       <Fld label="CORPS D'ÉTAT"><input className="in" list="corps-list" value={f.lot} onChange={e=>setF({...f,lot:e.target.value})} placeholder="Ex. Maçonnerie — Gros œuvre"/>
         <datalist id="corps-list">{CORPS.map(c=><option key={c} value={c}/>)}</datalist></Fld>
-      <Fld label="ARTISAN"><select className="in" value={f.artisanId} onChange={e=>setF({...f,artisanId:e.target.value})}><option value="">— non attribué —</option>{data.artisans.map(a=><option key={a.id} value={a.id}>{a.nom} ({majCorps(a.corps)})</option>)}</select></Fld>
+      <Fld label="ARTISAN"><select className="in" value={f.artisanId} onChange={e=>setF({...f,artisanId:e.target.value})}><option value="">— non attribué —</option>{data.artisans.map(a=><option key={a.id} value={a.id}>{a.nom} ({majCorps(a.corps)})</option>)}</select>
+        {/* un fournisseur, pas un artisan : le lot passe dans les achats de matériaux */}
+        {f.id&&!versAchat&&<button type="button" className="xs" style={{background:'none',border:'none',padding:0,marginTop:6,color:NAVY,cursor:'pointer',textAlign:'left'}}
+          onClick={()=>setVersAchat(true)}>Pas un artisan mais un fournisseur ? Passer ce lot en achat de matériaux ›</button>}
+        {f.id&&versAchat&&(()=>{
+          const bloc=lotVersAchatBlocages(ch,f), c=achatDepuisLot(data,f);
+          const art=data.artisans.find(x=>x.id===f.artisanId);
+          const n=((f.quantitatif||{}).lignes||[]).filter(l=>estArticle(l)&&ligneQt(l)!==0).length;
+          return <div className="xs" style={{marginTop:8,padding:'8px 10px',borderRadius:8,background:'#F4F1EB',borderLeft:'3px solid '+NAVY,lineHeight:1.5}}>
+            <div className="b" style={{color:NAVY}}>Passer « {f.lot||'ce lot'} » en achat de matériaux</div>
+            <div style={{marginTop:2}}>Il quitte les lots et rejoint les achats de matériaux (plus bas dans cet onglet, et onglet MATÉRIAUX),
+              sans marché ni décennale. Suivent : {[n?'le quantitatif ('+n+' article'+(n>1?'s':'')+')':'',eur(c.montant)+' HT',
+                c.tva!==''?'la TVA ('+nb2(c.tva)+' %)':'',(f.factures||[]).length?(f.factures.length>1?'ses '+f.factures.length+' factures':'sa facture'):'',
+                f.notes?'les notes':''].filter(Boolean).join(', ')}.</div>
+            <div style={{marginTop:2}}>Fournisseur : {c.fournisseur?<b>{c.fournisseur}</b>:<span>à préciser sur l’achat</span>}{c.fournisseur?' (d’après le bordereau)':''}.</div>
+            {art&&<div style={{marginTop:2,color:AMBER}}>{art.nom}, attribué à ce lot, ne suit pas.</div>}
+            {(f.contratLien||f.exemplaires)&&<div style={{marginTop:2,color:AMBER}}>Le marché déjà rédigé reste sur le Drive, mais ne sert plus.</div>}
+            {bloc.length>0&&<div style={{marginTop:4,color:TERRA}}>Impossible : {bloc.join(' ; ')}.</div>}
+            <div className="row" style={{gap:8,marginTop:8,flexWrap:'wrap'}}>
+              <button type="button" className="btn acc s" disabled={bloc.length>0} onClick={()=>{
+                const r=lotVersAchat(data,ch,f);
+                save(r.data);setF(null);setVersAchat(false);setAchatFait(r.commande);
+              }}>Passer en achat de matériaux</button>
+              <button type="button" className="btn gh s" onClick={()=>setVersAchat(false)}>Annuler</button>
+            </div>
+          </div>;
+        })()}</Fld>
       <div className="g2">
         <Fld label="MONTANT MARCHÉ HT (€)"><input className="in" type="number" value={f.montantHT} disabled={!!f.quantitatif}
           onChange={e=>{
@@ -14218,6 +14430,8 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
               <span className="xs mut" style={{flex:'1 1 220px'}}>Le contrat dira que l’attestation est à fournir avant le démarrage des travaux.</span>
             </div>}
           </div>}
+          {/* signé et tamponné pour l'entreprise, son accord noté */}
+          {a&&<SignatureMarche f={f} setF={setF} a={a} data={data} save={save}/>}
           <div className="row" style={{gap:14,alignItems:'center',flexWrap:'wrap',marginTop:8}}>
             <button className={'btn s '+(stop?'gh':'acc')} disabled={stop||(sortie&&sortie.etat==='travail')}
               style={{whiteSpace:'normal',maxWidth:'100%',textAlign:'left',lineHeight:1.3,opacity:stop?.5:1}} onClick={()=>sortirMarche()}>
@@ -14234,6 +14448,12 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
               <a href={sortie.liens[ex.cle]} target="_blank" rel="noreferrer" style={{color:TERRA}}>Exemplaire {ex.libelle}</a>
               {ex.attestation&&sortie.att.n>0&&<span className="mut"> — avec l’attestation décennale ({sortie.att.n} page{sortie.att.n>1?'s':''})</span>}
               <span className="mut"> · {sortie.noms[ex.cle]}</span></div>)}
+            {sortie.signe&&(sortie.signe.entreprise||sortie.signe.moe)&&<div style={{marginTop:2}}>
+              {[sortie.signe.entreprise?'signés'+(sortie.signe.cachet?' et tamponnés':'')+' pour '+((a&&a.nom)||'l’entreprise')+', avec son accord':'',
+                sortie.signe.moe?'visa de CP Constructions apposé':''].filter(Boolean).join(' · ')} — reste la signature du client.</div>}
+            {sortie.signe&&sortie.signe.manquantes.length>0&&<div style={{marginTop:2,color:AMBER}}>
+              Image illisible, case laissée à signer à la main : {sortie.signe.manquantes.map(k=>({entreprise:'signature de l’entreprise',
+                cachetEntreprise:'cachet de l’entreprise',moe:'signature de CP Constructions',cachetMoe:'cachet de CP Constructions'}[k])).join(', ')}.</div>}
             <ImpressionMarche imp={(impr&&impr.etat==='ok'&&impr.impression)||sortie.impression}
               preparer={preparerImpression} occupe={impr&&impr.etat==='travail'}
               erreur={impr&&impr.etat==='erreur'?impr.msg:sortie.impressionErreur?'Le fichier à imprimer n’a pas pu être préparé ('+sortie.impressionErreur+') : les 3 exemplaires sont bien sur le Drive ; réessayez.':''}/>
@@ -14251,6 +14471,8 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
               <a href={f.exemplaires[ex.cle]} target="_blank" rel="noreferrer" style={{color:TERRA}}>{ex.libelle}</a></span>)}
             {!f.exemplaires.attestation&&<span style={{color:AMBER}}> — l’exemplaire client n’a pas l’attestation décennale</span>}
             {f.exemplaires.sansDecennale&&<span style={{color:TERRA}}> — sorti sans décennale valable (attestation à fournir avant le démarrage des travaux)</span>}
+            {f.exemplaires.signatureEntreprise&&<span style={{color:GREEN}}> — signés et tamponnés pour l’entreprise (accord du {fd(f.exemplaires.signatureEntreprise)})</span>}
+            {f.exemplaires.visaCp&&<span style={{color:GREEN}}> — visa de CP Constructions</span>}
             {/* l'attestation d'abord : un exemplaire client complet, puis on imprime */}
             {!f.exemplaires.attestation&&!(impr&&impr.etat==='ok'&&impr.impression.attestation)&&
               <AttestationMarche a={a} raison={f.exemplaires.attestationRaison} data={data} save={save} ressortir={sortirMarche}/>}
@@ -14551,6 +14773,11 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
     </div>:null;
   return <div>
     {envoi&&<div className="xs" style={{color:NAVY,marginBottom:8}}>Envoi de « {envoi} » sur le Drive…</div>}
+    {achatFait&&<div className="card xs" role="status" style={{marginBottom:12,padding:'10px 12px',borderLeft:'3px solid '+GREEN,lineHeight:1.5}}>
+      <b style={{color:GREEN}}>✓ « {achatFait.designation} » est maintenant un achat de matériaux</b> ({eur(achatFait.montant)} HT) — plus bas,
+      dans « Achats de matériaux ».{achatFait.fournisseur?'':' Précisez-y le fournisseur.'}
+      {onFacturerCmd&&<button className="btn gh s" style={{marginLeft:8}} onClick={()=>{const id=achatFait.id;setAchatFait(null);onFacturerCmd(id)}}>Ouvrir l’achat ›</button>}
+      <button className="btn gh s" style={{marginLeft:8}} onClick={()=>setAchatFait(null)}>Fermer</button></div>}
     <div className="sp" style={{marginBottom:12,flexWrap:'wrap',gap:8}}>
       <span className="xs mut">{ms.length} lot{ms.length>1?'s':''} — facturé {eur(fac)} / {eur(eng)}
         {ms.some(marcheSolde)&&<span style={{color:GREEN}}> · {ms.filter(marcheSolde).length} soldé{ms.filter(marcheSolde).length>1?'s':''}</span>}</span>
