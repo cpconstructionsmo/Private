@@ -289,8 +289,20 @@ qu'on ait à les redire.
   `m.depuisProspect`) ; un poste déjà repris ou dont le corps d'état a déjà
   son lot n'est pas doublé ; la majoration de tarif par corps (prix de
   vente) n'entre pas ; un quantitatif qui ne redonne pas le prix retenu, une
-  rétrocession en forfait et les options vendues sont signalés. Tests :
-  `t_chiffrage_lots.js`.
+  rétrocession en forfait et les options vendues sont signalés. Un poste au
+  bordereau d'un fournisseur (sans artisan) est proposé en « Achat chez un
+  fournisseur » : il devient un achat de matériaux, pas un lot
+  (`achatDepuisLot`, `choix.achat`). Tests : `t_chiffrage_lots.js`,
+  `t_lot_vers_achat.js`.
+- **Lot passé en achat de matériaux** (fiche du lot, sous ARTISAN : « Pas un
+  artisan mais un fournisseur ? Passer ce lot en achat de matériaux »,
+  `lotVersAchat`) : aperçu d'abord ; le lot quitte les marchés et devient une
+  commande (désignation, quantitatif et prix tels qu'au lot, rétrocession
+  comprise, remise, TVA, notes, factures, `depuisProspect`, `depuisLot`),
+  fournisseur repris du bordereau quand il n'en a qu'un. Refusé, raison dite,
+  pour un lot engagé comme un marché (`lotVersAchatBlocages` : marché signé,
+  avenant, PV, facture répartie, avoir déduit) ; un poste passé en achat
+  reste « repris » pour la reprise du chiffrage. Tests : `t_lot_vers_achat.js`.
 - **Fiche d'un lot** (Marchés) : le nom de l'entreprise (et « Modifier le
   lot › » / « ‹ Fermer le lot ») ouvre et ferme la fiche (`basculerLot`) ;
   fermer une fiche modifiée demande d'enregistrer, sinon elle reste ouverte
