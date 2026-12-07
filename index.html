@@ -283,7 +283,7 @@ const GOOGLE_CLIENT_ID='587680123573-hcqogjqntf39rflu3bmme0oqvj91scmi.apps.googl
 /* Affiché dans l'onglet Données. À monter à chaque changement visible, pour
    qu'on puisse dire « vous devez voir tel numéro » au lieu de deviner si la
    page servie est à jour ou sortie du cache du navigateur. */
-const VERSION='2026-12-07 · Chantier : un deuxième client (fiche, mails aux deux adresses, « X et Y » sur les documents)';
+const VERSION='2026-12-07 · Marché : signé et tamponné pour l’entreprise avec son accord (et visa de CP en option)';
 /* les corps d'état s'écrivent en majuscules partout — sur les marchés comme
    sur les documents imprimés — à la façon des bordereaux fournisseurs
    (« 033 FACADES », « 058 GOUTTIERES ALU »…) : .toUpperCase() plutôt que de
@@ -3315,19 +3315,34 @@ function quantitatifMarche(d){
   return tbl(G,rows,{});
 }
 
-/* ---------- les signatures ---------- */
+/* ---------- les signatures ----------
+   La case de l'entreprise peut porter sa signature et son cachet, quand elle
+   a donné son accord pour ce marché (d.sigImg, voir marcheSignataires) ; la
+   case du maître d'œuvre, le visa de CP Constructions. La mention dit que
+   l'image a été apposée avec l'accord, et quand. Sans image, la case reste
+   blanche, à signer à la main, comme avant. */
 function signaturesMarche(d){
-  const bloc=(titre,sous,mention)=>[
+  const S=d.sigImg||{};
+  let docPr=800;
+  const dessin=(im,nom,maxL,maxH)=>{if(!im||!im.rid)return '';const [l,h]=pvAjuster(im.w,im.h,maxL,maxH);return photoXml(im.rid,docPr++,nom,l,h)};
+  const images=(s,cachet)=>{
+    const L=[s&&s.ensemble?dessin(s,'Cachet et signature',1850000,950000):dessin(s,'Signature',1000000,500000),
+      s&&s.rid?dessin(cachet,'Cachet',850000,560000):''].filter(Boolean);
+    return L.length?'<w:p><w:pPr><w:spacing w:before="40" w:after="20" w:line="240" w:lineRule="auto"/></w:pPr>'+L.join(run('  ',{sz:14}))+'</w:p>':'';
+  };
+  const bloc=(titre,sous,mention,img,note)=>[
     par(titre,{b:true,sz:18,c:DOC_TERRA,caps:true,sp:16,ap:40}),
     par(sous||'',{sz:17,c:DOC_GRIS,ap:mention?40:0}),
     mention?par(mention,{i:true,sz:16,c:DOC_GRIS,ap:0}):'',
-    vide(560),
+    img?img+par(note,{sz:13,c:DOC_GRIS,ap:0}):vide(560),
   ].join('');
+  const ent=S.entreprise, moe=S.moe;
   const cadre=tcB({c:DOC_BRUN,sz:4,t:4,bs:4});
   return tbl([3460,3460,3480],[tr([
     tc(3460,bloc('Le maître de l’ouvrage',d.client||'','« Lu et approuvé — bon pour accord »'),{bords:cadre,v:'top',mg:120}),
-    tc(3460,bloc('L’entreprise',d.entreprise||'','Cachet — « Lu et approuvé — bon pour accord »'),{bords:cadre,v:'top',mg:120}),
-    tc(3480,bloc('Le maître d’œuvre',CP.nom,'Visa'),{bords:cadre,v:'top',mg:120}),
+    tc(3460,bloc('L’entreprise',d.entreprise||'','Cachet — « Lu et approuvé — bon pour accord »',images(ent,S.cachetEntreprise),
+      'Signature et cachet apposés avec l’accord de l’entreprise'+(ent&&ent.date?', donné le '+pvDate(ent.date):'')),{bords:cadre,v:'top',mg:120}),
+    tc(3480,bloc('Le maître d’œuvre',CP.nom,'Visa',images(moe,S.cachetMoe),'Visa apposé'+(moe&&moe.date?' le '+pvDate(moe.date):'')),{bords:cadre,v:'top',mg:120}),
   ])],{});
 }
 
@@ -3834,12 +3849,33 @@ async function imagesMarche(d){
   try{qrPlan=qrPourDocument(d.planExeUrl)}catch(e){/* sans plan déposé, ou QR indisponible : le marché reste valable */}
   return {logo,qr,qrPlan};
 }
+/* les images de signature apposées sur le marché (d.signatures : celles que
+   pvChargerImages a lues, {data, w, h, date, ensemble}) : rId60 et suivants,
+   au-delà de l'attestation (rId20…) et de l'en-tête et du pied (rId50, rId51).
+   Une image illisible est laissée de côté — la case reste à signer à la main —
+   et un cachet ne s'appose jamais sans la signature de son titulaire. */
+function signaturesMarcheImages(sig){
+  const sigImg={}, extra=[];let n=60;
+  const poser=k=>{
+    const im=sig&&sig[k];
+    if(!im||!im.data)return;
+    const dim=ptrDimensionsBrutes(im.data)||{w:im.w||400,h:im.h||200,ext:'jpeg'};
+    const rid='rId'+(n++);
+    extra.push({id:rid,nom:'signature-'+k+'.'+(dim.ext||'jpeg'),data:im.data});
+    const {data,...reste}=im;
+    sigImg[k]={...reste,rid,w:dim.w,h:dim.h};
+  };
+  poser('entreprise');if(sigImg.entreprise)poser('cachetEntreprise');
+  poser('moe');if(sigImg.moe)poser('cachetMoe');
+  return {sigImg,extra};
+}
 async function genererMarcheDocx(d){
   const {logo,qr,qrPlan}=await imagesMarche(d);
-  const xml=marcheDocumentXml({...d,qr,qrPlan},logo);
+  const {sigImg,extra:extraSig}=signaturesMarcheImages(d.signatures);
+  const xml=marcheDocumentXml({...d,qr,qrPlan,sigImg},logo);
   /* les pages de l'attestation annexée (exemplaire du client) : une image
      chacune, rId20 et suivants, hors de la plage du logo et des QR */
-  const extra=(d.attestation||[]).map((p,i)=>({id:'rId'+(20+i),nom:'attestation-'+(i+1)+'.'+p.ext,data:p.data}));
+  const extra=[...(d.attestation||[]).map((p,i)=>({id:'rId'+(20+i),nom:'attestation-'+(i+1)+'.'+p.ext,data:p.data})),...extraSig];
   return fabriquerDocx(xml,'Marché de travaux n° '+(d.numero||'')+' — '+(d.lot||'')+(d.exemplaire?' — '+d.exemplaire:''),
     logo,qr,qrPlan,extra.length?extra:undefined);
 }
@@ -3853,11 +3889,14 @@ const corpsDocumentXml=xml=>xml.slice(xml.indexOf('<w:body>')+8,xml.lastIndexOf(
 async function genererMarcheImpressionDocx(d,attestation){
   const {logo,qr,qrPlan}=await imagesMarche(d);
   const P=attestation||[];
-  const xmls=MARCHE_EXEMPLAIRES.map(ex=>marcheDocumentXml({...d,qr,qrPlan,exemplaire:ex.titre,attestation:ex.attestation?P:null},logo));
+  /* la signature de l'entreprise (et le visa) : une seule image, reprise par
+     les trois exemplaires */
+  const {sigImg,extra:extraSig}=signaturesMarcheImages(d.signatures);
+  const xmls=MARCHE_EXEMPLAIRES.map(ex=>marcheDocumentXml({...d,qr,qrPlan,sigImg,exemplaire:ex.titre,attestation:ex.attestation?P:null},logo));
   const corps=xmls.map((x,k)=>corpsDocumentXml(x).replace(/<wp:docPr id="(\d+)"/g,(m,n)=>'<wp:docPr id="'+(+n+1000*k)+'"'));
   const x0=xmls[0];
   const xml=x0.slice(0,x0.indexOf('<w:body>')+8)+corps.join(sautPage)+x0.slice(x0.lastIndexOf('<w:sectPr>'));
-  const extra=P.map((p,i)=>({id:'rId'+(20+i),nom:'attestation-'+(i+1)+'.'+p.ext,data:p.data}));
+  const extra=[...P.map((p,i)=>({id:'rId'+(20+i),nom:'attestation-'+(i+1)+'.'+p.ext,data:p.data})),...extraSig];
   return fabriquerDocx(xml,'Marché de travaux n° '+(d.numero||'')+' — '+(d.lot||'')+' — 3 exemplaires',
     logo,qr,qrPlan,extra.length?extra:undefined);
 }
@@ -3950,6 +3989,23 @@ function pvSignataires(pv,art,data){
      à l'écran */
   return {moa:S.moa?{...S.moa,source:'ecran'}:null,
     entreprise:ent,cachetEntreprise:ent&&vEnt.cachet&&!ensembleEnt?vEnt.cachet:null,
+    moe,cachetMoe:moe&&vCp.cachet&&!ensembleCp?vCp.cachet:null};
+}
+/* le marché de travaux signé et tamponné pour l'entreprise, sans aller-retour :
+   sa signature et son cachet (fournis une fois, sur sa fiche, comme pour le
+   PV) ne s'apposent que si son accord pour ce marché est noté sur le lot
+   (m.accordSignature, daté). Le visa de CP Constructions, lui, se coche sur le
+   lot (m.visaCp). Le cachet accompagne la signature, jamais seul ; une image
+   « ensemble » (cachet signé) s'appose seule. */
+function marcheSignataires(m,art,data){
+  const vEnt=(art&&art.visa)||{}, vCp=(data&&data.cpVisa)||{};
+  const ensembleEnt=!vEnt.signature&&!!vEnt.cachet, ensembleCp=!vCp.signature&&!!vCp.cachet;
+  const fEnt=vEnt.signature||vEnt.cachet, fCp=vCp.signature||vCp.cachet;
+  const ent=m&&m.accordSignature&&fEnt?{id:fEnt.id,nom:(art&&art.nom)||'',qualite:'Entreprise',
+    date:m.accordSignature.le||'',ensemble:ensembleEnt}:null;
+  const moe=m&&m.visaCp&&fCp?{id:fCp.id,nom:'CP Constructions',qualite:'Maître d’œuvre',
+    date:m.visaCp.le||'',ensemble:ensembleCp}:null;
+  return {entreprise:ent,cachetEntreprise:ent&&vEnt.cachet&&!ensembleEnt?vEnt.cachet:null,
     moe,cachetMoe:moe&&vCp.cachet&&!ensembleCp?vCp.cachet:null};
 }
 /* une image dans une boîte, sans la déformer (EMU) */
@@ -12731,6 +12787,55 @@ function CachetSignature({valeur,onChange,qui}){
   </div>;
 }
 
+/* ---------- la signature de l'entreprise sur son marché ----------
+   Dans la fiche du lot, au-dessus de « Rédiger le marché » : quand
+   l'entreprise a donné son accord (mail, téléphone), sa signature et son
+   cachet — déposés une fois sur sa fiche, les mêmes que pour le PV —
+   s'apposent sur les trois exemplaires, le fichier à imprimer et le marché
+   envoyé par mail. L'accord se note sur le lot, daté (accordSignature) ; il
+   s'enregistre avec le lot. Le visa de CP Constructions peut s'y ajouter
+   (visaCp). Cachets et signatures, eux, s'enregistrent aussitôt déposés. */
+function SignatureMarche({f,setF,a,data,save}){
+  const ref=useRef(data);ref.current=data;
+  const vEnt=(a&&a.visa)||{}, vCp=(data&&data.cpVisa)||{};
+  const aEnt=!!(vEnt.signature||vEnt.cachet), aCp=!!(vCp.signature||vCp.cachet);
+  const majArtisan=visa=>{const d=ref.current;save({...d,artisans:(d.artisans||[]).map(x=>x.id===a.id?{...x,visa}:x)})};
+  const majCp=visa=>{const d=ref.current;save({...d,cpVisa:visa})};
+  const ex=f.exemplaires;
+  /* des exemplaires déjà sortis qui ne portent pas ce qui est coché maintenant */
+  const aRessortir=!!ex&&(((!!f.accordSignature&&aEnt)!==!!ex.signatureEntreprise)||((!!f.visaCp&&aCp)!==!!ex.visaCp));
+  return <div style={{marginTop:8,padding:'8px 10px',borderRadius:8,background:'#F4F1EB'}}>
+    <div className="xs b" style={{color:NAVY}}>Signature de l’entreprise</div>
+    <label className="row xs" style={{gap:6,alignItems:'flex-start',lineHeight:1.5,marginTop:4,opacity:aEnt?1:.55}}>
+      <input type="checkbox" disabled={!aEnt} checked={!!f.accordSignature&&aEnt}
+        onChange={e=>setF(p=>({...p,accordSignature:e.target.checked?{le:today()}:null}))}/>
+      <span>{a.nom} a donné son accord : apposer sa signature et son cachet sur ce marché (les 3 exemplaires).</span></label>
+    {!!f.accordSignature&&aEnt&&<div className="row xs" style={{gap:8,alignItems:'center',flexWrap:'wrap',margin:'4px 0 0 22px'}}>
+      <span className="mut">Accord donné le</span>
+      <input className="in" type="date" aria-label="Date de l’accord de l’entreprise" style={{padding:'3px 6px',fontSize:12,width:150}}
+        value={f.accordSignature.le||''} onChange={e=>{const le=e.target.value;setF(p=>({...p,accordSignature:{...(p.accordSignature||{}),le}}))}}/>
+      <span className="mut" style={{flex:'1 1 240px',lineHeight:1.5}}>Gardez-en la trace (mail, SMS). Le marché sort signé et tamponné
+        pour l’entreprise : reste la signature du client.</span></div>}
+    {!aEnt&&<div className="xs" style={{marginTop:4,color:AMBER,lineHeight:1.5}}>
+      Déposez d’abord le cachet et la signature de {a.nom} (ci-dessous) : ils serviront aussi pour ses PV de réception.</div>}
+    <details style={{marginTop:6}}><summary className="xs" style={{color:NAVY,cursor:'pointer'}}>
+      Cachet et signature de {a.nom}{aEnt?'':' — à déposer'}</summary>
+      <div style={{marginTop:6}}><CachetSignature valeur={vEnt} onChange={majArtisan} qui={a.nom}/></div>
+      <div className="xs mut" style={{marginTop:4,lineHeight:1.5}}>Fournis par l’entreprise ; aussi dans ARTISANS › sa fiche.</div>
+    </details>
+    <label className="row xs" style={{gap:6,alignItems:'center',marginTop:8,opacity:aCp?1:.55}}>
+      <input type="checkbox" disabled={!aCp} checked={!!f.visaCp&&aCp}
+        onChange={e=>setF(p=>({...p,visaCp:e.target.checked?{le:today()}:null}))}/>
+      Apposer aussi le visa de CP Constructions (signature et cachet enregistrés)</label>
+    <details style={{marginTop:6}}><summary className="xs" style={{color:NAVY,cursor:'pointer'}}>
+      Cachet et signature de CP Constructions{aCp?'':' — à déposer'}</summary>
+      <div style={{marginTop:6}}><CachetSignature valeur={vCp} onChange={majCp} qui="CP Constructions"/></div>
+    </details>
+    {aRessortir&&<div className="xs" style={{marginTop:6,color:AMBER,lineHeight:1.5}}>
+      Les exemplaires déjà sortis ne portent pas ce choix : rédigez de nouveau le marché.</div>}
+  </div>;
+}
+
 /* ---------- le PV de réception, dans la fiche du lot ---------- */
 function PvReception({data,ch,m,save}){
   const dataRef=useRef(data);dataRef.current=data;
@@ -13511,13 +13616,16 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
       lignes:((f.quantitatif||{}).lignes||[]).filter(l=>!estArticle(l)||ligneQt(l)!==0),
     };
   };
-  const construireMarcheDoc=(a,numero,ex,attestation)=>genererMarcheDocx({...donneesMarcheDoc(a,numero),
-    exemplaire:ex?ex.titre:'', attestation:attestation||null});
+  /* la signature et le cachet de l'entreprise (son accord noté sur le lot),
+     le visa de CP Constructions : lus une fois, apposés sur chaque document */
+  const imagesSignatureMarche=a=>pvChargerImages(marcheSignataires(f,a,data));
+  const construireMarcheDoc=async(a,numero,ex,attestation,sign)=>genererMarcheDocx({...donneesMarcheDoc(a,numero),
+    exemplaire:ex?ex.titre:'', attestation:attestation||null,signatures:(sign||await imagesSignatureMarche(a)).images});
   /* les trois exemplaires en un seul fichier, à imprimer d'un coup : un PDF
      tiré par le Drive (le moteur qui affiche déjà les exemplaires) ; s'il
      ne se tire pas, le Word d'ensemble, qui s'imprime depuis le Drive */
-  const deposerImpression=async(token,a,numero,att,folderId)=>{
-    const doc=await genererMarcheImpressionDocx(donneesMarcheDoc(a,numero),att.pages);
+  const deposerImpression=async(token,a,numero,att,folderId,sign)=>{
+    const doc=await genererMarcheImpressionDocx({...donneesMarcheDoc(a,numero),signatures:(sign||await imagesSignatureMarche(a)).images},att.pages);
     const nom=nomFichierMarche(numero,f.lot,a.nom,MARCHE_IMPRESSION);
     let fichier, repli='';
     try{fichier=new File([await driveDocxEnPdf(token,doc,nom.replace(/\.docx$/,''))],nom.replace(/\.docx$/,'.pdf'),{type:'application/pdf'})}
@@ -13542,9 +13650,11 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
       /* l'attestation se reprend une fois, pour le seul exemplaire du client */
       const att=await attestationPourMarche(token,a);
       const folderId=await driveMarchesFolder(token,ch.id,ch.nom);
+      const sign=await imagesSignatureMarche(a);
+      const lu=k=>!!(sign.images[k]&&sign.images[k].data);
       const liens={}, noms={};
       for(const ex of MARCHE_EXEMPLAIRES){
-        const doc=await construireMarcheDoc(a,numero,ex,ex.attestation?att.pages:null);
+        const doc=await construireMarcheDoc(a,numero,ex,ex.attestation?att.pages:null,sign);
         const nomFichier=nomFichierMarche(numero,f.lot,a.nom,ex);
         const fichier=new File([doc],nomFichier,
           {type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'});
@@ -13555,16 +13665,21 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
          exemplaires sont là quand même, et il se prépare plus tard */
       setSortie({etat:'travail',etape:'impression'});
       let impression=null, impressionErreur='';
-      try{impression=await deposerImpression(token,a,numero,att,folderId)}
+      try{impression=await deposerImpression(token,a,numero,att,folderId,sign)}
       catch(x){impressionErreur=x&&x.error==='auth_required'?'connexion Google expirée':((x&&x.message)||String(x))}
       /* le lien du lot reste « le contrat » : celui de CP Constructions, que
          l'on ouvre depuis l'application ; les deux autres se gardent à côté.
          Sans attestation, la raison se garde : elle se relit à la réouverture. */
+      /* ce que portent les exemplaires : la signature de l'entreprise (date
+         de son accord) et le visa, seulement s'ils ont bien été apposés */
+      const signature={...(lu('entreprise')?{signatureEntreprise:(f.accordSignature&&f.accordSignature.le)||today()}:{}),
+        ...(lu('moe')?{visaCp:true}:{})};
       const exemplaires={le:today(),client:liens.client,entreprise:liens.entreprise,moe:liens.moe,
         attestation:att.pages.length>0,...(att.pages.length?{}:{attestationRaison:att.raison}),
-        ...(impression?{impression}:{}),...(sansDecennale?{sansDecennale:true}:{})};
+        ...(impression?{impression}:{}),...(sansDecennale?{sansDecennale:true}:{}),...signature};
       setF(p=>({...p,contratLien:liens.moe,numeroMarche:numero,exemplaires,statut:avancerStatut(p.statut,'realise')}));
-      setSortie({etat:'ok',numero,liens,noms,att:{n:att.pages.length,total:att.total||0,raison:att.raison},pb,impression,impressionErreur,sansDecennale});
+      setSortie({etat:'ok',numero,liens,noms,att:{n:att.pages.length,total:att.total||0,raison:att.raison},pb,impression,impressionErreur,sansDecennale,
+        signe:{entreprise:lu('entreprise'),cachet:lu('cachetEntreprise'),moe:lu('moe'),manquantes:sign.manquantes}});
     }catch(e){
       const c=String((e&&(e.error||e.message))||e);
       setSortie({etat:'erreur',msg:
@@ -14218,6 +14333,8 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
               <span className="xs mut" style={{flex:'1 1 220px'}}>Le contrat dira que l’attestation est à fournir avant le démarrage des travaux.</span>
             </div>}
           </div>}
+          {/* signé et tamponné pour l'entreprise, son accord noté */}
+          {a&&<SignatureMarche f={f} setF={setF} a={a} data={data} save={save}/>}
           <div className="row" style={{gap:14,alignItems:'center',flexWrap:'wrap',marginTop:8}}>
             <button className={'btn s '+(stop?'gh':'acc')} disabled={stop||(sortie&&sortie.etat==='travail')}
               style={{whiteSpace:'normal',maxWidth:'100%',textAlign:'left',lineHeight:1.3,opacity:stop?.5:1}} onClick={()=>sortirMarche()}>
@@ -14234,6 +14351,12 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
               <a href={sortie.liens[ex.cle]} target="_blank" rel="noreferrer" style={{color:TERRA}}>Exemplaire {ex.libelle}</a>
               {ex.attestation&&sortie.att.n>0&&<span className="mut"> — avec l’attestation décennale ({sortie.att.n} page{sortie.att.n>1?'s':''})</span>}
               <span className="mut"> · {sortie.noms[ex.cle]}</span></div>)}
+            {sortie.signe&&(sortie.signe.entreprise||sortie.signe.moe)&&<div style={{marginTop:2}}>
+              {[sortie.signe.entreprise?'signés'+(sortie.signe.cachet?' et tamponnés':'')+' pour '+((a&&a.nom)||'l’entreprise')+', avec son accord':'',
+                sortie.signe.moe?'visa de CP Constructions apposé':''].filter(Boolean).join(' · ')} — reste la signature du client.</div>}
+            {sortie.signe&&sortie.signe.manquantes.length>0&&<div style={{marginTop:2,color:AMBER}}>
+              Image illisible, case laissée à signer à la main : {sortie.signe.manquantes.map(k=>({entreprise:'signature de l’entreprise',
+                cachetEntreprise:'cachet de l’entreprise',moe:'signature de CP Constructions',cachetMoe:'cachet de CP Constructions'}[k])).join(', ')}.</div>}
             <ImpressionMarche imp={(impr&&impr.etat==='ok'&&impr.impression)||sortie.impression}
               preparer={preparerImpression} occupe={impr&&impr.etat==='travail'}
               erreur={impr&&impr.etat==='erreur'?impr.msg:sortie.impressionErreur?'Le fichier à imprimer n’a pas pu être préparé ('+sortie.impressionErreur+') : les 3 exemplaires sont bien sur le Drive ; réessayez.':''}/>
@@ -14251,6 +14374,8 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
               <a href={f.exemplaires[ex.cle]} target="_blank" rel="noreferrer" style={{color:TERRA}}>{ex.libelle}</a></span>)}
             {!f.exemplaires.attestation&&<span style={{color:AMBER}}> — l’exemplaire client n’a pas l’attestation décennale</span>}
             {f.exemplaires.sansDecennale&&<span style={{color:TERRA}}> — sorti sans décennale valable (attestation à fournir avant le démarrage des travaux)</span>}
+            {f.exemplaires.signatureEntreprise&&<span style={{color:GREEN}}> — signés et tamponnés pour l’entreprise (accord du {fd(f.exemplaires.signatureEntreprise)})</span>}
+            {f.exemplaires.visaCp&&<span style={{color:GREEN}}> — visa de CP Constructions</span>}
             {/* l'attestation d'abord : un exemplaire client complet, puis on imprime */}
             {!f.exemplaires.attestation&&!(impr&&impr.etat==='ok'&&impr.impression.attestation)&&
               <AttestationMarche a={a} raison={f.exemplaires.attestationRaison} data={data} save={save} ressortir={sortirMarche}/>}

@@ -246,7 +246,18 @@ qu'on ait à les redire.
   (`decennaleAFournir`), jamais « annexée » ; le lot le garde
   (`exemplaires.sansDecennale`). Tout autre blocage reste bloquant. Tests :
   `t_marche_exemplaires.js`, `t_marche_impression.js`,
-  `t_marche_sans_decennale.js`. Le marché revenu signé se dépose dans la
+  `t_marche_sans_decennale.js`. Signé et tamponné pour l'entreprise avec son
+  accord, sans aller-retour (fiche du lot, au-dessus de « Rédiger le marché »,
+  `SignatureMarche`) : l'accord se note sur le lot, daté
+  (`m.accordSignature`) ; sa signature et son cachet (`artisan.visa`, les
+  mêmes que pour le PV ; `marcheSignataires`, images `signaturesMarcheImages`
+  en rId60 et suivants) s'apposent alors sur les 3 exemplaires, le fichier à
+  imprimer et le PDF envoyé, avec la mention de l'accord et de sa date ; visa
+  de CP Constructions en option (`m.visaCp`, `data.cpVisa`). Les exemplaires
+  le gardent (`exemplaires.signatureEntreprise`, `visaCp`) ; une image
+  illisible laisse la case à signer à la main, et l'écran le dit. Reste la
+  signature du client. Tests : `t_marche_signature_entreprise.js` (stockage
+  des photos simulé : option `photos` du harness). Le marché revenu signé se dépose dans la
   section « Marché signé par l'entreprise » de la fiche du lot (aussi
   depuis la liste des lots et le tableau de bord) : chaque fichier part
   sur le Drive › Marché travaux signé, renommé d'après le lot
