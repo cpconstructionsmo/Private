@@ -304,6 +304,18 @@ qu'on ait à les redire.
   ligne au libellé de moins-value laissée en « + Ajout » est signalée
   (`AV_LIBELLE_MOINS`, « Passer en − Suppression »). Tests :
   `t_avenant_moins_value.js`.
+- **Deuxième client d'un chantier** (un couple, deux acheteurs : `client2`,
+  `telClient2`, `emailClient2`, `adresseClient2`, comme le 2e acheteur d'un
+  prospect) : « + Ajouter un deuxième client » dans les formulaires du
+  chantier (`ChampsClient2`, replié tant qu'il est vide ; le 2e acheteur du
+  prospect se reprend d'un clic, jamais d'office sur un chantier existant) ;
+  un prospect signé le passe au chantier créé. Les mails au client partent
+  aux deux adresses (`emailsDuChantier`, `emailsClients`,
+  `clientsAvecEmail`) ; les documents nomment « X et Y » (`nomsClients` :
+  marché, avenants, MAP, plan électrique, comptes rendus, contrat d'un
+  chantier sans prospect ; PV et fin de mission par `pvMaitreOuvrage`, le
+  second client du chantier l'emportant sur celui du prospect). Sans second
+  client, rien ne change. Tests : `t_chantier_client2.js`.
 - **Marchés sur téléphone** (tableaux `table.tab-lots` : marchés, achats,
   honoraires) : jusqu'à 760 px de large, l'entreprise et le marché restent
   côte à côte et les factures (`td.col-fac`) passent dessous sur toute la
