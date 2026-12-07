@@ -283,7 +283,7 @@ const GOOGLE_CLIENT_ID='587680123573-hcqogjqntf39rflu3bmme0oqvj91scmi.apps.googl
 /* Affiché dans l'onglet Données. À monter à chaque changement visible, pour
    qu'on puisse dire « vous devez voir tel numéro » au lieu de deviner si la
    page servie est à jour ou sortie du cache du navigateur. */
-const VERSION='2026-12-06 · Marchés sur téléphone : les factures sous le lot, sur toute la largeur (volet et mail lisibles, plus de débordement)';
+const VERSION='2026-12-07 · Chantier : un deuxième client (fiche, mails aux deux adresses, « X et Y » sur les documents)';
 /* les corps d'état s'écrivent en majuscules partout — sur les marchés comme
    sur les documents imprimés — à la façon des bordereaux fournisseurs
    (« 033 FACADES », « 058 GOUTTIERES ALU »…) : .toUpperCase() plutôt que de
@@ -403,6 +403,42 @@ const ChampTypeTravaux=({valeur,onChange})=><Fld label="TYPE DE TRAVAUX">
   {valeur==='renovation'&&<div className="xs" style={{marginTop:4,lineHeight:1.5,color:RENO_COULEUR}}>Badge « Rénovation », pièces de
     l’existant (relevé, repérages, déclaration préalable) et contrat de maîtrise d’œuvre adapté.</div>}
 </Fld>;
+/* le second client du chantier (un couple, deux acheteurs), dans les
+   formulaires du chantier : replié tant qu'il n'est pas saisi. Le 2e acheteur
+   du prospect se reprend d'un clic, jamais d'office sur un chantier existant. */
+const CLIENT2_CHAMPS=['client2','telClient2','emailClient2','adresseClient2'];
+function ChampsClient2({v,set,prospect}){
+  const rempli=CLIENT2_CHAMPS.some(k=>String(v[k]||'').trim());
+  const [ouvert,setOuvert]=useState(rempli);
+  const p2=prospect&&String(prospect.client2||'').trim()?prospect:null;
+  const reprendre=()=>{set({client2:p2.client2||'',telClient2:p2.telClient2||'',
+    emailClient2:p2.emailClient2||'',adresseClient2:p2.adresseClient2||''});setOuvert(true)};
+  const btnReprendre=p2&&!String(v.client2||'').trim()&&<button type="button" className="btn gh s" style={{whiteSpace:'normal',textAlign:'left'}}
+    onClick={reprendre}>Reprendre le 2e acheteur du prospect : {afficherCivilite(p2.civilite2,p2.client2)}</button>;
+  if(!ouvert&&!rempli)return <div className="row" style={{gap:8,flexWrap:'wrap',margin:'2px 0 14px'}}>
+    <button type="button" className="btn gh s" onClick={()=>setOuvert(true)}>+ Ajouter un deuxième client</button>
+    {btnReprendre}
+  </div>;
+  return <div style={{margin:'2px 0 14px',padding:'10px 12px',borderLeft:'3px solid '+NAVY,background:'#F4F1EB',borderRadius:'0 8px 8px 0'}}>
+    <div className="sp" style={{marginBottom:8,alignItems:'center'}}>
+      <span className="b xs" style={{color:NAVY,letterSpacing:'.08em'}}>DEUXIÈME CLIENT</span>
+      <button type="button" className="xs" style={{background:'none',border:'none',padding:0,color:MUTED,cursor:'pointer'}} onClick={()=>{
+        if(rempli&&!confirm('Retirer le deuxième client de la fiche du chantier ?'))return;
+        set({client2:'',telClient2:'',emailClient2:'',adresseClient2:''});setOuvert(false);
+      }}>Retirer</button>
+    </div>
+    {btnReprendre&&<div style={{marginBottom:8}}>{btnReprendre}</div>}
+    <div className="g2">
+      <Fld label="CLIENT 2"><input className="in" value={v.client2||''} onChange={e=>set({client2:e.target.value})} placeholder="Nom et prénom"/></Fld>
+      <Fld label="TÉL. CLIENT 2"><input className="in" type="tel" value={v.telClient2||''} onChange={e=>set({telClient2:e.target.value})}/></Fld>
+    </div>
+    <Fld label="E-MAIL CLIENT 2"><input className="in" type="email" value={v.emailClient2||''} onChange={e=>set({emailClient2:e.target.value})}/></Fld>
+    <Fld label="ADRESSE DU CLIENT 2"><input className="in" value={v.adresseClient2||''} onChange={e=>set({adresseClient2:e.target.value})}
+      placeholder="Seulement si elle diffère de celle du client"/></Fld>
+    <div className="xs mut" style={{lineHeight:1.5}}>Il reçoit aussi les mails envoyés au client, et figure à côté de lui
+      comme maître d’ouvrage sur les documents (marchés, avenants, PV de réception…).</div>
+  </div>;
+}
 /* les pièces que montre un chantier : celles de son type, et toutes celles
    déjà cochées ou déposées */
 const docVisible=(x,type,r)=>!x.pour||x.pour===type||!!(r&&(r.fait||r.lien||(r.fichiers&&r.fichiers.length)));
@@ -3861,9 +3897,12 @@ const pvNomSigne=(m,ch,file,i,n)=>{
 function pvMaitreOuvrage(ch,data){
   const p=ch.prospectId?((data&&data.prospects)||[]).find(x=>x.id===ch.prospectId):null;
   const duProspect=p&&p.client&&(!ch.client||ch.client===p.client);
-  return duProspect
-    ?[afficherCivilite(p.civilite,p.client),p.client2?afficherCivilite(p.civilite2,p.client2):''].filter(Boolean).join(' et ')
-    :(ch.client||'');
+  /* le second client saisi sur le chantier l'emporte sur le 2e acheteur du
+     prospect ; il garde sa civilité s'il porte le même nom */
+  const c2=String(ch.client2||'').trim();
+  const second=c2?(p&&String(p.client2||'').trim()===c2?afficherCivilite(p.civilite2,p.client2):c2)
+    :(duProspect&&p.client2?afficherCivilite(p.civilite2,p.client2):'');
+  return [duProspect?afficherCivilite(p.civilite,p.client):(ch.client||''),second].filter(Boolean).join(' et ');
 }
 /* ce qui part dans le PV : rempli d'office, puis ce que la visite a dit */
 function pvDonnees(m,ch,data,pv){
@@ -4271,12 +4310,27 @@ const emailsDans=v=>(String(v||'').match(/[^\s,;<>()"']+@[^\s,;<>()"']+\.[a-z]{2
    sinon celle de CP Constructions, ou celle saisie ici), le(s) client(s) —
    e-mail de la fiche du chantier, sinon du prospect —, et d'autres adresses
    saisies ; sans doublon, et jamais l'assureur lui-même */
-/* le ou les e-mails du client : ceux du chantier, sinon ceux du prospect */
-function emailsClients(ch,data){
+/* Le second client d'un chantier (un couple, deux acheteurs) : client2,
+   telClient2, emailClient2, adresseClient2, comme le 2e acheteur d'un
+   prospect. Sur les documents, le maître d'ouvrage devient « X et Y ». */
+const nomsClients=ch=>[ch&&ch.client,ch&&ch.client2].map(x=>String(x||'').trim()).filter(Boolean).join(' et ');
+/* les e-mails des clients, chacun avec son nom, sans doublon */
+const emailsNommes=o=>{
+  const vus=new Set(), L=[];
+  for(const [nom,email] of [[o&&o.client,o&&o.emailClient],[o&&o.client2,o&&o.emailClient2]])
+    for(const adr of emailsDans(email))
+      if(!vus.has(adr.toLowerCase())){vus.add(adr.toLowerCase());L.push({adr,nom:String(nom||'').trim()})}
+  return L;
+};
+/* les e-mails saisis sur la fiche du chantier (le client, et le second s'il y en a un) */
+const emailsDuChantier=ch=>emailsNommes(ch).map(x=>x.adr);
+/* le ou les e-mails des clients : ceux du chantier, sinon ceux du prospect */
+function clientsAvecEmail(ch,data){
   const p=ch&&ch.prospectId?((data&&data.prospects)||[]).find(x=>x.id===ch.prospectId):null;
-  const c=emailsDans(ch&&ch.emailClient);
-  return c.length?c:emailsDans(p&&p.emailClient);
+  const c=emailsNommes(ch);
+  return c.length?c:emailsNommes(p);
 }
+function emailsClients(ch,data){return clientsAvecEmail(ch,data).map(x=>x.adr)}
 /* l'avenant revenu signé : le fichier déposé comme tel (« signe ») ; pour un
    avenant signé avant cette distinction, le fichier du Drive qui a remplacé
    l'avenant à signer (date de signature saisie), à vérifier avant l'envoi */
@@ -4674,7 +4728,7 @@ const avenantClientDonnees=(ch,a,data)=>{
   const contrat=((ch&&ch.docs)||{}).contrat_moe;
   const e=v=>v/100;
   return {numero:a.numero||'',date:fd(a.date||today()),objet:a.objet||'',description:a.description||'',motif:a.motif||'',
-    incidenceDelai:a.incidenceDelai||'',client:ch.client||'',clientAdresse:ch.adresseClient||'',clientTel:ch.telClient||'',
+    incidenceDelai:a.incidenceDelai||'',client:nomsClients(ch),clientAdresse:ch.adresseClient||'',clientTel:ch.telClient||'',
     chantierAdresse:ch.adresse||'',chantierNom:ch.nom||'',contratDate:contrat&&contrat.date?fd(contrat.date):'',
     lignes,tvaParTaux:[...parTaux.values()].sort((p,q)=>q.taux-p.taux).map(v=>({taux:v.taux,ht:e(v.ht),tva:e(v.tva)})),
     trav:{ht:e(c.trav.ht),tva:e(c.trav.tva),ttc:e(c.trav.ttc)},
@@ -7717,7 +7771,7 @@ function mapDocumentXml(ch,data,px){
   ].join('');
   const s1=[
     titre('1. Identification du projet et des intervenants'),
-    ligne('Maître d’ouvrage',ch.client||''),
+    ligne('Maître d’ouvrage',nomsClients(ch)),
     ...(ch.adresseClient?[ligne('Adresse',ch.adresseClient)]:[]),
     ...(ch.telClient||ch.emailClient?[ligne('Téléphone / courriel',[ch.telClient,ch.emailClient].filter(Boolean).join(' / '))]:[]),
     ligne('Maître d’œuvre',CP.nom+' — '+CP.adresse+' ('+CP.rcs+' '+CP.siren+')'),
@@ -7741,7 +7795,7 @@ function mapDocumentXml(ch,data,px){
     vide(200),
     tbl([5200,5200],[tr([
       tc(5200,[par('LE MAÎTRE D’OUVRAGE (MOA)',{b:true,sz:17,c:DOC_TERRA,caps:true,sp:16,ap:80}),
-        par('Nom : '+(ch.client||''),{sz:17,ap:200}),
+        par('Nom : '+nomsClients(ch),{sz:17,ap:200}),
         par('Fait à : '+lieu,{sz:17,ap:80}),
         par('Le : '+fdDoc(m.date||today()),{sz:17,ap:200}),
         par('Signature :',{sz:17,ap:400}),
@@ -10543,7 +10597,7 @@ function ViserFacture({f,ch,art,data,lot,marche,save}){
      nom du chantier — c'est le sien */
   const ouvrirMail=()=>{
     setMail({etat:'apercu',compte:'',signature:true,sans:[],
-      destinataire:ch.emailClient,
+      destinataire:emailsDuChantier(ch).join(', '),
       sujet:'Facture visée'+(f.numero?' n° '+f.numero:'')+' — '+(art.nom||lot||''),
       corps:corpsFactureVisee(f,art,marche,ch,lot,avecPieces([]),repMail),
     });
@@ -10652,7 +10706,7 @@ function ViserFacture({f,ch,art,data,lot,marche,save}){
         "Envoi impossible — "+c}));
     }
   };
-  if(!ch.emailClient)return <div className="xs mut" style={{lineHeight:1.5}}>
+  if(!emailsDuChantier(ch).length)return <div className="xs mut" style={{lineHeight:1.5}}>
     Aucun e-mail enregistré pour {ch.client||'ce client'} — ajoutez-le dans la fiche du chantier pour pouvoir lui transmettre la facture visée.</div>;
   return <div>
     {!art.lienRib&&<div className="xs mut" style={{marginBottom:6,lineHeight:1.5}}>
@@ -10753,7 +10807,7 @@ function EnvoyerFactureAchat({f,ch,cmd,data,onEnvoyee}){
   const [mail,setMail]=useState(null);
   const expediteur=((data&&data.expediteurMail)||'').trim();
   const ouvrirMail=()=>{
-    setMail({etat:'apercu',compte:'',signature:true,destinataire:ch.emailClient,
+    setMail({etat:'apercu',compte:'',signature:true,destinataire:emailsDuChantier(ch).join(', '),
       sujet:'Facture'+(f.numero?' n° '+f.numero:'')+' — '+((cmd&&cmd.fournisseur)||'achat de matériaux'),
       corps:corpsFactureAchat(f,cmd,ch,repartitionPourMail(data,f,ch))});
     getDriveToken().then(driveCompteConnecte).then(c=>setMail(p=>p&&({...p,compte:c}))).catch(()=>{});
@@ -10784,7 +10838,7 @@ function EnvoyerFactureAchat({f,ch,cmd,data,onEnvoyee}){
         "Envoi impossible — "+c}));
     }
   };
-  if(!ch.emailClient)return <div className="xs mut" style={{lineHeight:1.5}}>
+  if(!emailsDuChantier(ch).length)return <div className="xs mut" style={{lineHeight:1.5}}>
     Aucun e-mail enregistré pour {ch.client||'ce client'} — ajoutez-le dans la fiche du chantier pour pouvoir lui transmettre la facture.</div>;
   /* l'aperçu s'ouvre par-dessus l'écran : dans la colonne des factures, il
      serait écrasé sur un téléphone et pousserait la page de côté */
@@ -11246,6 +11300,8 @@ function Chantiers({data,save,open}){
         <div className="xs mut" style={{marginTop:4,lineHeight:1.5}}>C'est elle qui figure sur les marchés de travaux : le lieu où l'on construit.</div></Fld>
       <Fld label="ADRESSE DU CLIENT"><input className="in" value={f.adresseClient||''} onChange={e=>setF({...f,adresseClient:e.target.value})} placeholder="Domicile actuel du client"/>
         <div className="xs mut" style={{marginTop:4,lineHeight:1.5}}>Son domicile, distinct du chantier — c'est là qu'il signe et qu'on lui écrit.</div></Fld>
+      <ChampsClient2 v={f} set={x=>setF(p=>({...p,...x}))}
+        prospect={f.prospectId?(data.prospects||[]).find(x=>x.id===f.prospectId):null}/>
       <Fld label="LOCALISATION (LIEN MAPS OU GPS)">
         <input className="in" placeholder="Lien Google Maps, ou 48.5123, -0.6234" value={f.lienMaps||''} onChange={e=>setF({...f,lienMaps:e.target.value})}/>
       </Fld>
@@ -11291,7 +11347,7 @@ function Chantiers({data,save,open}){
           <span className="b sm" style={{color:NAVY}}>{c.nom}{reno&&<BadgeReno/>}</span>
           <span className="pill" style={{background:'rgba(44,74,94,.09)',color:NAVY}}>{phaseLibelle(c,data)}</span>
         </div>
-        <div className="xs mut" style={{marginTop:3}}>{c.client}{c.adresse?' — '+c.adresse:''}</div>
+        <div className="xs mut" style={{marginTop:3}}>{nomsClients(c)}{c.adresse?' — '+c.adresse:''}</div>
         {dateSignature(c,data.marches)&&<div className="xs mut" style={{marginTop:3}}>Signé le {fd(dateSignature(c,data.marches))}</div>}
         {(c.surfacePlancher||c.surfaceHabitable)&&<div className="xs mut" style={{marginTop:3}}>
           {c.surfacePlancher?'SDP '+c.surfacePlancher+' m²':''}{c.surfacePlancher&&c.surfaceHabitable?' · ':''}{c.surfaceHabitable?'SHAB '+c.surfaceHabitable+' m²':''}
@@ -12041,6 +12097,8 @@ function Fiche({data,ch,save,back,reprise,ongletInitial}){
         <div className="xs mut" style={{marginTop:4,lineHeight:1.5}}>C'est elle qui figure sur les marchés de travaux : le lieu où l'on construit.</div></Fld>
       <Fld label="ADRESSE DU CLIENT"><input className="in" value={edit.adresseClient||''} onChange={e=>setEdit({...edit,adresseClient:e.target.value})} placeholder="Domicile actuel du client"/>
         <div className="xs mut" style={{marginTop:4,lineHeight:1.5}}>Son domicile, distinct du chantier — c'est là qu'il signe et qu'on lui écrit.</div></Fld>
+      <ChampsClient2 v={edit} set={x=>setEdit(p=>({...p,...x}))}
+        prospect={ch.prospectId?(data.prospects||[]).find(x=>x.id===ch.prospectId):null}/>
       <Fld label="LOCALISATION DU CHANTIER">
         <input className="in" placeholder="Lien Google Maps, ou 48.5123, -0.6234" value={edit.lienMaps||''} onChange={e=>setEdit({...edit,lienMaps:e.target.value})}/>
         <div className="xs mut" style={{marginTop:6,lineHeight:1.5}}>
@@ -12142,7 +12200,7 @@ function Fiche({data,ch,save,back,reprise,ongletInitial}){
         <div className="b" style={{color:NAVY}}>{ch.nom}{estReno(ch,data)&&<BadgeReno/>}</div>
         <button className="btn gh s" onClick={()=>setEdit(ch)}>Modifier</button>
       </div>
-      <div className="xs mut" style={{marginTop:3}}>{ch.client} — {ch.adresse}</div>
+      <div className="xs mut" style={{marginTop:3}}>{nomsClients(ch)} — {ch.adresse}</div>
       {/* le contrat initial, les avenants, le budget actualisé et l'engagé en regard */}
       <BudgetAvenants data={data} ch={ch} save={save} ms={ms} cmds={cmds}/>
       <div className="g2 xs stats3" style={{marginTop:10,paddingTop:10,borderTop:'1px solid '+RULE}}>
@@ -12182,9 +12240,13 @@ function Fiche({data,ch,save,back,reprise,ongletInitial}){
         <div className="mut" style={{marginTop:5,lineHeight:1.5}}>Collez un lien Maps, des coordonnées GPS ou un nom de lieu — puis « Enregistrer » pour activer le bouton Itinéraire.</div>
       </div>}
       <div className="row xs" style={{gap:14,marginTop:10,flexWrap:'wrap'}}>
-        {ch.telClient&&<a href={'tel:'+ch.telClient} style={{color:TERRA}}>Appeler le client</a>}
+        {ch.telClient&&<a href={'tel:'+ch.telClient} style={{color:TERRA}}>Appeler {ch.client2?ch.client||'le client':'le client'}</a>}
         {ch.telClient&&<a href={'https://wa.me/'+wa(ch.telClient)} style={{color:TERRA}}>WhatsApp</a>}
-        {ch.emailClient&&<a href={'mailto:'+ch.emailClient} style={{color:TERRA}}>Écrire au client</a>}
+        {/* le second client : son téléphone à part, et le mail part aux deux */}
+        {ch.telClient2&&<a href={'tel:'+ch.telClient2} style={{color:TERRA}}>Appeler {ch.client2||'le 2e client'}</a>}
+        {ch.telClient2&&<a href={'https://wa.me/'+wa(ch.telClient2)} style={{color:TERRA}}>WhatsApp {ch.client2?'('+ch.client2+')':'2'}</a>}
+        {emailsDuChantier(ch).length>0&&<a href={'mailto:'+emailsDuChantier(ch).join(',')} style={{color:TERRA}}>
+          {emailsDuChantier(ch).length>1?'Écrire aux clients':'Écrire au client'}</a>}
         {maps
           ?<a href={maps} target="_blank" rel="noreferrer" style={{color:TERRA}}>Itinéraire</a>
           :mapsSearch&&<a href={mapsSearch} target="_blank" rel="noreferrer" className="mut">Chercher l'adresse</a>}
@@ -13437,7 +13499,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
       decennale:a.numPolice||'', compagnie:a.assureur||'',
       decennaleFin:a.decennaleFin?fd(a.decennaleFin):'',
       decennaleAFournir:decennaleAFournir(a,f.dateSignature),
-      client:ch.client||'', clientAdresse:ch.adresseClient||'', clientTel:ch.telClient||'',
+      client:nomsClients(ch), clientAdresse:ch.adresseClient||'', clientTel:ch.telClient||'',
       chantierAdresse:ch.adresse||'', chantierNom:ch.nom||'', mapsUrl:mapsUrl(ch),
       planExeUrl:lienPiecePublic(ch,'plans_exe'),
       ht, brut, remise:r, tva:tx, tvaMontant:Math.round(ht*tx)/100, ttc:Math.round(ht*(100+tx))/100,
@@ -13774,7 +13836,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
       entreprise:(a&&a.nom)||'', adresse:(a&&a.adresse)||'', siret:(a&&a.siret)||'',
       decennale:(a&&a.numPolice)||'', compagnie:(a&&a.assureur)||'',
       decennaleFin:a&&a.decennaleFin?fd(a.decennaleFin):'',
-      client:ch.client||'', clientAdresse:ch.adresseClient||'', clientTel:ch.telClient||'',
+      client:nomsClients(ch), clientAdresse:ch.adresseClient||'', clientTel:ch.telClient||'',
       chantierAdresse:ch.adresse||'', chantierNom:ch.nom||'',
       contexte:av.contexte||'', incidenceDelai:av.incidenceDelai||'',
       lignes:av.lignes||[], montantHT, montantInitialHT, montantApresHT:montantInitialHT+montantHT,
@@ -13834,7 +13896,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
     const montant=avenantMontantHT(av);
     const a=pour==='entreprise'?data.artisans.find(x=>x.id===f.artisanId)||null:null;
     setMailAvenant({avenantId:av.id,pour,etat:'apercu',compte:'',
-      destinataire:pour==='entreprise'?(emailsDans(a&&a.email)[0]||''):ch.emailClient,
+      destinataire:pour==='entreprise'?(emailsDans(a&&a.email)[0]||''):emailsDuChantier(ch).join(', '),
       sujet:'Avenant n° '+av.numero+(f.numeroMarche?' au marché n° '+f.numeroMarche:' au marché')
         +' — '+(f.lot||'lot')+' — '+(ch.nom||''),
       corps:'Bonjour,\n\n'+(pour==='entreprise'
@@ -13856,7 +13918,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
   const ouvrirMailAvenantSigne=av=>{
     const a=data.artisans.find(x=>x.id===f.artisanId)||null;
     const montant=avenantMontantHT(av);
-    const dest=[...emailsClients(ch,data).map(adr=>({adr,qui:'Client — '+(ch.client||'')})),
+    const dest=[...clientsAvecEmail(ch,data).map(c=>({adr:c.adr,qui:'Client — '+(c.nom||ch.client||'')})),
       ...emailsDans(a&&a.email).slice(0,1).map(adr=>({adr,qui:'Entreprise — '+((a&&a.nom)||'')}))].map(d=>({...d,on:true}));
     setMailAvenant({avenantId:av.id,signe:true,etat:'apercu',compte:'',dest,fichier:avenantSigneFichier(av),
       destinataire:dest.map(d=>d.adr).join(', '),
@@ -14384,12 +14446,12 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
                 const adrArt=emailsDans(art&&art.email)[0];
                 return <div style={{marginTop:4}}>
                   <div className="row" style={{gap:8,alignItems:'center',flexWrap:'wrap'}}>
-                    {ch.emailClient&&<button className="btn gh s" onClick={()=>ouvrirMailAvenant(av)}>Envoyer au client par mail</button>}
+                    {emailsDuChantier(ch).length>0&&<button className="btn gh s" onClick={()=>ouvrirMailAvenant(av)}>Envoyer au client par mail</button>}
                     {adrArt&&<button className="btn gh s" onClick={()=>ouvrirMailAvenant(av,'entreprise')}>Envoyer à l’entreprise pour signature</button>}
                   </div>
                   {av.envoyeLe&&<div className="xs" style={{color:GREEN,marginTop:4}}>✓ envoyé au client le {fd(av.envoyeLe)}</div>}
                   {av.entrepriseEnvoi&&<div className="xs" style={{color:GREEN,marginTop:4}}>✓ envoyé à l’entreprise le {fd(av.entrepriseEnvoi.le)} ({av.entrepriseEnvoi.a})</div>}
-                  {!ch.emailClient&&<div className="xs mut" style={{marginTop:6,lineHeight:1.5}}>
+                  {!emailsDuChantier(ch).length&&<div className="xs mut" style={{marginTop:6,lineHeight:1.5}}>
                     Aucun e-mail enregistré pour {ch.client||'ce client'} — ajoutez-le dans la fiche du chantier
                     pour pouvoir lui envoyer l’avenant.</div>}
                   {!adrArt&&<div className="xs mut" style={{marginTop:6,lineHeight:1.5}}>
@@ -14414,7 +14476,7 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
                     {!mailAvenant.dest.some(d=>d.on)&&<div className="xs" style={{color:TERRA}}>Cochez au moins un destinataire.</div>}
                   </Fld>
                   :<Fld label="DESTINATAIRE"><div className="xs">{mailAvenant.destinataire}
-                    <span className="mut"> — {mailAvenant.pour==='entreprise'?'Entreprise — '+((data.artisans.find(x=>x.id===f.artisanId)||{}).nom||''):'Client — '+(ch.client||'')}</span></div></Fld>}
+                    <span className="mut"> — {mailAvenant.pour==='entreprise'?'Entreprise — '+((data.artisans.find(x=>x.id===f.artisanId)||{}).nom||''):'Client — '+nomsClients(ch)}</span></div></Fld>}
                 <Fld label="OBJET"><input className="in" value={mailAvenant.sujet} onChange={e=>setMailAvenant({...mailAvenant,sujet:e.target.value})}/></Fld>
                 <Fld label="MESSAGE"><textarea className="in" rows="7" value={mailAvenant.corps} onChange={e=>setMailAvenant({...mailAvenant,corps:e.target.value})}/></Fld>
                 {mailAvenant.signe&&<Fld label="PIÈCE JOINTE">
@@ -15643,7 +15705,7 @@ function EstimatifAchat({data,ch,cmd,onFermer,onImprime}){
     <table style={{marginBottom:14,fontSize:'9.5pt'}}><tbody><tr>
       <td style={{verticalAlign:'top',width:'50%',paddingRight:10}}>
         <div style={{fontSize:'8pt',letterSpacing:'.08em',color:'#6E7B84',fontWeight:700}}>MAÎTRE DE L’OUVRAGE</div>
-        <div style={{fontWeight:650,marginTop:2}}>{ch.client||'—'}</div>
+        <div style={{fontWeight:650,marginTop:2}}>{nomsClients(ch)||'—'}</div>
         {ch.adresseClient?<div>{ch.adresseClient}</div>:null}
       </td>
       <td style={{verticalAlign:'top',width:'50%'}}>
@@ -15736,7 +15798,7 @@ function EstimatifAchat({data,ch,cmd,onFermer,onImprime}){
         <div style={{fontSize:'8.5pt',color:'#4A5960',marginTop:3}}>
           Le maître de l’ouvrage — faire précéder la signature de la mention
           « lu et approuvé, bon pour accord ».</div>
-        <div style={{marginTop:10,fontSize:'9pt'}}>Nom : {ch.client||''}</div>
+        <div style={{marginTop:10,fontSize:'9pt'}}>Nom : {nomsClients(ch)}</div>
         <div style={{marginTop:8,fontSize:'9pt'}}>Fait à ……………………………… le ……… / ……… / ………</div>
         <div style={{height:82}}/>
       </td>
@@ -15773,7 +15835,7 @@ function EstimatifAchat({data,ch,cmd,onFermer,onImprime}){
       borderRadius:8,maxHeight:420,overflowY:'auto'}}>
       <div className="apercu-estimatif" style={{fontSize:11,lineHeight:1.5,color:INK}}>
         <div className="b" style={{color:TERRA,letterSpacing:'.04em'}}>ESTIMATIF D’ACHAT — {numero}</div>
-        <div className="xs mut" style={{marginTop:2}}>{ch.nom} · {ch.client||'client non renseigné'}</div>
+        <div className="xs mut" style={{marginTop:2}}>{ch.nom} · {nomsClients(ch)||'client non renseigné'}</div>
         <div className="xs" style={{marginTop:8}}>
           <b>{cmd.designation||'—'}</b>{cmd.lot?' · lot '+cmd.lot:''}
           {cmd.fournisseur?' · '+cmd.fournisseur:''}</div>
@@ -19303,7 +19365,7 @@ function PlanElectrique({ch,up,onFermer,data,save}){
   const CxDe=n=>cablesValides(n.plan.cables,SpDe(n)).map(c=>{const st=elecStyleCable(n.plan,c);return st.visible?{...c,couleur:st.couleur,pointille:st.pointille}:null}).filter(Boolean);
   const legendeMaison=elecLegende(niveaux.flatMap(SpDe));
   const CxMaison=niveaux.flatMap(CxDe);
-  const cartouche=[ch.client,ch.adresse,'le '+fd(today())].filter(Boolean).join(' · ');
+  const cartouche=[nomsClients(ch),ch.adresse,'le '+fd(today())].filter(Boolean).join(' · ');
   /* ce que porte chaque planche sortie : indice, statut et échelle */
   const echOk=elecEchelle(plan).ok;
   /* indice et statut : ceux du dossier (niveau principal) ; échelle et nom : ceux du niveau */
@@ -19762,7 +19824,7 @@ function EnvoyerEtudeElec({ch,d,up,data}){
   const expediteur=((data&&data.expediteurMail)||'').trim();
   const ouvrirMail=()=>{
     setMail({etat:'apercu',compte:'',
-      destinataire:ch.emailClient,
+      destinataire:emailsDuChantier(ch).join(', '),
       sujet:'Plan électrique — '+(ch.nom||'votre projet'),
       corps:'Bonjour,\n\nVous trouverez ci-joint le plan électrique de votre projet, pour étude.'
         +'\n\nConcernant la cuisine, nous suivrons les plans de cuisine que vous nous avez transmis.'
@@ -19795,7 +19857,7 @@ function EnvoyerEtudeElec({ch,d,up,data}){
   const confirmer=()=>up({docs:{...d,plan_elec:{...c,etudeConfirmeeLe:today(),confirmeIndice:(c.plan&&c.plan.indice)||''}}});
   if(!fichiers.length)return <div className="xs mut" style={{marginTop:6,lineHeight:1.5}}>
     Importez d’abord le plan électrique ci-dessus pour pouvoir le transmettre au client.</div>;
-  if(!ch.emailClient)return <div className="xs mut" style={{marginTop:6,lineHeight:1.5}}>
+  if(!emailsDuChantier(ch).length)return <div className="xs mut" style={{marginTop:6,lineHeight:1.5}}>
     Aucun e-mail enregistré pour {ch.client||'ce client'} — ajoutez-le dans la fiche du chantier pour transmettre le plan électrique.</div>;
   return <div style={{marginTop:6}}>
     {!mail&&!c.etudeLe&&<button className="xs b" style={{color:TERRA,background:'none',border:'none',padding:0}}
@@ -20094,6 +20156,7 @@ function Docs({data,ch,up,save}){
    sa fiche — client, adresse des travaux, budget travaux HT, honoraires
    du contrat initial — et ses réglages de contrat se gardent sur lui */
 const contratPourChantier=(ch,data)=>({id:'chantier:'+ch.id,chantierId:ch.id,nom:ch.nom||'',client:ch.client||'',
+  ...(String(ch.client2||'').trim()?{client2:ch.client2,afficherClient2:true,telClient2:ch.telClient2||'',emailClient2:ch.emailClient2||'',adresseClient2:ch.adresseClient2||''}:{}),
   telClient:ch.telClient||'',emailClient:ch.emailClient||'',adresseClient:ch.adresseClient||'',commune:ch.adresse||'',
   surfaceHabitable:ch.surfaceHabitable||'',coutHT:+ch.budget||0,
   margeMontant:Math.round((honoAmount(ch)-honoAvenantsHT(ch))*100)/100||'',tva:tvaRate(ch),
@@ -21016,7 +21079,7 @@ function ficheMapMiseEnPage(ch,data,o){
   els.push({t:'rect',x:FICHE_X0,y,w:larg,h:hEncart,r:2,plein:true,c:C.sable,cs:C.filet,ep:0.4});
   const xg=FICHE_X0+4, xd=FICHE_X0+larg*0.52;
   texte(xg,y+5,'MAÎTRE D’OUVRAGE',6.5,{gras:true,c:C.brun});
-  pdfCouper(ch.client||'—',9.5,true,xd-xg-6).slice(0,2).forEach((l,i)=>texte(xg,y+9.4+i*4,l,9.5,{gras:true,c:C.encre}));
+  pdfCouper(nomsClients(ch)||'—',9.5,true,xd-xg-6).slice(0,2).forEach((l,i)=>texte(xg,y+9.4+i*4,l,9.5,{gras:true,c:C.encre}));
   texte(xg,y+18.5,'ADRESSE DU TERRAIN',6.5,{gras:true,c:C.brun});
   pdfCouper(ch.adresse||'—',8.2,false,xd-xg-6).slice(0,2).forEach((l,i)=>texte(xg,y+22.6+i*3.6,l,8.2,{c:C.encre}));
   els.push({t:'trait',x1:xd-3,y1:y+4,x2:xd-3,y2:y+hEncart-4,ep:0.4,cs:C.filet});
@@ -22028,7 +22091,7 @@ function ficheLotDocumentXml(ch,data,lot,entreprise,px){
   const info=(l,v)=>tr([tc(2800,par(l,{b:true,sz:15,c:DOC_BRUN,ap:0}),{bords,fond:DOC_SABLE,mg:80,v:'top'}),
     tc(7400,par(v||'—',{sz:16,ap:0}),{bords,mg:80,v:'top'})]);
   const infos=tbl([2800,7400],[
-    info('Maître d’ouvrage',ch.client),info('Adresse du chantier',ch.adresse),
+    info('Maître d’ouvrage',nomsClients(ch)),info('Adresse du chantier',ch.adresse),
     info('Entreprise',entreprise),info('Maître d’œuvre',CP.nom+' — Claude Portier'),
     info('Mise au point technique',m.date?'du '+fdDoc(m.date)+(m.version?' — '+m.version:''):(m.version||'—')),
   ],{});
@@ -23777,7 +23840,7 @@ function MAP({data,ch,up}){
       <div className="xs b" style={{color:NAVY,marginBottom:6,letterSpacing:'.03em'}}>{titre}</div>{children}</div>;
     const etat=mapEtatRubrique(r,m,data);
     /* l'identification, fermée : le projet, le client, la date, et ce qui manque */
-    const resumeFerme=id==='1'?[ch.nom,ch.client,m.date?'MAP du '+fd(m.date):'MAP non datée',
+    const resumeFerme=id==='1'?[ch.nom,nomsClients(ch),m.date?'MAP du '+fd(m.date):'MAP non datée',
       etat.manquants.length?'À compléter : '+etat.manquants.map(x=>x.l.toLowerCase()).join(', '):''].filter(Boolean).join(' · '):null;
     return <PanneauMap key={id} r={r} etat={etat} ouvert={!!ouverts[id]} resumeFerme={resumeFerme}
       onBascule={()=>setOuverts({...ouverts,[id]:!ouverts[id]})}
@@ -23824,7 +23887,7 @@ function MAP({data,ch,up}){
     {section('1. IDENTIFICATION DU PROJET ET DES INTERVENANTS',<React.Fragment>
       <div className="xs mut" style={{marginBottom:8,lineHeight:1.5}}>
         Maître d’ouvrage, adresse du terrain et coordonnées viennent de la fiche du chantier.
-        {(ch.client||ch.adresse)&&<span><br/>{ch.client}{ch.adresse?' — '+ch.adresse:''}</span>}
+        {(ch.client||ch.adresse)&&<span><br/>{nomsClients(ch)}{ch.adresse?' — '+ch.adresse:''}</span>}
       </div>
       <div className="g2">
         <MapTxt m={m} set={set} k="numeroPC" label="N° DE PERMIS DE CONSTRUIRE"/>
@@ -24768,6 +24831,7 @@ const crGroupes=(points,ordre)=>{
 function crIntervenants(ch,data){
   const L=[];
   if(ch.client)L.push({id:uid(),nom:ch.client,qualite:'Maître d’ouvrage',presence:''});
+  if(String(ch.client2||'').trim())L.push({id:uid(),nom:ch.client2,qualite:'Maître d’ouvrage',presence:''});
   L.push({id:uid(),nom:'Claude Portier — '+CP.nom,qualite:'Maître d’œuvre',presence:''});
   const vus={};
   ((data&&data.marches)||[]).filter(m=>m.chantierId===ch.id&&m.artisanId).forEach(m=>{
@@ -24835,7 +24899,7 @@ function crDocumentXml(ch,cr,px,ordre,photos){
   const pr=cr.prochaine||{};
   const info=(l,v)=>tr([tc(2800,par(l,{b:true,sz:15,c:DOC_BRUN,ap:0}),{bords,fond:DOC_SABLE,mg:80,v:'top'}),cell(7400,txt(v||'—'))]);
   const infos=tbl([2800,7400],[
-    info('Maître d’ouvrage',ch.client),
+    info('Maître d’ouvrage',nomsClients(ch)),
     info('Adresse du chantier',ch.adresse),
     info('Maître d’œuvre',CP.nom+' — Claude Portier'),
     ...(cr.meteo?[info('Météo',cr.meteo)]:[]),
@@ -27270,7 +27334,7 @@ function RelancerClient({ch,data,manque}){
   const ouvrirMail=()=>{
     setMail({
       etat:'apercu',compte:'',
-      destinataire:ch.emailClient,
+      destinataire:emailsDuChantier(ch).join(', '),
       sujet:'Pièces en attente — '+(ch.nom||'votre projet'),
       corps:'Bonjour,\n\nPour avancer votre dossier, il me manque encore '
         +(manque.length>1?'les pièces suivantes':'la pièce suivante')+' :\n\n'
@@ -27293,7 +27357,7 @@ function RelancerClient({ch,data,manque}){
         "Envoi impossible — "+c}));
     }
   };
-  if(!ch.emailClient)return <div className="xs mut" style={{marginTop:6,lineHeight:1.5}}>
+  if(!emailsDuChantier(ch).length)return <div className="xs mut" style={{marginTop:6,lineHeight:1.5}}>
     Aucun e-mail enregistré pour {ch.client||'ce client'} — ajoutez-le dans la fiche du chantier pour pouvoir le relancer d’ici.</div>;
   return <div style={{marginTop:6}}>
     {!mail&&<button className="btn gh s" onClick={ouvrirMail}>
@@ -27581,7 +27645,7 @@ function TableauBord({data,save,open,allerA,allerVers}){
     {permis.length>0&&<div style={{marginTop:8}}><Bloc titre="PERMIS EN COURS" n={permis.length} c={permis.some(x=>x.couleur===TERRA)?TERRA:NAVY}>
       <div className="xs mut" style={{marginBottom:2,lineHeight:1.5}}>Chantiers en phase Permis, ou permis déposé et pas encore obtenu. Les dates viennent du planning du chantier.</div>
       {permis.map(({ch,droite,couleur})=>item('pc'+ch.id,()=>allerVers?allerVers({type:'chantier',id:ch.id,onglet:'planning'}):open(ch.id),
-        <span><b>{ch.nom}</b>{ch.client?<span className="mut"> · {ch.client}</span>:null}</span>,droite,couleur))}
+        <span><b>{ch.nom}</b>{ch.client?<span className="mut"> · {nomsClients(ch)}</span>:null}</span>,droite,couleur))}
     </Bloc></div>}
 
     {commandesASuivre.length>0&&<div style={{marginTop:8}}><Bloc titre="COMMANDES À SUIVRE" n={commandesASuivre.length} c={commandesASuivre.some(x=>x.couleur===TERRA)?TERRA:AMBER} onTitre={()=>allerA('cmd')}>
@@ -28139,6 +28203,9 @@ function Prospects({data,save,cible}){
     const id=uid();
     const ch={id,nom:p.nom,client:p.client||'',telClient:p.telClient||'',emailClient:p.emailClient||'',
       adresse:p.commune||'',adresseClient:p.adresseClient||'',
+      /* le 2e acheteur devient le second client du chantier */
+      ...(String(p.client2||'').trim()?{client2:p.client2,telClient2:p.telClient2||'',emailClient2:p.emailClient2||'',
+        adresseClient2:p.adresseClient2||''}:{}),
       surfaceHabitable:p.surfaceHabitable||'',surfacePlancher:'',
       budgetClientTTC:prospectPrixTTC(p,data.majorationsCorps)||'',budget:prospectCoutHT(p,data.majorationsCorps)||'',
       honorairesPct:'',honorairesMontant:prospectMargeHT(p,data.majorationsCorps)||'',
