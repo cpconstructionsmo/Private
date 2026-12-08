@@ -128,6 +128,15 @@ reprise sur PC. Adresse : `https://cpconstructionsmo.github.io/Private/releve/`.
   dessin (avancé) » (`releve:outilsDessin`) les rend ; les anciennes visites
   restent lisibles. Les tests qui visent ces outils les allument par le faux
   serveur (`etat.simple = true` les laisse cachés).
+  **Métrés** (`releve/metres.js`) : sous les surfaces, « Métrés détaillés » donne, pièce
+  par pièce et en total, le sol, les murs nets, le plafond, les plinthes et le
+  volume. Un plan analysé par le moteur (scan, plan créé) donne ses propres
+  chiffres ; un plan lu sur photo les reçoit avec les mêmes règles que le
+  moteur (murs = tour × hauteur − portes, fenêtres et passages ; plinthes =
+  tour − portes ; volume = sol × hauteur), vérifiées contre le moteur
+  (`releve_metres_moteur_navigateur.js`, `t_releve_metres.js`). La hauteur sous
+  plafond se règle dans « Vérifier les pièces » (2,50 m d'office, 1,80 à 6 m).
+  Un mur commun compte dans ses deux pièces. Estimation à confirmer au mètre.
   Test : `releve_express_navigateur.js`. Même règle d'adresse dans le dossier
   client (page « Le terrain », `t_releve_dossier.js`) : l'adresse du terrain
   saisie l'emporte quand « même adresse » n'est pas cochée (cochée d'office en

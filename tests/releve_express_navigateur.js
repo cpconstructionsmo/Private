@@ -74,11 +74,26 @@ let b;
   await p.tap('[data-supprimer-piece] >> nth=2');
   await p.waitForFunction(()=>document.querySelectorAll('[data-piece-plan]').length===2);
   chk(await p.locator('[data-piece-nom]').evaluateAll(l=>l.map(i=>i.value).join()==='Cuisine,Salon'),'« Supprimer cette pièce » retire le cellier (confirmation acceptée), les deux autres restent');
+  /* la hauteur sous plafond : 2,60 m pour toutes les pièces */
+  chk(await p.inputValue('[data-hauteur-plan]')==='2.5','hauteur sous plafond proposée : 2,50 m');
+  await p.fill('[data-hauteur-plan]','2.6');await p.keyboard.press('Tab');
+  await p.waitForFunction(()=>document.querySelector('[data-hauteur-plan]').value==='2.6');
   await p.tap('#toutEstBon');await p.waitForSelector('#expressPlan');
   chk(await p.locator('#expressPlan').getAttribute('data-fait')==='true','« Tout est bon » ramène à l’express : Plan ✓');
   chk(await p.locator('[data-piece-express]').count()===2&&/Cuisine/.test(await p.textContent('#resultatExpress'))&&/Salon/.test(await p.textContent('#resultatExpress'))&&/22,9 m²/.test(await p.textContent('#resultatExpress')),'le résultat liste les deux pièces corrigées (Cuisine 22,9 m², Salon)');
   const total=await p.textContent('#totalExpress');
   chk(/m²/.test(total),'le total des surfaces s’affiche : '+total.trim());
+
+  /* les métrés : sol, murs nets, plafond, plinthes, volume, avec la hauteur choisie */
+  await p.evaluate(()=>{document.querySelector('#metresExpress').open=true});
+  const metre=async(piece,k)=>parseFloat((await p.textContent('[data-metre-piece="'+piece+'"] [data-metre="'+k+'"]')).replace(/\s/g,'').replace(',','.'));
+  await p.locator('#metresExpress').screenshot({path:SORTIE+'/releve_metres.png'});
+  chk(/2,6 m/.test(await p.textContent('#metresExpress')),'les métrés annoncent la hauteur sous plafond : 2,6 m');
+  const cs=await metre('Cuisine','sol'),cm=await metre('Cuisine','murs'),cv=await metre('Cuisine','volume'),cp=await metre('Cuisine','plafond'),cl=await metre('Cuisine','plinthes');
+  chk(Math.abs(cs-22.9)<0.011&&Math.abs(cp-22.9)<0.011,'Cuisine : sol et plafond 22,9 m²');
+  chk(Math.abs(cv-22.9*2.6)<0.02,'Cuisine : volume = 22,9 × 2,6 = 59,54 m³ (trouvé '+cv+')');
+  chk(Math.abs(cm-2*(5+4.58)*2.6)<0.02&&Math.abs(cl-2*(5+4.58))<0.02,'Cuisine : murs = tour 19,16 m × 2,6 = 49,82 m², plinthes 19,16 ml (sans porte ni fenêtre)');
+  chk(/Total/.test(await p.textContent('#metresExpress'))&&await p.locator('#metresExpress [data-metre="murs"]').count()===3,'une ligne par pièce et un total');
 
   /* 3. Scan : l'étape Scan s'ouvre avec « Autres outils » */
   await p.tap('#expressScan');await p.waitForSelector('#outilsAvances');
