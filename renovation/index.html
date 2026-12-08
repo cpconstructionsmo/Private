@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>CP RENOVATION — Préchiffrage</title>
+<style>
+:root{--bleu:#1f3a5f;--acc:#c8501e;--gris:#f3f4f6;--bord:#d5d9df;--ok:#1d7a46;--warn:#b45309}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.4 system-ui,-apple-system,Segoe UI,sans-serif;color:#1b1f24;background:#fff;padding-bottom:84px}
+header{background:var(--bleu);color:#fff;padding:10px 14px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+header b{font-size:18px}header small{opacity:.75}
+main{max-width:1000px;margin:0 auto;padding:14px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#fff;border-top:1px solid var(--bord);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;border:0;background:none;padding:10px 2px;font-size:13px;color:#555}
+nav button b{display:block;font-size:20px}
+nav button.on{color:var(--acc);font-weight:700}
+h2{margin:6px 0 12px;color:var(--bleu)}
+.carte{border:1px solid var(--bord);border-radius:12px;padding:12px;margin:0 0 12px;background:#fff}
+.grille{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+label{display:block;font-size:13px;color:#555}
+input,select,textarea{width:100%;padding:11px;font-size:16px;border:1px solid var(--bord);border-radius:8px;background:#fff}
+button.b{padding:12px 16px;font-size:16px;border:0;border-radius:10px;background:var(--acc);color:#fff;font-weight:600;cursor:pointer}
+button.b.s{background:var(--gris);color:#1b1f24;border:1px solid var(--bord)}
+button.b.p{padding:7px 10px;font-size:14px}
+.rang{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.tag{display:inline-block;padding:2px 8px;border-radius:99px;font-size:12px;background:#fde8d8;color:var(--warn)}
+.tag.v{background:#dcf3e5;color:var(--ok)}
+.muted{color:#6b7280;font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:6px 4px;border-bottom:1px solid var(--bord);text-align:left;vertical-align:middle}
+td.n,th.n{text-align:right;white-space:nowrap}
+td input{padding:6px;font-size:14px;width:84px;text-align:right}
+.tot{font-size:18px;font-weight:700}
+.alerte{color:var(--warn);font-size:13px}
+.q{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-bottom:1px dashed var(--bord)}
+.q input[type=checkbox]{width:26px;height:26px}.q select,.q input[type=number]{width:150px}
+#dlg{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:flex-end;justify-content:center;z-index:9}
+#dlg .f{background:#fff;width:100%;max-width:700px;max-height:80vh;overflow:auto;border-radius:16px 16px 0 0;padding:14px}
+.res{padding:10px;border-bottom:1px solid var(--bord);cursor:pointer}.res:hover{background:var(--gris)}
+.imp{display:none}
+@media print{header small,nav,.noprint,button{display:none!important}body{padding:0}.imp{display:block}.carte{break-inside:avoid}}
+</style>
+</head>
+<body>
+<header><b>CP RENOVATION</b><small id="ver">V0.9 · préchiffrage rénovation</small></header>
+<main id="vue"></main>
+<nav id="nav"></nav>
+<div id="dlg"><div class="f" id="dlgc"></div></div>
+
+<script src="moteur.js"></script>
+<script src="compositions.js"></script>
+<script>
+'use strict';
+const { mesurer, genererLignes, totaux, lireTarifCSV, chercher } = Moteur;
+const COMPOS = Compositions.COMPOSITIONS;
+const CLE = 'cpRenovation:dossier', CLE_TARIF = 'cpRenovation:tarif'; // le tarif reste sur l'appareil, jamais dans le dépôt
+const vide = () => ({ client: { nom: '', adresse: '', tel: '', email: '', rdv: new Date().toISOString().slice(0, 10), notes: '' },
+  tva: 10, pieces: [], travaux: {}, liens: {}, surcharges: {}, reserves: '' });
+let D = JSON.parse(localStorage.getItem(CLE) || 'null') || vide();
+let TARIF = JSON.parse(localStorage.getItem(CLE_TARIF) || '{}');
+let ecran = 'client', pieceSel = null;
+const sauve = () => localStorage.setItem(CLE, JSON.stringify(D));
+const e = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const eur = (x) => (x == null ? '—' : x.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €');
+const nb = (x) => x.toLocaleString('fr-FR', { maximumFractionDigits: 2 });
+const uid = () => 'p' + Date.now().toString(36) + Math.floor(Math.random() * 1e3);
+
+// Toutes les lignes du budget, avec les corrections de l'utilisateur par-dessus le calcul.
+function toutesLesLignes() {
+  const out = [];
+  D.pieces.forEach((p) => {
+    const tr = D.travaux[p.id] || {};
+    COMPOS.forEach((c) => {
+      if (!tr[c.id]) return;
+      genererLignes(p, c, tr[c.id].reponses || {}, TARIF, D.liens).forEach((l) => {
+        const s = D.surcharges[l.id] || {};
+        if (s.qte != null) l.qte = s.qte;
+        if (s.pu != null) { l.pu = s.pu; l.alertes = l.alertes.filter((a) => !/Prix|prix/.test(a)); }
+        if (s.tva != null) l.tva = s.tva;
+        l.compoNom = c.nom; l.pieceNom = p.nom; l.cleLien = c.id + ':' + l.ligneModele;
+        out.push(l);
+      });
+    });
+  });
+  return out;
+}
+
+// ── Écrans ──
+const ECRANS = [['client', '👤', 'Client'], ['pieces', '📐', 'Pièces'], ['travaux', '🛠', 'Travaux'], ['tarif', '📚', 'Tarifs'], ['budget', '💶', 'Budget']];
+function nav() {
+  document.getElementById('nav').innerHTML = ECRANS.map(([k, i, t]) => `<button class="${k === ecran ? 'on' : ''}" onclick="aller('${k}')"><b>${i}</b>${t}</button>`).join('');
+}
+function aller(k) { ecran = k; rendre(); window.scrollTo(0, 0); }
+function rendre() {
+  nav();
+  const v = document.getElementById('vue');
+  v.innerHTML = { client: vClient, pieces: vPieces, travaux: vTravaux, tarif: vTarif, budget: vBudget }[ecran]();
+}
+
+function vClient() {
+  const c = D.client, f = (k, t, ty) => `<div><label>${t}<input type="${ty || 'text'}" value="${e(c[k])}" onchange="D.client.${k}=this.value;sauve()"></label></div>`;
+  return `<h2>Fiche client</h2><div class="carte"><div class="grille">${f('nom', 'Nom')}${f('tel', 'Téléphone', 'tel')}${f('email', 'Email', 'email')}${f('rdv', 'Date du rendez-vous', 'date')}</div>
+  <p>${f('adresse', 'Adresse du chantier')}</p>
+  <label>Notes générales<textarea rows="3" onchange="D.client.notes=this.value;sauve()">${e(c.notes)}</textarea></label></div>
+  <div class="rang"><button class="b" onclick="aller('pieces')">Suite : les pièces →</button></div>`;
+}
+
+function vPieces() {
+  const cartes = D.pieces.map((p) => {
+    const m = mesurer(p);
+    const champ = (k, t) => `<div><label>${t}<input inputmode="decimal" value="${e(p[k] == null ? '' : p[k])}" onchange="majPiece('${p.id}','${k}',this.value)"></label></div>`;
+    const ouv = (p.ouvertures || []).map((o, i) => `<div class="rang"><span>${o.type === 'porte' ? '🚪 Porte' : '🪟 Fenêtre'} ${o.nb || 1} × ${nb(o.largeur)}×${nb(o.hauteur)} m</span><button class="b s p" onclick="retirerOuv('${p.id}',${i})">Retirer</button></div>`).join('');
+    const corr = p.corr || {};
+    return `<div class="carte"><div class="rang" style="justify-content:space-between"><input style="max-width:60%;font-weight:700" value="${e(p.nom)}" onchange="majPiece('${p.id}','nom',this.value)"><button class="b s p" onclick="suppPiece('${p.id}')">Supprimer</button></div>
+    <div class="grille" style="margin-top:8px">${champ('longueur', 'Longueur (m)')}${champ('largeur', 'Largeur (m)')}${champ('hauteur', 'Hauteur (m)')}</div>
+    <p>${ouv}<span class="rang"><button class="b s p" onclick="ajoutOuv('${p.id}','porte')">＋ Porte</button><button class="b s p" onclick="ajoutOuv('${p.id}','fenetre')">＋ Fenêtre</button></span></p>
+    <div class="muted">Sol <b>${nb(m.sol)} m²</b> · périmètre <b>${nb(m.perimetre)} m</b> · murs bruts <b>${nb(m.mursBruts)} m²</b> · murs nets <b>${nb(m.mursNets)} m²</b> · plinthes <b>${nb(m.plinthes)} ml</b></div>
+    ${m.alertes.map((a) => `<div class="alerte">⚠ ${e(a)}</div>`).join('')}
+    <details><summary class="muted">Corriger à la main (surfaces)</summary><div class="grille">
+      <div><label>Sol (m²)<input inputmode="decimal" placeholder="${nb(m.sol)}" value="${e(corr.sol == null ? '' : corr.sol)}" onchange="majCorr('${p.id}','sol',this.value)"></label></div>
+      <div><label>Murs nets (m²)<input inputmode="decimal" placeholder="${nb(m.mursNets)}" value="${e(corr.mursNets == null ? '' : corr.mursNets)}" onchange="majCorr('${p.id}','mursNets',this.value)"></label></div></div>
+      <div class="muted">Pièce en L ou irrégulière : ajoutez-la en plusieurs pièces rectangulaires, ou corrigez la surface ici.</div></details></div>`;
+  }).join('');
+  return `<h2>Pièces</h2>${cartes || '<p class="muted">Aucune pièce. Ajoutez la première.</p>'}
+  <div class="rang"><button class="b" onclick="ajoutPiece()">＋ Ajouter une pièce</button>${D.pieces.length ? `<button class="b s" onclick="aller('travaux')">Suite : les travaux →</button>` : ''}</div>`;
+}
+function ajoutPiece() { D.pieces.push({ id: uid(), nom: 'Pièce ' + (D.pieces.length + 1), longueur: '', largeur: '', hauteur: 2.5, ouvertures: [] }); sauve(); rendre(); }
+function suppPiece(id) { if (!confirm('Supprimer cette pièce et ses travaux ?')) return; D.pieces = D.pieces.filter((p) => p.id !== id); delete D.travaux[id]; sauve(); rendre(); }
+function majPiece(id, k, v) { const p = D.pieces.find((x) => x.id === id); p[k] = k === 'nom' ? v : v.replace(',', '.'); sauve(); rendre(); }
+function majCorr(id, k, v) { const p = D.pieces.find((x) => x.id === id); p.corr = p.corr || {}; if (v === '') delete p.corr[k]; else p.corr[k] = v.replace(',', '.'); sauve(); rendre(); }
+function ajoutOuv(id, type) {
+  const p = D.pieces.find((x) => x.id === id);
+  const l = parseFloat((prompt('Largeur (m)', type === 'porte' ? '0.9' : '1.2') || '').replace(',', '.')); if (!l) return;
+  const h = parseFloat((prompt('Hauteur (m)', type === 'porte' ? '2.04' : '1.2') || '').replace(',', '.')); if (!h) return;
+  const n = parseInt(prompt('Nombre', '1') || '1', 10) || 1;
+  (p.ouvertures = p.ouvertures || []).push({ type, largeur: l, hauteur: h, nb: n }); sauve(); rendre();
+}
+function retirerOuv(id, i) { D.pieces.find((x) => x.id === id).ouvertures.splice(i, 1); sauve(); rendre(); }
+
+function vTravaux() {
+  if (!D.pieces.length) return `<h2>Travaux</h2><p class="muted">Ajoutez d'abord une pièce.</p><button class="b" onclick="aller('pieces')">Aller aux pièces</button>`;
+  if (!D.pieces.find((p) => p.id === pieceSel)) pieceSel = D.pieces[0].id;
+  const p = D.pieces.find((x) => x.id === pieceSel), tr = D.travaux[p.id] || {};
+  const onglets = `<div class="rang noprint" style="margin-bottom:10px">${D.pieces.map((x) => `<button class="b p ${x.id === pieceSel ? '' : 's'}" onclick="pieceSel='${x.id}';rendre()">${e(x.nom)}</button>`).join('')}</div>`;
+  const cartes = COMPOS.map((c) => {
+    const actif = !!tr[c.id], rep = actif ? tr[c.id].reponses || {} : {};
+    const qs = actif ? c.questions.map((q) => {
+      const val = rep[q.id] === undefined ? q.defaut : rep[q.id];
+      const ctrl = q.type === 'oui_non' ? `<input type="checkbox" ${val ? 'checked' : ''} onchange="repondre('${p.id}','${c.id}','${q.id}',this.checked)">`
+        : q.type === 'choix' ? `<select onchange="repondre('${p.id}','${c.id}','${q.id}',this.value)">${q.options.map((o) => `<option ${o === val ? 'selected' : ''}>${e(o)}</option>`).join('')}</select>`
+        : `<input type="number" step="any" min="0" value="${e(val)}" onchange="repondre('${p.id}','${c.id}','${q.id}',parseFloat(this.value)||0)">`;
+      return `<div class="q"><span>${e(q.label)}</span>${ctrl}</div>`;
+    }).join('') : '';
+    return `<div class="carte"><div class="rang" style="justify-content:space-between"><b>${e(c.nom)}</b><button class="b p ${actif ? 's' : ''}" onclick="basculeCompo('${p.id}','${c.id}')">${actif ? 'Retirer' : 'Ajouter'}</button></div>${qs}</div>`;
+  }).join('');
+  return `<h2>Travaux</h2>${onglets}${cartes}<button class="b" onclick="aller('budget')">Voir le budget →</button>`;
+}
+function basculeCompo(pid, cid) { D.travaux[pid] = D.travaux[pid] || {}; if (D.travaux[pid][cid]) delete D.travaux[pid][cid]; else D.travaux[pid][cid] = { reponses: {} }; sauve(); rendre(); }
+function repondre(pid, cid, qid, v) { D.travaux[pid][cid].reponses[qid] = v; sauve(); rendre(); }
+
+function vTarif() {
+  const n = Object.keys(TARIF).length, sp = Object.values(TARIF).filter((a) => a.pu == null).length;
+  return `<h2>Catalogue tarifaire</h2><div class="carte"><p><b>${n}</b> articles chargés sur cet appareil${sp ? ` · <span class="tag">${sp} sans prix numérique</span>` : ''}.</p>
+  <p class="muted">Importez la grille (CSV ou tableur copié) : colonnes <b>Code ; Désignation ; Unité ; PU HT</b>. Les prix sont HT et restent sur cet appareil : ils ne sont jamais publiés. Pour un code en double, la première ligne est gardée. Aucun prix n'est inventé : sans article lié, une ligne reste « à confirmer ».</p>
+  <div class="rang"><input type="file" accept=".csv,.txt,.tsv" id="fcsv" style="max-width:260px"><button class="b" onclick="importTarif()">Importer</button>${n ? '<button class="b s" onclick="viderTarif()">Vider</button>' : ''}</div>
+  <p class="muted">Depuis Excel : enregistrer au format « CSV (séparateur point-virgule) ».</p></div>
+  <div class="carte"><label>Chercher dans le catalogue<input placeholder="code ou désignation…" oninput="rechTarif(this.value)"></label><div id="rt"></div></div>`;
+}
+function importTarif() {
+  const f = document.getElementById('fcsv').files[0]; if (!f) return alert('Choisissez un fichier.');
+  const r = new FileReader();
+  r.onload = () => { const { tarif, ignorees } = lireTarifCSV(r.result); TARIF = tarif; localStorage.setItem(CLE_TARIF, JSON.stringify(TARIF)); alert(Object.keys(tarif).length + ' articles importés' + (ignorees ? ' · ' + ignorees + ' lignes ignorées' : '') + '.'); rendre(); };
+  r.readAsText(f, 'utf-8');
+}
+function viderTarif() { if (confirm('Vider le catalogue de cet appareil ?')) { TARIF = {}; localStorage.removeItem(CLE_TARIF); rendre(); } }
+function rechTarif(q) { document.getElementById('rt').innerHTML = chercher(TARIF, q, 30).map((a) => `<div class="res"><b>${e(a.code)}</b> ${e(a.designation)}<div class="muted">${e(a.unite)} · ${a.pu == null ? 'sans prix' : eur(a.pu) + ' HT'}</div></div>`).join(''); }
+
+function vBudget() {
+  const L = toutesLesLignes();
+  if (!L.length) return `<h2>Budget</h2><p class="muted">Aucun travail sélectionné.</p><button class="b" onclick="aller('travaux')">Choisir les travaux</button>`;
+  const T = totaux(L, D.tva);
+  const parPiece = D.pieces.map((p) => {
+    const ls = L.filter((l) => l.pieceId === p.id); if (!ls.length) return '';
+    const rows = ls.map((l) => {
+      const alerte = l.alertes.length ? `<div class="alerte">⚠ ${e(l.alertes.join(' '))}</div>` : '';
+      const lier = !l.code ? `<button class="b s p noprint" onclick="lier('${l.cleLien}')">Lier un article</button>` : `<span class="muted">${e(l.code)}</span>`;
+      return `<tr><td>${e(l.designation)} ${lier}${alerte}<div class="muted">${e(l.compoNom)}</div></td>
+      <td class="n"><input inputmode="decimal" value="${l.qte}" onchange="surcharge('${l.id}','qte',this.value)"> ${e(l.unite)}</td>
+      <td class="n"><input inputmode="decimal" value="${l.pu == null ? '' : l.pu}" placeholder="à confirmer" onchange="surcharge('${l.id}','pu',this.value)"></td>
+      <td class="n">${l.pu == null ? '<span class="tag">à confirmer</span>' : eur(Moteur.arrondi(l.qte * l.pu))}</td></tr>`;
+    }).join('');
+    return `<div class="carte"><b>${e(p.nom)}</b> <span class="muted">· ${eur(T.parPiece[p.id] || 0)} HT</span><table><tr><th>Poste</th><th class="n">Qté</th><th class="n">PU HT</th><th class="n">Total HT</th></tr>${rows}</table></div>`;
+  }).join('');
+  const lots = Object.keys(T.parLot).map((k) => `<tr><td>${e(k)}</td><td class="n">${eur(T.parLot[k])}</td></tr>`).join('');
+  const tva = T.detailTva.map((d) => `<tr><td>TVA ${nb(d.taux)} % sur ${eur(d.baseHT)}</td><td class="n">${eur(d.tva)}</td></tr>`).join('');
+  return `<h2>Budget prévisionnel</h2>
+  <div class="imp"><h2>${e(D.client.nom)} — ${e(D.client.adresse)}</h2><p>Rendez-vous du ${e(D.client.rdv)}</p></div>
+  ${parPiece}
+  <div class="carte"><b>Total par lot</b><table>${lots}</table></div>
+  <div class="carte"><div class="rang noprint"><label style="max-width:200px">TVA appliquée (%)<select onchange="D.tva=+this.value;sauve();rendre()">${[5.5, 10, 20].map((t) => `<option ${t === D.tva ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>
+  <table><tr><td>Total HT</td><td class="n tot">${eur(T.ht)}</td></tr>${tva}<tr><td><b>Total TTC</b></td><td class="n tot">${eur(T.ttc)}</td></tr></table>
+  ${T.aConfirmer ? `<p class="alerte">⚠ ${T.aConfirmer} poste(s) à confirmer ne sont pas dans ce total.</p>` : ''}
+  <p class="muted">Budget prévisionnel indicatif. Quantités à vérifier sur place ; aucune marge appliquée.</p>
+  <label>Réserves et exclusions<textarea rows="3" onchange="D.reserves=this.value;sauve()">${e(D.reserves)}</textarea></label></div>
+  <div class="rang noprint"><button class="b" onclick="print()">🖨 Imprimer / PDF</button><button class="b s" onclick="exporter()">⬇ Exporter le dossier</button><button class="b s" onclick="document.getElementById('fimp').click()">⬆ Importer un dossier</button><button class="b s" onclick="nouveau()">Nouveau dossier</button><input id="fimp" class="imp" type="file" accept=".json" onchange="importer(this.files[0])"></div>`;
+}
+function surcharge(id, k, v) { D.surcharges[id] = D.surcharges[id] || {}; const n = parseFloat(String(v).replace(',', '.')); if (v === '' || isNaN(n)) delete D.surcharges[id][k]; else D.surcharges[id][k] = n; sauve(); rendre(); }
+function lier(cle) {
+  const d = document.getElementById('dlg'), c = document.getElementById('dlgc'); d.style.display = 'flex';
+  c.innerHTML = `<div class="rang" style="justify-content:space-between"><b>Choisir l'article du catalogue</b><button class="b s p" onclick="fermer()">Fermer</button></div>
+  <input id="rl" placeholder="Rechercher…" style="margin:8px 0" oninput="rechLien(this.value,'${cle}')"><div id="rr">${Object.keys(TARIF).length ? '' : '<p class="muted">Catalogue vide : importez d\'abord la grille (onglet Tarifs).</p>'}</div>`;
+  document.getElementById('rl').focus();
+}
+function rechLien(q, cle) { document.getElementById('rr').innerHTML = chercher(TARIF, q, 30).map((a) => `<div class="res" onclick="choisir('${cle}','${e(a.code).replace(/'/g, '&#39;')}')"><b>${e(a.code)}</b> ${e(a.designation)}<div class="muted">${e(a.unite)} · ${a.pu == null ? 'sans prix' : eur(a.pu) + ' HT'}</div></div>`).join(''); }
+function choisir(cle, code) { D.liens[cle] = code; sauve(); fermer(); rendre(); }
+function fermer() { document.getElementById('dlg').style.display = 'none'; }
+
+function exporter() {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(D, null, 1)], { type: 'application/json' }));
+  a.download = 'dossier-' + ((D.client.nom || 'client').replace(/\W+/g, '_')) + '.json'; a.click();
+}
+function importer(f) { if (!f) return; const r = new FileReader(); r.onload = () => { try { const x = JSON.parse(r.result); if (!x.pieces) throw 0; D = Object.assign(vide(), x); sauve(); rendre(); } catch (_) { alert('Fichier illisible : rien n\'a été changé.'); } }; r.readAsText(f); }
+function nouveau() { if (confirm('Démarrer un nouveau dossier ? Pensez à exporter celui-ci avant.')) { D = vide(); pieceSel = null; sauve(); aller('client'); } }
+rendre();
+</script>
+</body>
+</html>
