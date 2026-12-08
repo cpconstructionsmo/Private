@@ -21,6 +21,7 @@ import * as A from './assistant.js';
 import * as DR from './dessin.js';
 import * as AN from './annotations.js';
 import * as T from './terrain.js';
+import * as MT from './metres.js';
 import * as PM from './permis.js';
 import * as CQ from './croquis.js';
 import { ouvrirVisionneuse, zoomer as zoomerToile, cadrer as cadrerZoom } from './zoom.js';
@@ -1503,8 +1504,14 @@ function etapeVerifierPieces(v, avant) {
   const fin = () => { if (S.express === v.id) return versExpress(); const ETP = M.etapesDe(v); allerEtape(Math.max(0, ETP.findIndex(x => x.id === 'budget'))); };
   const champNb = (p, cle, lib) => h('label', { class: 'mut petit', style: 'flex:1 1 90px' }, lib, h('input', { class: 'in', type: 'number', inputmode: 'decimal', step: '0.01', min: '0.3', value: String(DRnb(p[cle]) ?? ''), 'data-piece-champ': p.id + '|' + cle, style: 'margin-top:2px', 'aria-label': lib + ' de ' + p.nom,
     onchange: e => { const x = DRnb(e.target.value); if (!(x >= 0.3 && x <= 50)) { S.message = { type: 'att', texte: lib + ' : entre 0,30 m et 50 m.' }; return redessiner(); } maj(p.id, q => { q[cle] = Math.round(x * 100) / 100; }); } }));
+  const hauteurPlan = DRnb(avant.hauteur) >= 1.8 && DRnb(avant.hauteur) <= 6 ? DRnb(avant.hauteur) : 2.5;
+  const majHauteur = async x => { await changer(w => { const d = JSON.parse(JSON.stringify(M.valeur(w, 'dessin') || {})); d.hauteur = Math.round(x * 100) / 100; return M.modifier(w, 'dessin', d); }); redessiner(); };
   return [h('h2', {}, '2. Vérifier les pièces'), h('p', { class: 'mut' }, 'Voici ce qui a été lu sur la photo. Corrigez seulement ce qui est faux.'),
     S.message && h('div', { class: 'message ' + S.message.type }, S.message.texte),
+    // la hauteur sous plafond sert aux surfaces de murs, de plafond et au volume (une pièce peut avoir la sienne dans l'éditeur, si les outils de dessin sont allumés)
+    h('label', { class: 'mut petit', style: 'display:block;margin:0 0 8px' }, 'Hauteur sous plafond (m), pour les murs et le volume',
+      h('input', { class: 'in', type: 'number', inputmode: 'decimal', step: '0.01', min: '1.8', max: '6', value: String(hauteurPlan), 'data-hauteur-plan': '1', style: 'margin-top:2px;max-width:140px', 'aria-label': 'Hauteur sous plafond en mètres',
+        onchange: e => { const x = DRnb(e.target.value); if (!(x >= 1.8 && x <= 6)) { S.message = { type: 'att', texte: 'Hauteur sous plafond : entre 1,80 m et 6 m.' }; return redessiner(); } majHauteur(x); } })),
     h('div', { class: 'piecesPlan' }, avant.pieces.map(p => h('div', { class: 'piecePlan carte', 'data-piece-plan': p.id, style: 'display:block' },
       h('div', { class: 'rang', style: 'justify-content:space-between;align-items:baseline;gap:8px' },
         h('input', { class: 'in', type: 'text', value: p.nom || '', 'data-piece-nom': p.id, 'aria-label': 'Nom de la pièce', style: 'flex:1 1 auto;font-weight:700',
@@ -3523,6 +3530,29 @@ function ecranAssistant() {
 }
 
 
+/* les métrés de la visite (sol, murs nets, plafond, plinthes, volume, pièce par pièce) : ceux du moteur pour un plan analysé,
+   sinon calculés avec les mêmes règles sur le dessin des pièces (releve/metres.js) ; une liste vide si rien n'est dessiné */
+function metresDeLaVisite(v) {
+  const plan = M.valeur(v, 'plan');
+  if (plan && plan.resume && Array.isArray(plan.resume.detail) && plan.resume.detail.length) return MT.metresDepuisDetail(plan.resume.detail);
+  const d = dessinGardeDe(v, 'dessin'); if (!d) return [];
+  try { return MT.metresDepuisReleve(DR.releveDepuisDessin(d.pieces, { hauteur: d.hauteur, etages: d.etages, ouvertures: d.ouvertures, symboles: d.symboles, toiture: d.toiture }).donnees); } catch (e) { return []; }
+}
+function blocMetres(v) {
+  const L = metresDeLaVisite(v); if (!L.length) return null;
+  const T = MT.totauxMetres(L), fr = n => String(Math.round(n * 100) / 100).replace('.', ',');
+  const hauteurs = [...new Set(L.map(m => m.hauteur))], hauteurTxt = hauteurs.length === 1 ? fr(hauteurs[0]) + ' m' : 'variable (' + hauteurs.map(x => fr(x)).join(' à ') + ' m)';
+  const cel = (m, k) => h('td', { 'data-metre': k, style: 'text-align:right;padding:4px 3px;white-space:nowrap' }, fr(m[k]));   // l'unité est dans l'en-tête : le tableau tient sur un iPhone
+  return h('details', { class: 'metresExpress', id: 'metresExpress', style: 'margin-top:10px' },
+    h('summary', { style: 'cursor:pointer;font-weight:600' }, 'Métrés détaillés : murs, plafond, plinthes, volume'),
+    h('p', { class: 'mut petit', style: 'margin:6px 0' }, 'Hauteur sous plafond : ' + hauteurTxt + '.'),
+    h('div', { style: 'overflow-x:auto' }, h('table', { style: 'border-collapse:collapse;width:100%;font-size:13px' },
+      h('thead', {}, h('tr', {}, ['Pièce', 'Sol m²', 'Murs m²', 'Plafond m²', 'Plinthes ml', 'Volume m³'].map((t, i) => h('th', { style: 'text-align:' + (i ? 'right' : 'left') + ';padding:4px 3px;border-bottom:1px solid #ccc;font-weight:600;line-height:1.2' }, t)))),
+      h('tbody', {}, L.map(m => h('tr', { 'data-metre-piece': m.nom }, h('td', { style: 'padding:4px 3px' }, m.nom), cel(m, 'sol'), cel(m, 'murs'), cel(m, 'plafond'), cel(m, 'plinthes'), cel(m, 'volume')))),
+      h('tfoot', {}, h('tr', { style: 'font-weight:700;border-top:1px solid #ccc' }, h('td', { style: 'padding:4px 3px' }, 'Total'), cel(T, 'sol'), cel(T, 'murs'), cel(T, 'plafond'), cel(T, 'plinthes'), cel(T, 'volume'))))),
+    h('p', { class: 'mut petit', style: 'margin:6px 0 0' }, 'Murs nets : le tour de chaque pièce × la hauteur, moins portes, fenêtres et passages ; un mur commun compte dans ses deux pièces. Plinthes : le tour, moins les portes. Estimation à confirmer au mètre.'));
+}
+
 /* ---------- « ⚡ Visite express » : l'essentiel d'un premier rendez-vous, en quatre gros boutons ----------
    Rien de nouveau dessous : chaque bouton ouvre l'outil qui existe déjà (assistant de note, lecture du plan en photo,
    scan OpenPlan 3D, étude du terrain), puis on revient ici. Le résultat (pièces, surfaces, budget par pièce, dossier
@@ -3588,7 +3618,7 @@ function ecranExpress() {
         pieces.length
           ? [h('div', { class: 'piecesExpress' }, pieces.map(p => h('div', { class: 'rang', style: 'justify-content:space-between', 'data-piece-express': p.nom }, h('span', {}, p.nom), h('b', {}, fr(Math.round((+p.sol || 0) * 100) / 100) + ' m²')))),
             h('div', { class: 'rang', style: 'justify-content:space-between;margin-top:6px;border-top:1px solid #ddd;padding-top:6px' }, h('b', {}, 'Total'), h('b', { id: 'totalExpress' }, fr(surfaceTotale) + ' m²')),
-            h('p', { class: 'mut petit' }, 'Surfaces lues sur le plan : à comparer avec un mètre.')]
+            h('p', { class: 'mut petit' }, 'Surfaces lues sur le plan : à comparer avec un mètre.'), blocMetres(v)]
           : h('p', { class: 'mut' }, 'Pas encore de plan : touchez « Plan » ou « Scan pièce par pièce ».'),
         infosTerrain ? h('div', { id: 'terrainExpressResultat', style: 'margin-top:12px;border-top:1px solid #ddd;padding-top:8px' },
           h('b', {}, '🌍 Terrain'),
