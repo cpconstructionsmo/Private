@@ -118,6 +118,16 @@ reprise sur PC. Adresse : `https://cpconstructionsmo.github.io/Private/releve/`.
   complète » donne les 7 étapes. Rien de l'existant n'est retiré. Le résultat
   montre aussi le terrain une fois localisé : adresse du terrain, parcelle,
   surface, zone du PLU, risques, points d'attention (indicatif, à vérifier).
+  **Relevé simple (d'office)** : les outils de dessin sont cachés — éditeur de
+  plan, avant / après travaux, croquis, « Dessiner les pièces », niveau
+  affiché, alignement de mur, cloison, annotations avancées (taille réelle,
+  formes de flèche, accolades, « Plan », « Modifier le plan actuel »). Le plan
+  n'a que deux étapes : photo, puis « Vérifier les pièces » (nom, longueur,
+  largeur à corriger sur place, « 🗑 Supprimer cette pièce »). Rien n'est
+  effacé : accueil › « ⚙ Réglages des prix » › « ✏ Afficher les outils de
+  dessin (avancé) » (`releve:outilsDessin`) les rend ; les anciennes visites
+  restent lisibles. Les tests qui visent ces outils les allument par le faux
+  serveur (`etat.simple = true` les laisse cachés).
   Test : `releve_express_navigateur.js`. Même règle d'adresse dans le dossier
   client (page « Le terrain », `t_releve_dossier.js`) : l'adresse du terrain
   saisie l'emporte quand « même adresse » n'est pas cochée (cochée d'office en

@@ -309,6 +309,7 @@ function ecranAccueil() {
         : voirAnnulees ? h('div', { class: 'vide' }, 'Aucune visite annulée.')
         : h('div', { class: 'vide' }, h('div', { style: 'font-size:46px' }, '🏠'), 'Aucune visite pour l’instant.', h('br'), 'Touchez « Nouvelle visite » chez le client.'),
       h('details', { class: 'interne reglagesPatron', id: 'reglagesPatron', style: 'text-align:center;margin-top:8px' }, h('summary', { class: 'mut petit' }, '⚙ Réglages des prix'), h('button', { class: 'lienRetour', id: 'reglerOuvrages', onclick: () => { S.retour = 'accueil'; S.ecran = 'ouvrages'; S.brouillonO = null; S.message = null; dessiner(); } }, '⚙ Prix au m²'), ' · ',
+        h('button', { class: 'lienRetour', id: 'outilsDessinBascule', onclick: () => { try { localStorage.setItem('releve:outilsDessin', outilsDessin() ? '0' : '1'); } catch (e) { /* réglage non gardé */ } dessiner(); } }, outilsDessin() ? '✏ Cacher les outils de dessin' : '✏ Afficher les outils de dessin (avancé)'),
         h('button', { class: 'lienRetour', id: 'reglerFourchettes', onclick: () => { S.retour = 'accueil'; S.ecran = 'fourchettes'; S.brouillonF = null; S.message = null; dessiner(); } }, '⚙ Postes détaillés'))),
     h('div', { class: 'barreBas' }, h('div', { class: 'in' },
       h('button', { class: 'gros sec', id: 'lancerDemo', onclick: () => { S.ecran = 'demo'; S.demoEtape = 0; S.message = null; dessiner(); window.scrollTo(0, 0); } }, '▶ Démo'),
@@ -1456,6 +1457,9 @@ function blocLecturePlan(v) {
 /* ---------- le plan en 4 étapes (maquette validée par CP) : 1 photo du plan, 2 vérifier les pièces, 3 avant travaux, 4 après travaux ----------
    Un seul plan, deux états : « avant » (le dessin, l'existant) et « après » (sa copie, que l'on modifie). L'avant ne change plus quand
    on travaille sur l'après. Tout le reste (scan iPhone, plans à côté, annotations…) reste disponible plus bas, sous « Autres outils ». */
+/* « Outils de dessin » (éditeur de plan, avant / après travaux, croquis, annotations avancées) : cachés d'office, pour un relevé simple.
+   Rien n'est effacé : le code et les anciennes visites restent, un réglage de l'accueil les rend. */
+const outilsDessin = () => { try { return localStorage.getItem('releve:outilsDessin') === '1'; } catch (e) { return false; } };
 const lireOutilsAvances = () => { try { return localStorage.getItem('releve:outilsAvances') === '1'; } catch (e) { return false; } };
 const PLAN_ETAPES = [[1, '📷', '1. Photo du plan', 'Le plan papier'], [2, '📋', '2. Vérifier les pièces', 'Surfaces lues'], [3, '🏠', '3. Avant travaux', 'L’existant'], [4, '🔨', '4. Après travaux', 'Le projet']];
 const releveDe = d => DR.releveDepuisDessin(d.pieces, { hauteur: d.hauteur, etages: d.etages, ouvertures: d.ouvertures, symboles: d.symboles, toiture: d.toiture });
@@ -1481,13 +1485,46 @@ function ouvrirDessinPlan(apres, { sel = null, preset = null, message = null, po
   S.dessinApres = !!apres; S.etapePlanRetour = apres ? 4 : (S.etapePlan || 3); S.dessinSel = sel; S.dessinSym = null; S.croquisPreset = preset;
   S.message = message ? { type: 'att', texte: message } : null; S.dernierEcran = null; S.ecran = 'dessin'; dessiner(); window.scrollTo(0, 0);
 }
+
+/* « Vérifier les pièces » (relevé simple) : chaque pièce lue sur le plan se corrige sur place — nom, longueur, largeur —
+   ou se supprime ; pas d'éditeur de plan. Les pièces tracées à main levée (contour libre) ne changent que de nom. */
+function etapeVerifierPieces(v, avant) {
+  const R = releveDe(avant), erreurs = R.erreurs || [];
+  const maj = async (id, f) => { await changer(w => { const d = JSON.parse(JSON.stringify(M.valeur(w, 'dessin') || {})); const q = (d.pieces || []).find(x => x.id === id); if (q) f(q, d); return M.modifier(w, 'dessin', d); }); redessiner(); };
+  const supprimer = async p => {
+    if (!(await confirmer('Supprimer la pièce « ' + p.nom + ' » ?\nSes portes et fenêtres partent avec elle ; les autres pièces ne bougent pas.', { ok: 'Supprimer' }))) return;
+    await maj(p.id, (q, d) => {
+      const { rect } = DR.placer(d.pieces);
+      d.pieces.forEach(z => { if (z.id !== q.id && z.contre && z.contre.id === q.id) { const r = rect.get(z.id); if (r) { z.libre = { x: Math.round(r.x0 * 100) / 100, y: Math.round(r.y0 * 100) / 100 }; delete z.contre; } } });
+      d.pieces = d.pieces.filter(z => z.id !== q.id);
+      d.ouvertures = (d.ouvertures || []).filter(o => o.piece !== q.id);
+    });
+  };
+  const fin = () => { if (S.express === v.id) return versExpress(); const ETP = M.etapesDe(v); allerEtape(Math.max(0, ETP.findIndex(x => x.id === 'budget'))); };
+  const champNb = (p, cle, lib) => h('label', { class: 'mut petit', style: 'flex:1 1 90px' }, lib, h('input', { class: 'in', type: 'number', inputmode: 'decimal', step: '0.01', min: '0.3', value: String(DRnb(p[cle]) ?? ''), 'data-piece-champ': p.id + '|' + cle, style: 'margin-top:2px', 'aria-label': lib + ' de ' + p.nom,
+    onchange: e => { const x = DRnb(e.target.value); if (!(x >= 0.3 && x <= 50)) { S.message = { type: 'att', texte: lib + ' : entre 0,30 m et 50 m.' }; return redessiner(); } maj(p.id, q => { q[cle] = Math.round(x * 100) / 100; }); } }));
+  return [h('h2', {}, '2. Vérifier les pièces'), h('p', { class: 'mut' }, 'Voici ce qui a été lu sur la photo. Corrigez seulement ce qui est faux.'),
+    S.message && h('div', { class: 'message ' + S.message.type }, S.message.texte),
+    h('div', { class: 'piecesPlan' }, avant.pieces.map(p => h('div', { class: 'piecePlan carte', 'data-piece-plan': p.id, style: 'display:block' },
+      h('div', { class: 'rang', style: 'justify-content:space-between;align-items:baseline;gap:8px' },
+        h('input', { class: 'in', type: 'text', value: p.nom || '', 'data-piece-nom': p.id, 'aria-label': 'Nom de la pièce', style: 'flex:1 1 auto;font-weight:700',
+          onchange: e => { const nom = e.target.value.trim(); if (nom) maj(p.id, q => { q.nom = nom; }); else redessiner(); } }),
+        h('b', { 'data-surface-piece': p.id }, String(Math.round(surfacePiece(p) * 10) / 10).replace('.', ',') + ' m²')),
+      p.poly ? h('p', { class: 'mut petit', style: 'margin:4px 0 0' }, 'Contour tracé à main levée : seul le nom se change ici.')
+        : h('div', { class: 'rang', style: 'gap:8px;margin-top:6px' }, champNb(p, 'longueur', 'Longueur (m)'), champNb(p, 'largeur', 'Largeur (m)')),
+      p.note ? h('p', { class: 'mut petit', style: 'margin:4px 0 0' }, '📝 ' + p.note) : null,
+      h('button', { class: 'puce', type: 'button', 'data-supprimer-piece': p.id, style: 'margin-top:6px', onclick: () => supprimer(p) }, '🗑 Supprimer cette pièce')))),
+    erreurs.length ? h('div', { class: 'message att', id: 'erreursPlan' }, 'À vérifier : ' + erreurs.join(' ') + ' Les surfaces ci-dessus restent celles lues sur le plan.') : null,
+    h('button', { class: 'gros plein', type: 'button', id: 'toutEstBon', onclick: fin }, S.express === v.id ? '✔ Tout est bon, retour à la visite express' : '✔ Tout est bon, passer au budget')];
+}
 function guidePlan(v) {
   const avant = dessinGardeDe(v, 'dessin'), apresD = dessinGardeDe(v, 'dessinApres');
-  let e = S.etapePlan || (apresD ? 4 : avant ? 3 : 1);
+  let e = S.etapePlan || (outilsDessin() ? (apresD ? 4 : avant ? 3 : 1) : (avant ? 2 : 1));
+  if (!outilsDessin() && e > 2) e = 2;
   if (e > 1 && !avant) e = 1;
   if (e === 4 && !apresD) e = 3;
   const aller = n => { S.etapePlan = n; S.message = null; redessiner(); };
-  const nav = h('nav', { class: 'menuPlan', 'aria-label': 'Étapes du plan' }, PLAN_ETAPES.map(([n, ic, titre, sous]) => h('button', { type: 'button', 'data-etape-plan': n, 'aria-current': String(n === e),
+  const nav = h('nav', { class: 'menuPlan', 'aria-label': 'Étapes du plan' }, PLAN_ETAPES.filter(x => outilsDessin() || x[0] <= 2).map(([n, ic, titre, sous]) => h('button', { type: 'button', 'data-etape-plan': n, 'aria-current': String(n === e),
     disabled: n > 1 && !avant ? true : null, class: n < e ? 'fait' : '', onclick: () => aller(n) }, h('span', { class: 'ic' }, ic), h('span', {}, titre, h('small', {}, sous)))));
   let centre;
   if (e === 1) {
@@ -1497,6 +1534,8 @@ function guidePlan(v) {
         onclick: () => choisirFichier({ accept: 'image/*,application/pdf', multiple: true }, fs => { S.guidePlan = true; lirePlan2D(fs); }) },
         enCours ? '📷 Lecture du plan' + (S.lecturePlan.rang ? ' ' + S.lecturePlan.rang : '') + '… (jusqu’à une minute)' : '📷 Prendre le plan en photo'),
       avant ? h('p', { class: 'mut petit', style: 'margin-top:10px' }, 'Un plan est déjà là (' + avant.pieces.length + ' pièce' + (avant.pieces.length > 1 ? 's' : '') + '). Une nouvelle photo vous propose de l’ajouter ou de le remplacer.') : null];
+  } else if (e === 2 && !outilsDessin()) {
+    centre = etapeVerifierPieces(v, avant);
   } else if (e === 2) {
     const R = releveDe(avant), erreurs = R.erreurs || [];
     centre = [h('h2', {}, '2. Vérifier les pièces'), h('p', { class: 'mut' }, 'Voici ce qui a été lu sur la photo. Corrigez seulement ce qui est faux.'),
@@ -1569,7 +1608,7 @@ function etapeScanAvance(v) {
   return [
     h('h1', {}, neuf ? 'Le plan de la maison' : 'Le scan et le plan'),
     neuf ? h('p', { class: 'mut' }, 'Le plan de la future maison : esquisse du client, plan de constructeur ou d’architecte, en photo ou en PDF. L’IA relève les pièces, vous les vérifiez dans le dessin rapide, puis « ✓ Créer le plan » donne le plan coté et la vue 3D. Vous pouvez aussi dessiner les pièces directement.')
-      : h('p', { class: 'mut' }, 'Dessinez les pièces, photographiez un plan ou importez un scan : au choix, selon la visite.'),
+      : h('p', { class: 'mut' }, outilsDessin() ? 'Dessinez les pièces, photographiez un plan ou importez un scan : au choix, selon la visite.' : 'Photographiez un plan ou importez un scan.'),
     scan ? h('div', { class: 'carte' }, h('b', {}, '📄 ' + scan.nom), h('div', { class: 'mut petit' }, Math.round((scan.taille || 0) / 1024) + ' Ko · importé le ' + dateCourte(scan.importeLe))) : null,
     plan ? h('div', { class: 'carte', id: 'resumePlan' }, h('b', {}, '📐 Plan'), h('div', { class: 'mut petit' }, resumePlan(plan.resume)), blocPlanRendu(v)) : null,
     ecarte ? h('div', { class: 'message att' }, 'Une autre version du plan, modifiée sur un autre appareil, a été gardée de côté' + (ecarte.resume ? ' (' + resumePlan(ecarte.resume) + ')' : '') + '. ',
@@ -1589,7 +1628,7 @@ function etapeScanAvance(v) {
     // trois chemins d'égale importance (aucun n'est le « principal » : ça dépend de la visite)
     h('h2', { style: 'margin:16px 0 4px' }, plan || scan ? 'Refaire ou compléter le plan' : 'Comment faire le plan ?'),
     h('div', { class: 'troisChemins', id: 'troisChemins' },
-      h('div', { class: 'chemin' }, h('button', { class: 'gros sec', id: 'dessinRapide', onclick: () => { S.ecran = 'dessin'; S.dessinSel = null; S.message = null; dessiner(); window.scrollTo(0, 0); } },
+      !outilsDessin() ? null : h('div', { class: 'chemin' }, h('button', { class: 'gros sec', id: 'dessinRapide', onclick: () => { S.ecran = 'dessin'; S.dessinSel = null; S.message = null; dessiner(); window.scrollTo(0, 0); } },
         M.valeur(v, 'dessin') ? '✏️ Reprendre le dessin' : '✏️ Dessiner les pièces'),
         h('p', { class: 'mut petit' }, 'Longueur × largeur, au doigt ou à la souris.')),
       h('div', { class: 'chemin' }, h('button', { class: 'gros sec' + (S.lecturePlan && S.lecturePlan.encours ? ' chargement' : ''), id: 'importerPlan2D', disabled: !!(S.lecturePlan && S.lecturePlan.encours),
@@ -1968,7 +2007,7 @@ function ecranAnnoter() {
       : st.outil === 'main' ? 'Tirez pour déplacer tout le plan (zoomez avec 🔍 ＋ ou la molette). Raccourci : bouton du milieu ou droit, ou Alt + souris.' : st.outil === 'deplacer' ? 'Touchez un élément pour le choisir, tirez-le pour le déplacer (texte, symbole, flèche, trait).' : 'Dessinez au doigt sur le plan.';
     cv.style.cursor = st.outil === 'main' ? 'grab' : '';
     paletteSymboles.hidden = st.outil !== 'symbole';
-    paletteFleches.hidden = st.outil !== 'fleche';
+    paletteFleches.hidden = st.outil !== 'fleche' || !outilsDessin();
     if (st.outil !== 'symbole' && st.outil !== 'deplacer' && sel != null) { sel = null; majBarreSel(); peindre(); }
   };
   /* l'élément choisi (outil ✋ Déplacer, ou symbole posé) : sa couleur, sa taille, son quart de tour, sa suppression */
@@ -1999,10 +2038,10 @@ function ecranAnnoter() {
       h('div', { class: 'puces', style: 'margin-top:6px' },
         e.type === 'texte' ? h('button', { class: 'puce', type: 'button', id: 'modifierSel', onclick: () => ouvrirPanneauTexte({ index: sel }) }, '✏️ Modifier le texte') : null,
         e.type === 'symbole' ? h('button', { class: 'puce', type: 'button', id: 'pivoterSel', onclick: () => majSel(x => ({ ...x, rot: ((x.rot || 0) + 90) % 360 })) }, '⟳ Tourner d’un quart') : null,
-        e.type === 'texte' || e.type === 'symbole' || e.type === 'fleche' ? [h('button', { class: 'puce', type: 'button', id: 'moinsSel', onclick: () => echelle(1 / 1.2) }, '－ Plus petit'), h('button', { class: 'puce', type: 'button', id: 'plusSel', onclick: () => echelle(1.2) }, '＋ Plus grand')] : null,
+        e.type === 'texte' || e.type === 'symbole' || (e.type === 'fleche' && outilsDessin()) ? [h('button', { class: 'puce', type: 'button', id: 'moinsSel', onclick: () => echelle(1 / 1.2) }, '－ Plus petit'), h('button', { class: 'puce', type: 'button', id: 'plusSel', onclick: () => echelle(1.2) }, '＋ Plus grand')] : null,
         h('button', { class: 'puce', type: 'button', id: 'supprimerSel', onclick: async () => { elements.splice(sel, 1); sel = null; peindre(); majBarreSel(); await garder(); majCompte(); } }, '🗑 Supprimer')),
-      e.type === 'symbole' ? tailleReelle(e) : null,
-      e.type === 'fleche' ? h('div', { class: 'puces', style: 'margin-top:6px' }, AN.FORMES_FLECHE.map(([k, lib]) => h('button', { class: 'puce' + ((e.f || 'droite') === k ? ' on' : ''), type: 'button', 'data-forme-sel': k, onclick: () => majSel(x => ({ ...x, f: k })) }, lib))) : null,
+      e.type === 'symbole' && outilsDessin() ? tailleReelle(e) : null,
+      e.type === 'fleche' && outilsDessin() ? h('div', { class: 'puces', style: 'margin-top:6px' }, AN.FORMES_FLECHE.map(([k, lib]) => h('button', { class: 'puce' + ((e.f || 'droite') === k ? ' on' : ''), type: 'button', 'data-forme-sel': k, onclick: () => majSel(x => ({ ...x, f: k })) }, lib))) : null,
       h('div', { class: 'puces', style: 'margin-top:6px' }, AN.COULEURS.map(([c, lib]) => h('button', { class: 'puce pastilleCouleur' + (e.c === c ? ' on' : ''), type: 'button', 'data-couleur-sel': c, 'aria-label': 'Couleur ' + lib, style: '--c:' + c, onclick: () => majSel(x => ({ ...x, c })) }, '●'))));
   }
   /* avant de tracer une flèche : sa forme (droite, équerre, double pointe, courbe, cote) et sa grosseur, valables pour les suivantes */
@@ -2014,7 +2053,7 @@ function ecranAnnoter() {
     h('button', { class: 'puce', type: 'button', id: 'flecheGrosse', onclick: () => { st.grosFleche = Math.min(AN.GROSSEUR_FLECHE[1], Math.round(st.grosFleche * 1.25 * 10) / 10); majGrosFleche(); } }, '＋ Plus grosse'));
   const majGrosFleche = () => { const z = paletteFleches.querySelector('#grosFleche'); if (z) z.textContent = 'Grosseur ×' + String(st.grosFleche).replace('.', ','); };
   majGrosFleche();
-  const paletteSymboles = h('div', { class: 'puces', id: 'paletteSymboles' }, AN.SYMBOLES.map(([k, lib]) => h('button', { class: 'puce' + (st.symbole === k ? ' on' : ''), type: 'button', 'data-symbole': k,
+  const paletteSymboles = h('div', { class: 'puces', id: 'paletteSymboles' }, AN.SYMBOLES.filter(([k]) => outilsDessin() || !['accolade', 'crochet', 'cote'].includes(k)).map(([k, lib]) => h('button', { class: 'puce' + (st.symbole === k ? ' on' : ''), type: 'button', 'data-symbole': k,
     onclick: e => { st.symbole = k; e.currentTarget.parentNode.querySelectorAll('.puce').forEach(b => b.classList.toggle('on', b === e.currentTarget)); } }, lib)));
   marquer();
   const fonds = fondsAnnotation(v), aJour = fonds.find(f => f.source === a.source);
@@ -2034,7 +2073,7 @@ function ecranAnnoter() {
     const duo = document.getElementById('duoAvantApres'); if (duo) duo.dataset.vue = q; };
   const avant = h('section', { class: 'carte coteAvant', id: 'planAvant' },
     h('b', {}, 'Avant · plan actuel'), h('p', { class: 'mut petit', style: 'margin:2px 0 8px' }, 'Touchez-le pour l’agrandir.'),
-    M.valeur(v, 'dessin') ? h('button', { class: 'puce', type: 'button', id: 'modifierExistant', style: 'margin-bottom:8px', onclick: () => ouvrirDessinPlan(false) }, '✏ Modifier le plan actuel') : null,
+    M.valeur(v, 'dessin') && outilsDessin() ? h('button', { class: 'puce', type: 'button', id: 'modifierExistant', style: 'margin-bottom:8px', onclick: () => ouvrirDessinPlan(false) }, '✏ Modifier le plan actuel') : null,
     imagePhoto(v.photos[a.fondId], 'imageAvant'));
   return [
     h('header', { class: 'haut' }, h('button', { class: 'lienRetour', onclick: retour }, S.retourAnnot === 'dessin' ? '‹ Dessin' : S.retourAnnot === 'plan' ? '‹ Plan' : '‹ Visite'), h('span', { class: 'titre' }, 'Avant / après'), pastilleEtat()),
@@ -2049,7 +2088,7 @@ function ecranAnnoter() {
       h('section', { class: 'coteApres', id: 'planApres' },
       h('b', { class: 'titreApres' }, 'Après travaux · annotez les travaux à faire'),
       h('div', { class: 'puces barreAnnot', role: 'toolbar' },
-        AN.OUTILS.map(([k, lib]) => h('button', { class: 'puce' + (st.outil === k ? ' on' : ''), type: 'button', 'data-outil': k, 'aria-pressed': String(st.outil === k), onclick: () => { st.outil = k; marquer(); } }, lib)),
+        AN.OUTILS.filter(([k]) => outilsDessin() || k !== 'main').map(([k, lib]) => h('button', { class: 'puce' + (st.outil === k ? ' on' : ''), type: 'button', 'data-outil': k, 'aria-pressed': String(st.outil === k), onclick: () => { st.outil = k; marquer(); } }, lib)),
         AN.COULEURS.map(([c, lib]) => h('button', { class: 'puce pastilleCouleur' + (st.couleur === c ? ' on' : ''), type: 'button', 'data-couleur': c, 'aria-label': 'Couleur ' + lib, 'aria-pressed': String(st.couleur === c), style: '--c:' + c, onclick: () => { st.couleur = c; marquer(); } }, '●')),
         h('button', { class: 'puce', type: 'button', id: 'annulerAnnot', onclick: async () => { elements.pop(); peindre(); await garder(); majCompte(); } }, '↶ Annuler'),
         h('button', { class: 'puce', type: 'button', id: 'effacerAnnot', onclick: async () => { if (!elements.length || !(await confirmer('Effacer toutes les annotations de ce plan ?'))) return; elements = []; peindre(); await garder(); majCompte(); } }, '🗑 Tout effacer')),

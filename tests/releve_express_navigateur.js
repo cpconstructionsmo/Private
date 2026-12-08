@@ -33,6 +33,7 @@ let b;
     return r.fulfill({status:204,body:''});});
 
   const p=await ctx.newPage();p.setDefaultTimeout(15000);const erreurs=[];p.on('pageerror',e=>erreurs.push(String(e)));p.on('dialog',d=>d.accept());
+  await p.addInitScript(()=>{window.__etat={simple:true}});   /* comme un vrai utilisateur : outils de dessin cachés */
   await p.goto('https://app.local/releve/');
   await p.waitForSelector('#visiteExpress');
   chk(await p.locator('#nouvelleVisite').count()===1&&await p.locator('#visiteExpress').count()===1,'l’accueil garde « Nouvelle visite » et ajoute « ⚡ Visite express »');
@@ -56,21 +57,42 @@ let b;
   const v1=await attendreVal(x=>/fictif/i.test(x['client.nom']||''));
   chk(/fictif/i.test(v1['client.nom']||'')&&v1['projet.enveloppe']===40000,'la fiche est remplie (client, budget)');
 
-  /* 2. Plan : photo lue, pièces et surfaces dans le résultat */
-  await p.evaluate(()=>{window.__etat.fonctions={imaginer:{corps:{parties:[{nom:'RDC',pieces:[{nom:'Cuisine',longueur:4.6,largeur:4.58,x:0,y:0},{nom:'Séjour',longueur:5.5,largeur:4.3,x:4.6,y:0}]}]}}}});
+  /* 2. Plan : photo lue, vérifiée et corrigée sur place, surfaces dans le résultat */
+  await p.evaluate(()=>{window.__etat.fonctions={imaginer:{corps:{parties:[{nom:'RDC',pieces:[{nom:'Cuisine',longueur:4.6,largeur:4.58,x:0,y:0},{nom:'Séjour',longueur:5.5,largeur:4.3,x:4.6,y:0},{nom:'Cellier',longueur:2,largeur:1.5,x:0,y:4.58}]}]}}}});
   const [c2]=await Promise.all([p.waitForEvent('filechooser'),p.tap('#expressPlan')]);await c2.setFiles(PHOTO);
   await p.waitForSelector('[data-piece-plan]');
   chk(await p.locator('#retourExpress').count()===1,'après la photo, on arrive sur les pièces lues, avec « ⚡ Retour à la visite express »');
-  await p.tap('#toutEstBon');await p.waitForSelector('#dupliquerApres');
-  await p.tap('#retourExpress');await p.waitForSelector('#expressPlan');
-  chk(await p.locator('#expressPlan').getAttribute('data-fait')==='true','retour à l’express : Plan ✓');
-  chk(await p.locator('[data-piece-express]').count()===2&&/Cuisine/.test(await p.textContent('#resultatExpress'))&&/Séjour/.test(await p.textContent('#resultatExpress')),'le résultat liste les deux pièces lues');
+  chk(await p.locator('#guidePlan [data-etape-plan]').count()===2&&await p.locator('[data-etape-plan="3"],[data-etape-plan="4"]').count()===0,'le plan n’a plus que deux étapes : photo, vérifier les pièces (plus d’avant / après travaux)');
+  chk(await p.locator('#corrigerPieces,[onclick*="ouvrirDessinPlan"]').count()===0&&await p.locator('[data-piece-plan]').count()===3,'trois pièces lues, sans bouton vers l’éditeur de plan');
+  /* corriger sur place : longueur de la cuisine, nom du séjour, suppression du cellier */
+  await p.fill('[data-piece-champ$="|longueur"] >> nth=0','5');await p.keyboard.press('Tab');
+  await p.waitForFunction(()=>/22,9 m²/.test(document.getElementById('guidePlan').textContent));
+  chk(true,'longueur de la cuisine passée à 5 m : sa surface devient 22,9 m²');
+  await p.fill('[data-piece-nom] >> nth=1','Salon');await p.keyboard.press('Tab');
+  await p.waitForFunction(()=>[...document.querySelectorAll('[data-piece-nom]')].some(i=>i.value==='Salon'));
+  chk(true,'le séjour est renommé « Salon »');
+  await p.tap('[data-supprimer-piece] >> nth=2');
+  await p.waitForFunction(()=>document.querySelectorAll('[data-piece-plan]').length===2);
+  chk(await p.locator('[data-piece-nom]').evaluateAll(l=>l.map(i=>i.value).join()==='Cuisine,Salon'),'« Supprimer cette pièce » retire le cellier (confirmation acceptée), les deux autres restent');
+  await p.tap('#toutEstBon');await p.waitForSelector('#expressPlan');
+  chk(await p.locator('#expressPlan').getAttribute('data-fait')==='true','« Tout est bon » ramène à l’express : Plan ✓');
+  chk(await p.locator('[data-piece-express]').count()===2&&/Cuisine/.test(await p.textContent('#resultatExpress'))&&/Salon/.test(await p.textContent('#resultatExpress'))&&/22,9 m²/.test(await p.textContent('#resultatExpress')),'le résultat liste les deux pièces corrigées (Cuisine 22,9 m², Salon)');
   const total=await p.textContent('#totalExpress');
-  chk(/^(2[0-9]|4[0-9]),\d m²$/.test(total.trim())||/m²/.test(total),'le total des surfaces s’affiche : '+total.trim()+' (Cuisine 21,1 + Séjour 23,7)');
+  chk(/m²/.test(total),'le total des surfaces s’affiche : '+total.trim());
 
   /* 3. Scan : l'étape Scan s'ouvre avec « Autres outils » */
   await p.tap('#expressScan');await p.waitForSelector('#outilsAvances');
   chk(await p.locator('#outilsAvances').evaluate(d=>d.open)&&await p.locator('#importerScan').count()===1,'« Scan pièce par pièce » ouvre l’étape Scan, « Autres outils » dépliés, « Importer un scan » à portée');
+  chk(await p.locator('#dessinRapide').count()===0&&await p.locator('#importerPlan2D').count()===1,'l’étape Scan ne propose plus « Dessiner les pièces » (photo d’un plan et scan restent)');
+  /* annotations : seulement ce que vous gardez */
+  await p.tap('[data-fond="planPapier"]');
+  await p.waitForFunction(()=>{const c=document.querySelector('#toileAnnot');return c&&c.width>0});
+  chk(await p.locator('[data-outil="main"]').count()===0&&await p.locator('#modifierExistant').count()===0,'annotations : plus d’outil « Plan » ni de « Modifier le plan actuel »');
+  await p.tap('[data-outil="symbole"]');
+  chk(await p.locator('#paletteSymboles [data-symbole]').count()===5&&await p.locator('#paletteSymboles [data-symbole="accolade"]').count()===0,'annotations : cinq symboles (fenêtre, porte, baie, ouverture, démolition), plus d’accolade ni de cote');
+  await p.tap('[data-outil="fleche"]');
+  chk(await p.locator('#paletteFleches').isHidden(),'annotations : pas de choix de forme ni de grosseur de flèche');
+  await p.tap('#terminerAnnot');await p.waitForSelector('#retourExpress');
   await p.tap('#retourExpress');await p.waitForSelector('#expressTerrain');
 
   /* 4. Terrain : écran dédié, même en rénovation */
@@ -101,6 +123,15 @@ let b;
   /* la visite complète reste accessible, et l'accueil classique inchangé */
   await p.tap('#expressComplet');await p.waitForSelector('.progres');
   chk(await p.locator('.progres button').count()===7,'« Ouvrir la visite complète » : les 7 étapes habituelles');
+  /* l'interrupteur de l'accueil */
+  await p.tap('header .lienRetour');await p.waitForSelector('#visiteExpress');
+  await p.evaluate(()=>{document.querySelector('#reglagesPatron').open=true});
+  chk(/Afficher les outils de dessin/.test(await p.textContent('#outilsDessinBascule')),'accueil › réglages : « Afficher les outils de dessin (avancé) » (éteint d’office)');
+  await p.tap('#outilsDessinBascule');await p.waitForSelector('#visiteExpress');
+  chk(await p.evaluate(()=>localStorage.getItem('releve:outilsDessin'))==='1','l’interrupteur allume les outils de dessin (réversible)');
+  await p.evaluate(()=>{document.querySelector('#reglagesPatron').open=true});
+  await p.tap('#outilsDessinBascule');await p.waitForSelector('#visiteExpress');
+  chk(await p.evaluate(()=>localStorage.getItem('releve:outilsDessin'))==='0','et les éteint de nouveau');
   chk(!erreurs.length,'aucune erreur dans la page'+(erreurs.length?' : '+erreurs.join(' | ').slice(0,300):''));
   await b.close();console.log(ko?('\n'+ko+' echec(s)'):'\nTout est bon.');process.exitCode=ko?1:0;
 })().catch(async e=>{console.error('KO  '+e.stack);process.exitCode=1;if(b)await b.close().catch(()=>{})});
