@@ -12,6 +12,9 @@ function fauxSupabase(etat) {
   // dans les navigateurs de test, les « Autres outils » de l'écran du plan sont dépliés (les anciens parcours les utilisent) ;
   // etat.guideSeul = true les laisse repliés, comme pour un vrai utilisateur
   try { if (typeof localStorage !== 'undefined' && !etat.guideSeul && localStorage.getItem('releve:outilsAvances') === null) localStorage.setItem('releve:outilsAvances', '1'); } catch (e) { /* sans stockage */ }
+  // les outils de dessin (éditeur, avant / après, croquis…) sont cachés d'office dans le vrai relevé ; les tests qui les visent les allument,
+  // etat.simple = true les laisse cachés, comme pour un vrai utilisateur
+  try { if (typeof localStorage !== 'undefined' && !etat.simple && localStorage.getItem('releve:outilsDessin') === null) localStorage.setItem('releve:outilsDessin', '1'); } catch (e) { /* sans stockage */ }
   etat.lignes = etat.lignes || {};
   etat.fichiers = etat.fichiers || {};
   etat.ecritures = etat.ecritures || 0;
