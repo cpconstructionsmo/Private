@@ -49,4 +49,8 @@ Tests : `node renovation/tests/t_moteur.js`, `node renovation/tests/t_scan.js`, 
 `cd tests && node ../renovation/tests/parcours_navigateur.js` et `…/scan_navigateur.js`, `…/tva_navigateur.js`, `…/compositions_navigateur.js`, `…/sync_navigateur.js` (deux appareils et un faux serveur)
 (scans fictifs de `tests/releve_scan_fictif.js`, aucune donnée client).
 
+## Rapport client
+
+Depuis le budget, « 📄 Rapport client » ouvre une page imprimable (PDF A4 par le navigateur) : lignes par lot ou par pièce, avec ou sans prix détaillés, total HT, TVA par taux, TTC, postes à chiffrer (hors total) et réserves. Jamais de codes catalogue, d'alertes internes, de notes ni de téléphone ; aucune marge. Moteur : `rapport.js`. Tests : `t_rapport.js`, `rapport_navigateur.js`.
+
 Pas encore fait : plusieurs étages d'un même scan, PWA hors ligne, photos et documents synchronisés.

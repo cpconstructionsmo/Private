@@ -42,7 +42,10 @@ td input{padding:6px;font-size:14px;width:84px;text-align:right}
 #dlg .f{background:#fff;width:100%;max-width:700px;max-height:80vh;overflow:auto;border-radius:16px 16px 0 0;padding:14px}
 .res{padding:10px;border-bottom:1px solid var(--bord);cursor:pointer}.res:hover{background:var(--gris)}
 .imp{display:none}
-@media print{header small,nav,.noprint,button{display:none!important}body{padding:0}.imp{display:block}.carte{break-inside:avoid}}
+@media print{header,nav,.noprint,button{display:none!important}body{padding:0}main{max-width:none;padding:0}.imp{display:block}.carte{break-inside:avoid}.rapport{font-size:12.5px}.rapport h3{break-after:avoid}.rapport table{break-inside:auto}.rapport tr{break-inside:avoid}}
+.rapport h1{margin:0;color:var(--bleu);font-size:22px}.rapport h3{margin:18px 0 4px;color:var(--bleu);border-bottom:2px solid var(--bleu);padding-bottom:3px}
+.rapport .entete{display:flex;justify-content:space-between;gap:10px;border-bottom:3px solid var(--acc);padding-bottom:8px;margin-bottom:10px}
+.rapport td.n,.rapport th.n{text-align:right}.rapport tr.st td{font-weight:700;border-top:1px solid #888}.rapport .gd{font-size:17px;font-weight:700}
 </style>
 </head>
 <body>
@@ -54,6 +57,7 @@ td input{padding:6px;font-size:14px;width:84px;text-align:right}
 <script src="https://unpkg.com/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="moteur.js"></script>
 <script src="sync.js"></script>
+<script src="rapport.js"></script>
 <script src="../releve/moteur/convertisseur.js"></script>
 <script src="scan.js"></script>
 <script src="compositions.js"></script>
@@ -183,7 +187,7 @@ function rendre() {
   nav();
   const v = document.getElementById('vue'), rc = magasin.lire()[D.id], nc = rc && rc.conflits ? rc.conflits.length : 0;
   const bandeau = nc && ecran !== 'dossiers' ? `<div class="carte" style="border-color:var(--warn)">⚠ ${nc} champ(s) de ce dossier ont été modifiés des deux côtés (iPhone et PC). La version de cet appareil est gardée. <button class="b s p" onclick="aller('dossiers')">Voir</button></div>` : '';
-  v.innerHTML = bandeau + { client: vClient, pieces: vPieces, travaux: vTravaux, tarif: vTarif, budget: vBudget, dossiers: vDossiers }[ecran]();
+  v.innerHTML = bandeau + { client: vClient, pieces: vPieces, travaux: vTravaux, tarif: vTarif, budget: vBudget, dossiers: vDossiers, rapport: vRapport }[ecran]();
 }
 
 function vClient() {
@@ -321,7 +325,7 @@ function vBudget() {
   ${T.aConfirmer ? `<p class="alerte">⚠ ${T.aConfirmer} poste(s) à confirmer ne sont pas dans ce total.</p>` : ''}
   <p class="muted">Budget prévisionnel indicatif. Quantités à vérifier sur place ; aucune marge appliquée.</p>
   <label>Réserves et exclusions<textarea rows="3" onchange="D.reserves=this.value;sauve()">${e(D.reserves)}</textarea></label></div>
-  <div class="rang noprint"><button class="b" onclick="print()">🖨 Imprimer / PDF</button><button class="b s" onclick="exporter()">⬇ Exporter le dossier</button><button class="b s" onclick="document.getElementById('fimp').click()">⬆ Importer un dossier</button><button class="b s" onclick="nouveau()">Nouveau dossier</button><input id="fimp" class="imp" type="file" accept=".json" onchange="importer(this.files[0])"></div>`;
+  <div class="rang noprint"><button class="b" onclick="aller('rapport')">📄 Rapport client</button><button class="b s" onclick="print()">🖨 Imprimer le détail</button><button class="b s" onclick="exporter()">⬇ Exporter le dossier</button><button class="b s" onclick="document.getElementById('fimp').click()">⬆ Importer un dossier</button><button class="b s" onclick="nouveau()">Nouveau dossier</button><input id="fimp" class="imp" type="file" accept=".json" onchange="importer(this.files[0])"></div>`;
 }
 // TVA par ligne : « Projet » (vide) = le taux général ; un taux choisi ne bouge plus quand on change le taux général.
 function optsTva(t) { return `<option value="">Projet (${nb(D.tva)} %)</option>` + [5.5, 10, 20].map((x) => `<option value="${x}" ${t === x ? 'selected' : ''}>${nb(x)} %</option>`).join(''); }
@@ -344,6 +348,29 @@ function tvaPiece(pid, v) {
     if (v === 'reset' || v === '') delete D.surcharges[l.id].tva; else D.surcharges[l.id].tva = parseFloat(v);
   });
   sauve(); rendre();
+}
+// Rapport client : le budget mis en forme pour le client (rapport.js). Imprimable en A4.
+function optRapport(k, v) { D.rapport = Object.assign({ detailPrix: true, regroupement: 'lot' }, D.rapport, { [k]: v }); sauve(); rendre(); }
+function vRapport() {
+  const L = toutesLesLignes(), T = totaux(L, D.tva), o = Object.assign({ detailPrix: true, regroupement: 'lot' }, D.rapport);
+  if (!L.length) return `<h2>Rapport client</h2><p class="muted">Aucun poste chiffré : choisissez d'abord les travaux.</p><button class="b" onclick="aller('travaux')">Choisir les travaux</button>`;
+  const R = Rapport.construire(D, L, T, o), groupes = o.regroupement === 'piece' ? R.parPiece : R.parLot, parPiece = o.regroupement === 'piece';
+  const tables = groupes.map((g) => `<h3>${e(g.nom)}</h3><table><tr><th>Poste</th><th>${parPiece ? 'Lot' : 'Pièce'}</th><th class="n">Quantité</th>${o.detailPrix ? '<th class="n">PU HT</th>' : ''}<th class="n">Total HT</th></tr>
+    ${g.lignes.map((l) => `<tr><td>${e(l.designation)}</td><td>${e(parPiece ? l.lot : l.piece)}</td><td class="n">${l.aVerifier ? '—' : nb(l.qte) + ' ' + e(l.unite)}</td>${o.detailPrix ? `<td class="n">${l.pu == null ? '—' : eur(l.pu)}</td>` : ''}<td class="n">${l.aChiffrer ? 'à chiffrer' : eur(l.totalHT)}</td></tr>`).join('')}
+    <tr class="st"><td colspan="${o.detailPrix ? 4 : 3}">Sous-total ${e(g.nom)}</td><td class="n">${eur(g.totalHT)}${g.nbAChiffrer ? '<div class="muted">hors ' + g.nbAChiffrer + ' poste(s) à chiffrer</div>' : ''}</td></tr></table>`).join('');
+  const tva = R.tva.map((d) => `<tr><td>TVA ${nb(d.taux)} % sur ${eur(d.baseHT)}</td><td class="n">${eur(d.tva)}</td></tr>`).join('');
+  return `<div class="noprint"><h2>Rapport client</h2><div class="carte"><div class="rang">
+    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:22px;height:22px" ${o.detailPrix ? 'checked' : ''} onchange="optRapport('detailPrix',this.checked)"> Afficher les prix unitaires</label>
+    <label style="max-width:240px">Regrouper par<select onchange="optRapport('regroupement',this.value)"><option value="lot" ${parPiece ? '' : 'selected'}>corps d'état (lot)</option><option value="piece" ${parPiece ? 'selected' : ''}>pièce</option></select></label></div>
+    <div class="rang" style="margin-top:8px"><button class="b" onclick="print()">🖨 Imprimer / enregistrer en PDF</button><button class="b s" onclick="aller('budget')">← Retour au budget</button></div>
+    <div class="muted">Le rapport ne montre ni les codes du catalogue, ni les alertes internes, ni les notes de visite. Les « réserves et exclusions » se saisissent dans le budget.</div></div></div>
+  <div class="rapport"><div class="entete"><div><h1>Budget prévisionnel</h1><div>Travaux de rénovation</div></div><div style="text-align:right"><b>CP Constructions</b><div>${e(R.client.rdv)}</div></div></div>
+    <div><b>${e(R.client.nom || 'Client')}</b>${R.client.adresse ? '<div>' + e(R.client.adresse) + '</div>' : ''}</div>
+    ${tables}
+    <h3>Récapitulatif</h3><table><tr><td>Total HT</td><td class="n gd">${eur(R.ht)}</td></tr>${tva}<tr><td><b>Total TTC</b></td><td class="n gd">${eur(R.ttc)}</td></tr></table>
+    ${R.aChiffrer.length ? `<h3>Postes à chiffrer (non compris dans le total)</h3><ul>${R.aChiffrer.map((x) => `<li>${e(x.designation)} <span class="muted">(${e(x.piece)})</span></li>`).join('')}</ul>` : ''}
+    <h3>Réserves et exclusions</h3>${R.reserves ? '<p style="white-space:pre-wrap">' + e(R.reserves) + '</p>' : '<p class="muted">Aucune réserve saisie.</p>'}
+    <ul class="muted">${R.mentions.map((m) => '<li>' + e(m) + '</li>').join('')}</ul></div>`;
 }
 function surcharge(id, k, v) { D.surcharges[id] = D.surcharges[id] || {}; const n = parseFloat(String(v).replace(',', '.')); if (v === '' || isNaN(n)) delete D.surcharges[id][k]; else D.surcharges[id][k] = n; sauve(); rendre(); }
 function lier(cle) {
