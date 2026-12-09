@@ -20,11 +20,14 @@ dossier `renovation/`, sans dépendance ni compilation (`index.html`).
   (onglet « Tarifs », CSV `Code;Désignation;Unité;PU`) et **ne sont jamais dans
   le dépôt public**. Sans article lié, une ligne reste « à confirmer » ; aucune
   marge n'est appliquée.
+- TVA par ligne : chaque ligne du budget a son taux (5,5 / 10 / 20 %, ou « Projet » = taux général),
+  et un menu change toute une pièce d'un coup. Un taux choisi sur une ligne ne bouge plus quand on
+  change le taux général ; le total ventile la TVA par taux, arrondie par taux à la fin.
 - Dossier gardé sur l'appareil (localStorage), export / import JSON, impression PDF.
 
 Tests : `node renovation/tests/t_moteur.js`, `node renovation/tests/t_scan.js` ; Chromium :
-`cd tests && node ../renovation/tests/parcours_navigateur.js` et `…/scan_navigateur.js`
+`cd tests && node ../renovation/tests/parcours_navigateur.js` et `…/scan_navigateur.js`, `…/tva_navigateur.js`
 (scans fictifs de `tests/releve_scan_fictif.js`, aucune donnée client).
 
 Pas encore fait : plusieurs étages d'un même scan, synchronisation iPhone / PC,
-PWA hors ligne, TVA par ligne dans l'interface (le moteur la gère déjà).
+PWA hors ligne.

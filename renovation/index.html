@@ -30,6 +30,7 @@ button.b.p{padding:7px 10px;font-size:14px}
 table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{padding:6px 4px;border-bottom:1px solid var(--bord);text-align:left;vertical-align:middle}
 td.n,th.n{text-align:right;white-space:nowrap}
+select.tvasel{width:auto;padding:5px;font-size:13px}
 td input{padding:6px;font-size:14px;width:84px;text-align:right}
 .tot{font-size:18px;font-weight:700}
 .alerte{color:var(--warn);font-size:13px}
@@ -204,9 +205,11 @@ function vBudget() {
       return `<tr><td>${e(l.designation)} ${lier}${alerte}<div class="muted">${e(l.compoNom)}</div></td>
       <td class="n"><input inputmode="decimal" value="${l.qte}" onchange="surcharge('${l.id}','qte',this.value)"> ${e(l.unite)}</td>
       <td class="n"><input inputmode="decimal" value="${l.pu == null ? '' : l.pu}" placeholder="à confirmer" onchange="surcharge('${l.id}','pu',this.value)"></td>
+      <td class="n"><select class="tvasel" title="Taux de TVA de cette ligne" onchange="surcharge('${l.id}','tva',this.value)">${optsTva(l.tva)}</select></td>
       <td class="n">${l.pu == null ? '<span class="tag">à confirmer</span>' : eur(Moteur.arrondi(l.qte * l.pu))}</td></tr>`;
     }).join('');
-    return `<div class="carte"><b>${e(p.nom)}</b> <span class="muted">· ${eur(T.parPiece[p.id] || 0)} HT</span><table><tr><th>Poste</th><th class="n">Qté</th><th class="n">PU HT</th><th class="n">Total HT</th></tr>${rows}</table></div>`;
+    return `<div class="carte"><b>${e(p.nom)}</b> <span class="muted">· ${eur(T.parPiece[p.id] || 0)} HT</span><span class="noprint" style="float:right"><select class="tvasel" title="Même taux pour toutes les lignes de la pièce" onchange="tvaPiece('${p.id}',this.value);this.value=''"><option value="">TVA de la pièce…</option>${[5.5, 10, 20].map((t) => `<option value="${t}">Toute la pièce à ${nb(t)} %</option>`).join('')}<option value="reset">Toute la pièce : taux du projet</option></select></span>
+    <table><tr><th>Poste</th><th class="n">Qté</th><th class="n">PU HT</th><th class="n">TVA</th><th class="n">Total HT</th></tr>${rows}</table></div>`;
   }).join('');
   const lots = Object.keys(T.parLot).map((k) => `<tr><td>${e(k)}</td><td class="n">${eur(T.parLot[k])}</td></tr>`).join('');
   const tva = T.detailTva.map((d) => `<tr><td>TVA ${nb(d.taux)} % sur ${eur(d.baseHT)}</td><td class="n">${eur(d.tva)}</td></tr>`).join('');
@@ -220,6 +223,15 @@ function vBudget() {
   <p class="muted">Budget prévisionnel indicatif. Quantités à vérifier sur place ; aucune marge appliquée.</p>
   <label>Réserves et exclusions<textarea rows="3" onchange="D.reserves=this.value;sauve()">${e(D.reserves)}</textarea></label></div>
   <div class="rang noprint"><button class="b" onclick="print()">🖨 Imprimer / PDF</button><button class="b s" onclick="exporter()">⬇ Exporter le dossier</button><button class="b s" onclick="document.getElementById('fimp').click()">⬆ Importer un dossier</button><button class="b s" onclick="nouveau()">Nouveau dossier</button><input id="fimp" class="imp" type="file" accept=".json" onchange="importer(this.files[0])"></div>`;
+}
+// TVA par ligne : « Projet » (vide) = le taux général ; un taux choisi ne bouge plus quand on change le taux général.
+function optsTva(t) { return `<option value="">Projet (${nb(D.tva)} %)</option>` + [5.5, 10, 20].map((x) => `<option value="${x}" ${t === x ? 'selected' : ''}>${nb(x)} %</option>`).join(''); }
+function tvaPiece(pid, v) {
+  toutesLesLignes().filter((l) => l.pieceId === pid).forEach((l) => {
+    D.surcharges[l.id] = D.surcharges[l.id] || {};
+    if (v === 'reset' || v === '') delete D.surcharges[l.id].tva; else D.surcharges[l.id].tva = parseFloat(v);
+  });
+  sauve(); rendre();
 }
 function surcharge(id, k, v) { D.surcharges[id] = D.surcharges[id] || {}; const n = parseFloat(String(v).replace(',', '.')); if (v === '' || isNaN(n)) delete D.surcharges[id][k]; else D.surcharges[id][k] = n; sauve(); rendre(); }
 function lier(cle) {
