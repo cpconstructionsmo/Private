@@ -97,7 +97,8 @@ const voir=(el,props)=>{let tr;TR.act(()=>{tr=TR.create(React.createElement(el,p
   M.utilisateurConnecte(AUTRE);
   data=base({retroReservees:[MOI]});
   TR.act(()=>{tr=TR.create(React.createElement(M.Donnees,{data,save(){},session:{user:{email:AUTRE}}}))});
-  chk(!/Rétrocessions|Les réserver/.test(texte(tr.root)),'un autre compte : le réglage n’apparaît pas');
+  /* (la carte « Version » peut citer la mise à jour : on cherche le réglage lui-même) */
+  chk(!/Les réserver à mon compte|Réservées à :|Visibles par tous les comptes|Les rendre visibles à tous/.test(texte(tr.root)),'un autre compte : le réglage n’apparaît pas');
   TR.act(()=>tr.unmount());
 }
 M.utilisateurConnecte('');
