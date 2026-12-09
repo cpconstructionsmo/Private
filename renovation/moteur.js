@@ -36,10 +36,11 @@
     if (!(sol > 0)) alertes.push('Surface de sol manquante.');
     if (!(H > 0)) alertes.push('Hauteur sous plafond manquante.');
 
-    let ouv = 0, largPortes = 0;
+    let ouv = 0, largPortes = 0, nbPortes = 0, nbFenetres = 0, nbPassages = 0;
     (p.ouvertures || []).forEach((o) => {
       const n = Math.max(1, num(o.nb) || 1);
       ouv += n * num(o.largeur) * num(o.hauteur);
+      if (o.type === 'porte') nbPortes += n; else if (o.type === 'fenetre') nbFenetres += n; else if (o.type === 'passage') nbPassages += n;
       if (o.type === 'porte' || o.type === 'passage') largPortes += n * num(o.largeur); // plinthe interrompue aussi à un passage
     });
     const mursBruts = perimetre * H;
@@ -49,7 +50,7 @@
       sol: arrondi(sol), plafond: arrondi(sol), perimetre: arrondi(perimetre),
       mursBruts: arrondi(mursBruts), ouvertures: arrondi(ouv), mursNets: arrondi(mursNets),
       plinthes: arrondi(Math.max(0, perimetre - largPortes)),
-      nbPieces: 1, alertes,
+      nbPieces: 1, nbPortes, nbFenetres, nbPassages, alertes,
     };
   }
 
@@ -93,7 +94,7 @@
       const a = [];
       if (!art) a.push('Prix à confirmer : aucun article du catalogue lié.');
       else if (art.pu == null) a.push('Article sans prix numérique dans la grille.');
-      if (!(qte > 0)) a.push('Quantité à vérifier : métré manquant.');
+      if (!(qte > 0)) a.push(/^nb/.test(l.grandeur) ? 'Aucune ouverture de ce type saisie dans la pièce : quantité à vérifier.' : 'Quantité à vérifier : métré manquant.');
       out.push({
         id: piece.id + ':' + comp.id + ':' + l.id, pieceId: piece.id, lot: comp.lot,
         compo: comp.id, ligneModele: l.id,

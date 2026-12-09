@@ -56,10 +56,10 @@ td input{padding:6px;font-size:14px;width:84px;text-align:right}
 <script>
 'use strict';
 const { mesurer, genererLignes, totaux, lireTarifCSV, chercher } = Moteur;
-const COMPOS = Compositions.COMPOSITIONS;
+const COMPOS = Compositions.COMPOSITIONS, PACKS = Compositions.PACKS;
 const CLE = 'cpRenovation:dossier', CLE_TARIF = 'cpRenovation:tarif'; // le tarif reste sur l'appareil, jamais dans le dépôt
 const vide = () => ({ client: { nom: '', adresse: '', tel: '', email: '', rdv: new Date().toISOString().slice(0, 10), notes: '' },
-  tva: 10, pieces: [], travaux: {}, liens: {}, surcharges: {}, reserves: '' });
+  tva: 10, pieces: [], travaux: {}, liens: {}, surcharges: {}, lignesLibres: [], reserves: '' });
 let D = JSON.parse(localStorage.getItem(CLE) || 'null') || vide();
 let TARIF = JSON.parse(localStorage.getItem(CLE_TARIF) || '{}');
 let ecran = 'client', pieceSel = null;
@@ -70,21 +70,31 @@ const nb = (x) => x.toLocaleString('fr-FR', { maximumFractionDigits: 2 });
 const uid = () => 'p' + Date.now().toString(36) + Math.floor(Math.random() * 1e3);
 
 // Toutes les lignes du budget, avec les corrections de l'utilisateur par-dessus le calcul.
-function toutesLesLignes() {
+// Une ligne retirée reste mémorisée (rétablissable) ; une ligne libre est ajoutée à la main.
+function toutesLesLignes(avecRetirees) {
   const out = [];
+  const finir = (l, nomPiece) => {
+    const s = D.surcharges[l.id] || {};
+    if (s.qte != null) l.qte = s.qte;
+    if (s.pu != null) { l.pu = s.pu; l.alertes = l.alertes.filter((a) => !/Prix|prix/.test(a)); }
+    if (s.tva != null) l.tva = s.tva;
+    l.retiree = !!s.retire; l.pieceNom = nomPiece;
+    if (!l.retiree || avecRetirees) out.push(l);
+  };
   D.pieces.forEach((p) => {
     const tr = D.travaux[p.id] || {};
     COMPOS.forEach((c) => {
       if (!tr[c.id]) return;
       genererLignes(p, c, tr[c.id].reponses || {}, TARIF, D.liens).forEach((l) => {
-        const s = D.surcharges[l.id] || {};
-        if (s.qte != null) l.qte = s.qte;
-        if (s.pu != null) { l.pu = s.pu; l.alertes = l.alertes.filter((a) => !/Prix|prix/.test(a)); }
-        if (s.tva != null) l.tva = s.tva;
-        l.compoNom = c.nom; l.pieceNom = p.nom; l.cleLien = c.id + ':' + l.ligneModele;
-        out.push(l);
+        if (tr[c.id].tva != null) l.tva = tr[c.id].tva; // taux du poste ; la correction d'une ligne passe par-dessus
+        l.compoNom = c.nom; l.cleLien = c.id + ':' + l.ligneModele;
+        finir(l, p.nom);
       });
     });
+    (D.lignesLibres || []).filter((x) => x.pieceId === p.id).forEach((x) => finir({
+      id: x.id, pieceId: p.id, lot: x.lot || 'Divers', designation: x.designation, unite: x.unite, qte: x.qte,
+      pu: x.pu == null ? null : x.pu, code: null, alertes: x.pu == null ? ['Prix à confirmer : à saisir.'] : [],
+      compoNom: 'Ligne ajoutée', cleLien: null, libre: true }, p.nom));
   });
   return out;
 }
@@ -169,11 +179,22 @@ function vTravaux() {
         : `<input type="number" step="any" min="0" value="${e(val)}" onchange="repondre('${p.id}','${c.id}','${q.id}',parseFloat(this.value)||0)">`;
       return `<div class="q"><span>${e(q.label)}</span>${ctrl}</div>`;
     }).join('') : '';
-    return `<div class="carte"><div class="rang" style="justify-content:space-between"><b>${e(c.nom)}</b><button class="b p ${actif ? 's' : ''}" onclick="basculeCompo('${p.id}','${c.id}')">${actif ? 'Retirer' : 'Ajouter'}</button></div>${qs}</div>`;
+    const tv = actif ? `<div class="q"><span>TVA de ce poste <span class="muted">(vide = taux du projet)</span></span><select class="tvasel" onchange="tvaCompo('${p.id}','${c.id}',this.value)"><option value="">Projet (${nb(D.tva)} %)</option>${[5.5, 10, 20].map((t) => `<option value="${t}" ${tr[c.id].tva === t ? 'selected' : ''}>${nb(t)} %</option>`).join('')}</select></div>` : '';
+    return `<div class="carte"><div class="rang" style="justify-content:space-between"><b>${e(c.nom)}</b><button class="b p ${actif ? 's' : ''}" onclick="basculeCompo('${p.id}','${c.id}')">${actif ? 'Retirer' : 'Ajouter'}</button></div>${qs}${tv}</div>`;
   }).join('');
-  return `<h2>Travaux</h2>${onglets}${cartes}<button class="b" onclick="aller('budget')">Voir le budget →</button>`;
+  const pack = `<div class="carte"><b>${e(PACKS[0].nom)}</b><div class="muted">Ajoute à chaque pièce les travaux habituels (peinture, sol, électricité ; salle de bains et plomberie selon le nom de la pièce). Rien n'est retiré ni modifié : seules les compositions absentes sont ajoutées.</div><p><button class="b s" onclick="appliquerPack()">Appliquer à toutes les pièces</button></p></div>`;
+  return `<h2>Travaux</h2>${pack}${onglets}${cartes}<button class="b" onclick="aller('budget')">Voir le budget →</button>`;
 }
 function basculeCompo(pid, cid) { D.travaux[pid] = D.travaux[pid] || {}; if (D.travaux[pid][cid]) delete D.travaux[pid][cid]; else D.travaux[pid][cid] = { reponses: {} }; sauve(); rendre(); }
+function tvaCompo(pid, cid, v) { const t = D.travaux[pid][cid]; if (v === '') delete t.tva; else t.tva = parseFloat(v); sauve(); rendre(); }
+function appliquerPack() {
+  const plan = D.pieces.map((p) => ({ p, ajout: PACKS[0].choisir(p).filter((id) => !(D.travaux[p.id] || {})[id]) })).filter((x) => x.ajout.length);
+  if (!plan.length) return alert('Toutes les pièces ont déjà ces travaux : rien à ajouter.');
+  const nom = (id) => COMPOS.find((c) => c.id === id).nom;
+  if (!confirm(plan.map((x) => x.p.nom + ' : ' + x.ajout.map(nom).join(', ')).join('\n') + '\n\nAjouter ces travaux ? (rien n\'est retiré)')) return;
+  plan.forEach((x) => { D.travaux[x.p.id] = D.travaux[x.p.id] || {}; x.ajout.forEach((id) => { D.travaux[x.p.id][id] = { reponses: {} }; }); });
+  sauve(); rendre();
+}
 function repondre(pid, cid, qid, v) { D.travaux[pid][cid].reponses[qid] = v; sauve(); rendre(); }
 
 function vTarif() {
@@ -194,22 +215,25 @@ function viderTarif() { if (confirm('Vider le catalogue de cet appareil ?')) { T
 function rechTarif(q) { document.getElementById('rt').innerHTML = chercher(TARIF, q, 30).map((a) => `<div class="res"><b>${e(a.code)}</b> ${e(a.designation)}<div class="muted">${e(a.unite)} · ${a.pu == null ? 'sans prix' : eur(a.pu) + ' HT'}</div></div>`).join(''); }
 
 function vBudget() {
-  const L = toutesLesLignes();
-  if (!L.length) return `<h2>Budget</h2><p class="muted">Aucun travail sélectionné.</p><button class="b" onclick="aller('travaux')">Choisir les travaux</button>`;
+  const L = toutesLesLignes(), R = toutesLesLignes(true).filter((l) => l.retiree);
+  if (!L.length && !R.length) return `<h2>Budget</h2><p class="muted">Aucun travail sélectionné.</p><button class="b" onclick="aller('travaux')">Choisir les travaux</button>`;
   const T = totaux(L, D.tva);
   const parPiece = D.pieces.map((p) => {
-    const ls = L.filter((l) => l.pieceId === p.id); if (!ls.length) return '';
+    const ls = L.filter((l) => l.pieceId === p.id), rs = R.filter((l) => l.pieceId === p.id); if (!ls.length && !rs.length) return '';
     const rows = ls.map((l) => {
       const alerte = l.alertes.length ? `<div class="alerte">⚠ ${e(l.alertes.join(' '))}</div>` : '';
-      const lier = !l.code ? `<button class="b s p noprint" onclick="lier('${l.cleLien}')">Lier un article</button>` : `<span class="muted">${e(l.code)}</span>`;
-      return `<tr><td>${e(l.designation)} ${lier}${alerte}<div class="muted">${e(l.compoNom)}</div></td>
+      const act = l.libre ? `<button class="b s p noprint" onclick="supprLibre('${l.id}')">Supprimer</button>` : `<button class="b s p noprint" title="Retirer cette ligne du budget (rétablissable)" onclick="retirerLigne('${l.id}')">✕ Retirer</button>`;
+      const lier = l.libre ? '' : !l.code ? `<button class="b s p noprint" onclick="lier('${l.cleLien}')">Lier un article</button>` : `<span class="muted">${e(l.code)}</span>`;
+      return `<tr><td>${e(l.designation)} ${lier} ${act}${alerte}<div class="muted">${e(l.compoNom)}</div></td>
       <td class="n"><input inputmode="decimal" value="${l.qte}" onchange="surcharge('${l.id}','qte',this.value)"> ${e(l.unite)}</td>
       <td class="n"><input inputmode="decimal" value="${l.pu == null ? '' : l.pu}" placeholder="à confirmer" onchange="surcharge('${l.id}','pu',this.value)"></td>
       <td class="n"><select class="tvasel" title="Taux de TVA de cette ligne" onchange="surcharge('${l.id}','tva',this.value)">${optsTva(l.tva)}</select></td>
       <td class="n">${l.pu == null ? '<span class="tag">à confirmer</span>' : eur(Moteur.arrondi(l.qte * l.pu))}</td></tr>`;
     }).join('');
     return `<div class="carte"><b>${e(p.nom)}</b> <span class="muted">· ${eur(T.parPiece[p.id] || 0)} HT</span><span class="noprint" style="float:right"><select class="tvasel" title="Même taux pour toutes les lignes de la pièce" onchange="tvaPiece('${p.id}',this.value);this.value=''"><option value="">TVA de la pièce…</option>${[5.5, 10, 20].map((t) => `<option value="${t}">Toute la pièce à ${nb(t)} %</option>`).join('')}<option value="reset">Toute la pièce : taux du projet</option></select></span>
-    <table><tr><th>Poste</th><th class="n">Qté</th><th class="n">PU HT</th><th class="n">TVA</th><th class="n">Total HT</th></tr>${rows}</table></div>`;
+    <table><tr><th>Poste</th><th class="n">Qté</th><th class="n">PU HT</th><th class="n">TVA</th><th class="n">Total HT</th></tr>${rows}</table>
+    <div class="rang noprint"><button class="b s p" onclick="ajoutLibre('${p.id}')">＋ Ligne libre</button></div>
+    ${rs.length ? `<div class="muted noprint">Retirées : ${rs.map((l) => `${e(l.designation)} <button class="b s p" onclick="retablirLigne('${l.id}')">Rétablir</button>`).join(' · ')}</div>` : ''}</div>`;
   }).join('');
   const lots = Object.keys(T.parLot).map((k) => `<tr><td>${e(k)}</td><td class="n">${eur(T.parLot[k])}</td></tr>`).join('');
   const tva = T.detailTva.map((d) => `<tr><td>TVA ${nb(d.taux)} % sur ${eur(d.baseHT)}</td><td class="n">${eur(d.tva)}</td></tr>`).join('');
@@ -226,6 +250,19 @@ function vBudget() {
 }
 // TVA par ligne : « Projet » (vide) = le taux général ; un taux choisi ne bouge plus quand on change le taux général.
 function optsTva(t) { return `<option value="">Projet (${nb(D.tva)} %)</option>` + [5.5, 10, 20].map((x) => `<option value="${x}" ${t === x ? 'selected' : ''}>${nb(x)} %</option>`).join(''); }
+function retirerLigne(id) { D.surcharges[id] = D.surcharges[id] || {}; D.surcharges[id].retire = true; sauve(); rendre(); }
+function retablirLigne(id) { delete D.surcharges[id].retire; sauve(); rendre(); }
+// Ligne libre : un poste qu'aucune composition ne prévoit (prix laissé vide = à confirmer).
+function ajoutLibre(pid) {
+  const des = (prompt('Désignation du poste') || '').trim(); if (!des) return;
+  const unite = (prompt('Unité (m², ml, u, forfait…)', 'u') || 'u').trim();
+  const qte = parseFloat((prompt('Quantité', '1') || '').replace(',', '.')); if (!(qte > 0)) return alert('Quantité invalide : rien n\'a été ajouté.');
+  const brut = (prompt('Prix unitaire HT (vide = à confirmer)', '') || '').replace(',', '.').trim();
+  const pu = brut !== '' && isFinite(parseFloat(brut)) ? parseFloat(brut) : null;
+  (D.lignesLibres = D.lignesLibres || []).push({ id: 'lib' + uid(), pieceId: pid, lot: 'Divers', designation: des, unite, qte, pu });
+  sauve(); rendre();
+}
+function supprLibre(id) { if (!confirm('Supprimer cette ligne ?')) return; D.lignesLibres = D.lignesLibres.filter((x) => x.id !== id); delete D.surcharges[id]; sauve(); rendre(); }
 function tvaPiece(pid, v) {
   toutesLesLignes().filter((l) => l.pieceId === pid).forEach((l) => {
     D.surcharges[l.id] = D.surcharges[l.id] || {};

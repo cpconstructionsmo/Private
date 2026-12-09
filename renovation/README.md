@@ -25,8 +25,8 @@ dossier `renovation/`, sans dépendance ni compilation (`index.html`).
   change le taux général ; le total ventile la TVA par taux, arrondie par taux à la fin.
 - Dossier gardé sur l'appareil (localStorage), export / import JSON, impression PDF.
 
-Tests : `node renovation/tests/t_moteur.js`, `node renovation/tests/t_scan.js` ; Chromium :
-`cd tests && node ../renovation/tests/parcours_navigateur.js` et `…/scan_navigateur.js`, `…/tva_navigateur.js`
+Tests : `node renovation/tests/t_moteur.js`, `node renovation/tests/t_scan.js`, `node renovation/tests/t_compositions.js` ; Chromium :
+`cd tests && node ../renovation/tests/parcours_navigateur.js` et `…/scan_navigateur.js`, `…/tva_navigateur.js`, `…/compositions_navigateur.js`
 (scans fictifs de `tests/releve_scan_fictif.js`, aucune donnée client).
 
 Pas encore fait : plusieurs étages d'un même scan, synchronisation iPhone / PC,
