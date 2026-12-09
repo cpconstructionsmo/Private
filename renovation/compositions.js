@@ -110,8 +110,55 @@
         { id: 'inter', designation: 'Interrupteur / va-et-vient', unite: 'u', grandeur: 'q:inter' },
       ],
     },
+    {
+      id: 'plomberie', nom: 'Rénovation plomberie de la pièce', lot: 'Plomberie',
+      questions: [
+        OUI_NON('depose', 'Dépose des appareils et réseaux existants ?', true),
+        { id: 'points', label: 'Points d\'eau à alimenter et évacuer', type: 'nombre', defaut: 1 },
+        OUI_NON('lavabo', 'Lavabo / vasque à poser ?', false),
+        OUI_NON('evier', 'Évier à poser ?', false),
+        OUI_NON('wc', 'WC à poser ?', false),
+        OUI_NON('chauffeEau', 'Chauffe-eau à remplacer ?', false),
+      ],
+      lignes: [
+        { id: 'depose', designation: 'Dépose des appareils sanitaires et réseaux existants', unite: 'forfait', grandeur: 'fixe', si: { q: 'depose', egal: true } },
+        { id: 'alim', designation: 'Alimentation en eau (par point d\'eau)', unite: 'u', grandeur: 'q:points' },
+        { id: 'evac', designation: 'Évacuation (par point d\'eau)', unite: 'u', grandeur: 'q:points' },
+        { id: 'lavabo', designation: 'Lavabo / vasque et robinetterie', unite: 'u', grandeur: 'fixe', si: { q: 'lavabo', egal: true } },
+        { id: 'evier', designation: 'Évier et robinetterie', unite: 'u', grandeur: 'fixe', si: { q: 'evier', egal: true } },
+        { id: 'wc', designation: 'WC', unite: 'u', grandeur: 'fixe', si: { q: 'wc', egal: true } },
+        { id: 'chauffeEau', designation: 'Chauffe-eau', unite: 'u', grandeur: 'fixe', si: { q: 'chauffeEau', egal: true } },
+      ],
+    },
+    {
+      // Les quantités viennent des portes et fenêtres saisies (ou lues dans le scan) de la pièce.
+      id: 'menuiseries', nom: 'Menuiseries (fenêtres et portes de la pièce)', lot: 'Menuiseries',
+      questions: [
+        OUI_NON('depose', 'Dépose des menuiseries existantes ?', true),
+        OUI_NON('fenetres', 'Remplacer les fenêtres ?', true),
+        OUI_NON('portes', 'Remplacer les portes intérieures ?', false),
+      ],
+      lignes: [
+        { id: 'depose', designation: 'Dépose des menuiseries existantes', unite: 'forfait', grandeur: 'fixe', si: { q: 'depose', egal: true } },
+        { id: 'fenetres', designation: 'Fourniture et pose de fenêtres (une par fenêtre saisie)', unite: 'u', grandeur: 'nbFenetres', si: { q: 'fenetres', egal: true } },
+        { id: 'portes', designation: 'Fourniture et pose de blocs-portes (un par porte saisie)', unite: 'u', grandeur: 'nbPortes', si: { q: 'portes', egal: true } },
+      ],
+    },
   ];
 
-  const API = { COMPOSITIONS };
+  // Packs : composent plusieurs compositions d'un coup. Ils n'ajoutent que ce qui manque :
+  // une composition déjà choisie (et ses réponses) n'est jamais touchée ni retirée.
+  const PACKS = [{
+    id: 'reno_complete', nom: 'Rénovation complète du logement',
+    // Choix selon le nom de la pièce ; la pièce reste modifiable ensuite, composition par composition.
+    choisir(piece) {
+      const n = String(piece.nom || '').toLowerCase();
+      if (/bain|sdb|douche|salle d.eau/.test(n)) return ['sdb', 'elec'];
+      if (/wc|toilette|cuisine/.test(n)) return ['peinture', 'sol', 'plomberie', 'elec'];
+      return ['peinture', 'sol', 'elec'];
+    },
+  }];
+
+  const API = { COMPOSITIONS, PACKS };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.Compositions = API;
 })(typeof window !== 'undefined' ? window : globalThis);
