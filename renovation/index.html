@@ -49,6 +49,8 @@ td input{padding:6px;font-size:14px;width:84px;text-align:right}
 <div id="dlg"><div class="f" id="dlgc"></div></div>
 
 <script src="moteur.js"></script>
+<script src="../releve/moteur/convertisseur.js"></script>
+<script src="scan.js"></script>
 <script src="compositions.js"></script>
 <script>
 'use strict';
@@ -123,7 +125,21 @@ function vPieces() {
       <div class="muted">Pièce en L ou irrégulière : ajoutez-la en plusieurs pièces rectangulaires, ou corrigez la surface ici.</div></details></div>`;
   }).join('');
   return `<h2>Pièces</h2>${cartes || '<p class="muted">Aucune pièce. Ajoutez la première.</p>'}
-  <div class="rang"><button class="b" onclick="ajoutPiece()">＋ Ajouter une pièce</button>${D.pieces.length ? `<button class="b s" onclick="aller('travaux')">Suite : les travaux →</button>` : ''}</div>`;
+  <div class="rang"><button class="b" onclick="ajoutPiece()">＋ Ajouter une pièce</button><button class="b s" onclick="document.getElementById('fscan').click()">📡 Importer un scan OpenPlan 3D</button><input id="fscan" class="imp" type="file" onchange="importerScan(this.files[0]);this.value=''">${D.pieces.length ? `<button class="b s" onclick="aller('travaux')">Suite : les travaux →</button>` : ''}</div>`;
+}
+// Le fichier d'OpenPlan 3D est accepté même sans extension. Les pièces s'ajoutent, rien n'est remplacé.
+function importerScan(f) {
+  if (!f) return;
+  const r = new FileReader();
+  r.onload = () => {
+    try {
+      const res = Scan.lireScan(r.result, { convertirRoomPlan, estRoomPlan, doublonsPortesCoin });
+      const noms = res.pieces.map((p) => p.nom + ' (' + nb(mesurer(p).sol) + ' m²)').join('\n');
+      if (!confirm(res.pieces.length + ' pièce(s) lue(s) dans le scan :\n' + noms + (res.avertissements.length ? '\n\n⚠ ' + res.avertissements.join('\n⚠ ') : '') + '\n\nLes ajouter au dossier ?')) return;
+      D.pieces.push(...res.pieces); sauve(); rendre();
+    } catch (err) { alert(err.message + '\nRien n\'a été changé.'); }
+  };
+  r.readAsText(f, 'utf-8');
 }
 function ajoutPiece() { D.pieces.push({ id: uid(), nom: 'Pièce ' + (D.pieces.length + 1), longueur: '', largeur: '', hauteur: 2.5, ouvertures: [] }); sauve(); rendre(); }
 function suppPiece(id) { if (!confirm('Supprimer cette pièce et ses travaux ?')) return; D.pieces = D.pieces.filter((p) => p.id !== id); delete D.travaux[id]; sauve(); rendre(); }

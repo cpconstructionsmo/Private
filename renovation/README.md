@@ -8,14 +8,23 @@ dossier `renovation/`, sans dépendance ni compilation (`index.html`).
   taux, import CSV du catalogue, recherche tolérante.
 - `compositions.js` : compositions de travaux **sans prix** (peinture, sol,
   doublage, cloison, salle de bains, électricité) avec leurs questions.
+- `scan.js` : lecteur d'export **OpenPlan 3D** (Apple RoomPlan, fichier accepté même sans
+  extension). Onglet « Pièces » › « 📡 Importer un scan ». La lecture du scan est faite par
+  `releve/moteur/convertisseur.js` (déjà éprouvé sur des scans réels, donc non réécrit : ne pas
+  le déplacer sans adapter `index.html`). Pièces rectangulaires → longueur × largeur ;
+  pièces en L ou irrégulières → surface et périmètre du contour, en correction visible ; portes,
+  fenêtres et passages déduits des murs. Rien n'est corrigé en silence : côtés estimés, forme
+  irrégulière et porte vue deux fois dans un coin sont signalés, les pièces s'ajoutent sans
+  rien écraser, et l'aperçu demande confirmation.
 - Les prix (grille d'avril 2026, HT) s'importent depuis l'appareil
   (onglet « Tarifs », CSV `Code;Désignation;Unité;PU`) et **ne sont jamais dans
   le dépôt public**. Sans article lié, une ligne reste « à confirmer » ; aucune
   marge n'est appliquée.
 - Dossier gardé sur l'appareil (localStorage), export / import JSON, impression PDF.
 
-Tests : `node renovation/tests/t_moteur.js` ; parcours Chromium :
-`cd tests && node ../renovation/tests/parcours_navigateur.js`.
+Tests : `node renovation/tests/t_moteur.js`, `node renovation/tests/t_scan.js` ; Chromium :
+`cd tests && node ../renovation/tests/parcours_navigateur.js` et `…/scan_navigateur.js`
+(scans fictifs de `tests/releve_scan_fictif.js`, aucune donnée client).
 
-Pas encore fait : lecture des scans OpenPlan 3D, synchronisation iPhone / PC,
+Pas encore fait : plusieurs étages d'un même scan, synchronisation iPhone / PC,
 PWA hors ligne, TVA par ligne dans l'interface (le moteur la gère déjà).
