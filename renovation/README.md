@@ -29,11 +29,24 @@ dossier `renovation/`, sans dépendance ni compilation (`index.html`).
 - TVA par ligne : chaque ligne du budget a son taux (5,5 / 10 / 20 %, ou « Projet » = taux général),
   et un menu change toute une pièce d'un coup. Un taux choisi sur une ligne ne bouge plus quand on
   change le taux général ; le total ventile la TVA par taux, arrondie par taux à la fin.
-- Dossier gardé sur l'appareil (localStorage), export / import JSON, impression PDF.
+- **Synchronisation iPhone / PC** (`sync.js`, onglet « Dossiers », pastille ☁ en haut) : plusieurs
+  dossiers, chacun gardé d'abord sur l'appareil (localStorage) puis envoyé à Supabase une fois
+  connecté (même compte que le relevé). Le serveur porte un numéro de version par dossier : on
+  fusionne à trois voies (ce qu'on avait au dernier échange, ce qu'on a, ce que l'autre appareil
+  a écrit), puis on n'écrit que si la version n'a pas bougé. Champs différents = tout est gardé ;
+  même champ modifié des deux côtés = un **conflit** signalé (valeur de l'appareil qui envoie
+  gardée, « Prendre l'autre » en un clic) ; une suppression contre une modification garde la
+  modification. Hors ligne, tout s'enregistre et part au retour du réseau. Un dossier se **range**
+  (jamais supprimé). L'ancien dossier unique est repris tel quel. Le catalogue tarifaire se
+  partage de la même façon (ligne « tarif » de `renovation_reglages`) : on l'importe une fois.
+  Photos, scans et documents ne se synchronisent pas (hors périmètre).
+  **Installation (une fois, par la personne qui administre Supabase, jamais depuis l'application)** :
+  lancer `supabase/renovation/schema.sql` dans l'éditeur SQL ; inscription libre fermée.
+- Dossier gardé sur l'appareil (localStorage), export / import JSON (un import crée un nouveau
+  dossier, il ne remplace rien), impression PDF.
 
-Tests : `node renovation/tests/t_moteur.js`, `node renovation/tests/t_scan.js`, `node renovation/tests/t_compositions.js` ; Chromium :
-`cd tests && node ../renovation/tests/parcours_navigateur.js` et `…/scan_navigateur.js`, `…/tva_navigateur.js`, `…/compositions_navigateur.js`
+Tests : `node renovation/tests/t_moteur.js`, `node renovation/tests/t_scan.js`, `node renovation/tests/t_compositions.js`, `node renovation/tests/t_sync.js` ; Chromium :
+`cd tests && node ../renovation/tests/parcours_navigateur.js` et `…/scan_navigateur.js`, `…/tva_navigateur.js`, `…/compositions_navigateur.js`, `…/sync_navigateur.js` (deux appareils et un faux serveur)
 (scans fictifs de `tests/releve_scan_fictif.js`, aucune donnée client).
 
-Pas encore fait : plusieurs étages d'un même scan, synchronisation iPhone / PC,
-PWA hors ligne.
+Pas encore fait : plusieurs étages d'un même scan, PWA hors ligne, photos et documents synchronisés.
