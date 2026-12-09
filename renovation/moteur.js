@@ -32,6 +32,7 @@
     const c = p.corr || {};
     if (c.sol != null && c.sol !== '') sol = num(c.sol);
     if (c.perimetre != null && c.perimetre !== '') perimetre = num(c.perimetre);
+    ((p.scan && p.scan.alertes) || []).forEach((a) => alertes.push(a)); // signalements du scan
     if (!(sol > 0)) alertes.push('Surface de sol manquante.');
     if (!(H > 0)) alertes.push('Hauteur sous plafond manquante.');
 
@@ -39,7 +40,7 @@
     (p.ouvertures || []).forEach((o) => {
       const n = Math.max(1, num(o.nb) || 1);
       ouv += n * num(o.largeur) * num(o.hauteur);
-      if (o.type === 'porte') largPortes += n * num(o.largeur);
+      if (o.type === 'porte' || o.type === 'passage') largPortes += n * num(o.largeur); // plinthe interrompue aussi à un passage
     });
     const mursBruts = perimetre * H;
     let mursNets = Math.max(0, mursBruts - ouv);
