@@ -30,4 +30,4 @@ Tests : `node renovation/tests/t_moteur.js`, `node renovation/tests/t_scan.js` ;
 (scans fictifs de `tests/releve_scan_fictif.js`, aucune donnée client).
 
 Pas encore fait : plusieurs étages d'un même scan, synchronisation iPhone / PC,
-PWA hors ligne, TVA par ligne dans l'interface (le moteur la gère déjà).
+PWA hors ligne.
