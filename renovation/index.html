@@ -30,6 +30,8 @@ button.b.p{padding:7px 10px;font-size:14px}
 table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{padding:6px 4px;border-bottom:1px solid var(--bord);text-align:left;vertical-align:middle}
 td.n,th.n{text-align:right;white-space:nowrap}
+button.pastille{border:0;border-radius:99px;padding:5px 11px;font-size:13px;background:rgba(255,255,255,.18);color:#fff;cursor:pointer;margin-left:auto}
+button.pastille.ok{background:#1d7a46}button.pastille.att{background:#b45309}button.pastille.mal{background:#b91c1c}
 select.tvasel{width:auto;padding:5px;font-size:13px}
 td input{padding:6px;font-size:14px;width:84px;text-align:right}
 .tot{font-size:18px;font-weight:700}
@@ -44,12 +46,14 @@ td input{padding:6px;font-size:14px;width:84px;text-align:right}
 </style>
 </head>
 <body>
-<header><b>CP RENOVATION</b><small id="ver">V0.9 · préchiffrage rénovation</small></header>
+<header><b>CP RENOVATION</b><button id="pastille" class="pastille" onclick="aller('dossiers')" title="Synchronisation">☁ …</button><small id="ver">V0.9 · préchiffrage rénovation</small></header>
 <main id="vue"></main>
 <nav id="nav"></nav>
 <div id="dlg"><div class="f" id="dlgc"></div></div>
 
+<script src="https://unpkg.com/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="moteur.js"></script>
+<script src="sync.js"></script>
 <script src="../releve/moteur/convertisseur.js"></script>
 <script src="scan.js"></script>
 <script src="compositions.js"></script>
@@ -57,13 +61,83 @@ td input{padding:6px;font-size:14px;width:84px;text-align:right}
 'use strict';
 const { mesurer, genererLignes, totaux, lireTarifCSV, chercher } = Moteur;
 const COMPOS = Compositions.COMPOSITIONS, PACKS = Compositions.PACKS;
-const CLE = 'cpRenovation:dossier', CLE_TARIF = 'cpRenovation:tarif'; // le tarif reste sur l'appareil, jamais dans le dépôt
-const vide = () => ({ client: { nom: '', adresse: '', tel: '', email: '', rdv: new Date().toISOString().slice(0, 10), notes: '' },
+// Plusieurs dossiers, tous gardés sur l'appareil (localStorage) puis synchronisés avec le serveur (sync.js).
+// Le catalogue tarifaire reste hors du dépôt : sur l'appareil, et sur le serveur réservé aux utilisateurs connectés.
+const CLE_DOSSIERS = 'cpRenovation:dossiers', CLE_ACTIF = 'cpRenovation:actif', CLE_ANCIEN = 'cpRenovation:dossier';
+const CLE_TARIF = 'cpRenovation:tarif', CLE_TARIF_META = 'cpRenovation:tarifMeta';
+// Même projet Supabase que le relevé ; la clé « publishable » est publique par conception (les droits sont dans le schéma SQL).
+const SUPABASE_URL = 'https://gxfrughmwkvdepvkhufv.supabase.co', SUPABASE_KEY = 'sb_publishable_JCBSnZhTaKlpSIZeXAeMkw_2OvI6YIr';
+const nouvelId = () => (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
+  : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); });
+const vide = () => ({ id: nouvelId(), archive: false, client: { nom: '', adresse: '', tel: '', email: '', rdv: new Date().toISOString().slice(0, 10), notes: '' },
   tva: 10, pieces: [], travaux: {}, liens: {}, surcharges: {}, lignesLibres: [], reserves: '' });
-let D = JSON.parse(localStorage.getItem(CLE) || 'null') || vide();
+const normaliser = (d) => Object.assign(vide(), d, { id: d.id });
+const magasin = { lire: () => { try { return JSON.parse(localStorage.getItem(CLE_DOSSIERS) || '{}'); } catch (_) { return {}; } }, ecrire: (o) => localStorage.setItem(CLE_DOSSIERS, JSON.stringify(o)) };
+let D, ecran = 'client', pieceSel = null, SESSION = null, ETAT = { etat: 'attente' }, voirRanges = false, minuteur = null;
+// Un dossier reçu du serveur remplace celui de l'écran s'il est ouvert ; on ne redessine pas pendant une saisie.
+function reRendreSiPossible() { const a = document.activeElement; if (a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)) { setTimeout(reRendreSiPossible, 1500); return; } rendre(); }
+const STOCK = Sync.creerStock(magasin, (id, donnees) => {
+  const actif = D && id === D.id;
+  if (actif) D = normaliser(donnees);
+  if (actif || ecran === 'dossiers') reRendreSiPossible(); // la liste des dossiers suit ce qui arrive du serveur
+  majPastille();
+});
+(function chargerActif() {
+  const tous = magasin.lire(); let id = localStorage.getItem(CLE_ACTIF);
+  if (!Object.keys(tous).length) {
+    // le dossier unique d'avant la synchronisation devient un dossier comme les autres (l'ancienne clé reste intacte)
+    let ancien = null; try { ancien = JSON.parse(localStorage.getItem(CLE_ANCIEN) || 'null'); } catch (_) {}
+    if (ancien && ancien.pieces) { ancien.id = ancien.id || nouvelId(); STOCK.enregistrer(ancien.id, ancien); id = ancien.id; localStorage.setItem(CLE_ACTIF, id); }
+  }
+  const rec = magasin.lire()[id] || Object.values(magasin.lire()).filter((r) => !r.donnees.archive).sort((a, b) => ((b.maj || '') > (a.maj || '') ? 1 : -1))[0];
+  D = rec ? normaliser(rec.donnees) : vide(); // un dossier neuf n'existe qu'à sa première saisie
+  localStorage.setItem(CLE_ACTIF, D.id);
+})();
 let TARIF = JSON.parse(localStorage.getItem(CLE_TARIF) || '{}');
-let ecran = 'client', pieceSel = null;
-const sauve = () => localStorage.setItem(CLE, JSON.stringify(D));
+const sauve = () => { STOCK.enregistrer(D.id, D); clearTimeout(minuteur); minuteur = setTimeout(lancerSynchro, 1500); majPastille(); };
+
+// ── Synchronisation ──
+const supaAbsent = { auth: { getSession: async () => ({ data: { session: null } }), onAuthStateChange: () => ({}), signOut: async () => ({}),
+  signInWithPassword: async () => ({ error: { message: 'pas de réseau pour l\'instant' } }) }, from: () => { throw { code: 'hors_ligne' }; } };
+const supa = window.supabase && window.supabase.createClient ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY) : supaAbsent;
+const SYNCHRO = Sync.creerSynchro({ supa, stock: STOCK, enLigne: () => navigator.onLine !== false, surEtat: (e) => { ETAT = e; majPastille(); } });
+const tarifMeta = () => { try { return JSON.parse(localStorage.getItem(CLE_TARIF_META) || '{}'); } catch (_) { return {}; } };
+const ecrireMeta = (m) => localStorage.setItem(CLE_TARIF_META, JSON.stringify(m));
+// Catalogue partagé : un import explicite remplace celui du serveur ; sinon on reprend celui d'un autre appareil.
+async function passeTarif() {
+  try {
+    const m = tarifMeta();
+    if (m.enAttente) { const v = await Sync.pousserReglage(supa, 'tarif', { tarif: TARIF }); ecrireMeta({ version: v, enAttente: false }); return; }
+    const l = await Sync.tirerReglage(supa, 'tarif');
+    if (l && l.version > (m.version || 0)) {
+      TARIF = (l.donnees && l.donnees.tarif) || {}; localStorage.setItem(CLE_TARIF, JSON.stringify(TARIF)); ecrireMeta({ version: l.version, enAttente: false });
+      if (ecran === 'tarif' || ecran === 'budget') reRendreSiPossible();
+    }
+  } catch (_) { /* le catalogue reste sur l'appareil ; l'état de la synchro des dossiers dit déjà ce qui bloque */ }
+}
+async function lancerSynchro() {
+  if (!SESSION) { ETAT = { etat: 'connexion', message: 'Non connecté : tout reste enregistré sur cet appareil.' }; majPastille(); return; }
+  await SYNCHRO.demander(); await passeTarif(); majPastille();
+}
+function majPastille() {
+  const b = document.getElementById('pastille'); if (!b) return;
+  const tous = Object.values(magasin.lire()), n = tous.filter((r) => r.enAttente).length, c = tous.reduce((s, r) => s + (r.conflits || []).length, 0);
+  let t = '☁ à jour', cl = 'ok';
+  if (!SESSION) { t = '☁ non connecté' + (n ? ' · ' + n + ' en attente' : ''); cl = 'att'; }
+  else if (ETAT.etat === 'synchro') { t = '☁ envoi…'; cl = ''; }
+  else if (ETAT.etat === 'horsligne') { t = '☁ hors ligne' + (n ? ' · ' + n + ' en attente' : ''); cl = 'att'; }
+  else if (ETAT.etat === 'installation' || ETAT.etat === 'autre') { t = '⚠ serveur à installer'; cl = 'mal'; }
+  else if (ETAT.etat === 'connexion') { t = '☁ reconnexion nécessaire'; cl = 'att'; }
+  else if (n) { t = '☁ ' + n + ' en attente'; cl = 'att'; }
+  if (c) t += ' · ⚠ ' + c + ' conflit' + (c > 1 ? 's' : '');
+  b.textContent = t; b.className = 'pastille ' + cl; b.title = ETAT.message || '';
+}
+supa.auth.getSession().then(({ data }) => { SESSION = data && data.session; majPastille(); lancerSynchro(); }).catch(() => {});
+if (supa.auth.onAuthStateChange) supa.auth.onAuthStateChange((ev, s) => { SESSION = s; majPastille(); if (s) lancerSynchro(); });
+window.addEventListener('online', lancerSynchro);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) lancerSynchro(); });
+setInterval(() => { if (!document.hidden) lancerSynchro(); }, 60000);
+
 const e = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const eur = (x) => (x == null ? '—' : x.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €');
 const nb = (x) => x.toLocaleString('fr-FR', { maximumFractionDigits: 2 });
@@ -100,15 +174,16 @@ function toutesLesLignes(avecRetirees) {
 }
 
 // ── Écrans ──
-const ECRANS = [['client', '👤', 'Client'], ['pieces', '📐', 'Pièces'], ['travaux', '🛠', 'Travaux'], ['tarif', '📚', 'Tarifs'], ['budget', '💶', 'Budget']];
+const ECRANS = [['client', '👤', 'Client'], ['pieces', '📐', 'Pièces'], ['travaux', '🛠', 'Travaux'], ['tarif', '📚', 'Tarifs'], ['budget', '💶', 'Budget'], ['dossiers', '📁', 'Dossiers']];
 function nav() {
   document.getElementById('nav').innerHTML = ECRANS.map(([k, i, t]) => `<button class="${k === ecran ? 'on' : ''}" onclick="aller('${k}')"><b>${i}</b>${t}</button>`).join('');
 }
 function aller(k) { ecran = k; rendre(); window.scrollTo(0, 0); }
 function rendre() {
   nav();
-  const v = document.getElementById('vue');
-  v.innerHTML = { client: vClient, pieces: vPieces, travaux: vTravaux, tarif: vTarif, budget: vBudget }[ecran]();
+  const v = document.getElementById('vue'), rc = magasin.lire()[D.id], nc = rc && rc.conflits ? rc.conflits.length : 0;
+  const bandeau = nc && ecran !== 'dossiers' ? `<div class="carte" style="border-color:var(--warn)">⚠ ${nc} champ(s) de ce dossier ont été modifiés des deux côtés (iPhone et PC). La version de cet appareil est gardée. <button class="b s p" onclick="aller('dossiers')">Voir</button></div>` : '';
+  v.innerHTML = bandeau + { client: vClient, pieces: vPieces, travaux: vTravaux, tarif: vTarif, budget: vBudget, dossiers: vDossiers }[ecran]();
 }
 
 function vClient() {
@@ -201,17 +276,17 @@ function vTarif() {
   const n = Object.keys(TARIF).length, sp = Object.values(TARIF).filter((a) => a.pu == null).length;
   return `<h2>Catalogue tarifaire</h2><div class="carte"><p><b>${n}</b> articles chargés sur cet appareil${sp ? ` · <span class="tag">${sp} sans prix numérique</span>` : ''}.</p>
   <p class="muted">Importez la grille (CSV ou tableur copié) : colonnes <b>Code ; Désignation ; Unité ; PU HT</b>. Les prix sont HT et restent sur cet appareil : ils ne sont jamais publiés. Pour un code en double, la première ligne est gardée. Aucun prix n'est inventé : sans article lié, une ligne reste « à confirmer ».</p>
-  <div class="rang"><input type="file" accept=".csv,.txt,.tsv" id="fcsv" style="max-width:260px"><button class="b" onclick="importTarif()">Importer</button>${n ? '<button class="b s" onclick="viderTarif()">Vider</button>' : ''}</div>
+  <div class="rang"><input type="file" accept=".csv,.txt,.tsv" id="fcsv" style="max-width:260px"><button class="b" onclick="importTarif()">Importer</button>${n ? '<button class="b s" onclick="viderTarif()">Vider cet appareil</button>' : ''}</div>
   <p class="muted">Depuis Excel : enregistrer au format « CSV (séparateur point-virgule) ».</p></div>
   <div class="carte"><label>Chercher dans le catalogue<input placeholder="code ou désignation…" oninput="rechTarif(this.value)"></label><div id="rt"></div></div>`;
 }
 function importTarif() {
   const f = document.getElementById('fcsv').files[0]; if (!f) return alert('Choisissez un fichier.');
   const r = new FileReader();
-  r.onload = () => { const { tarif, ignorees } = lireTarifCSV(r.result); TARIF = tarif; localStorage.setItem(CLE_TARIF, JSON.stringify(TARIF)); alert(Object.keys(tarif).length + ' articles importés' + (ignorees ? ' · ' + ignorees + ' lignes ignorées' : '') + '.'); rendre(); };
+  r.onload = () => { const { tarif, ignorees } = lireTarifCSV(r.result); TARIF = tarif; localStorage.setItem(CLE_TARIF, JSON.stringify(TARIF)); ecrireMeta({ version: tarifMeta().version || 0, enAttente: true }); lancerSynchro(); alert(Object.keys(tarif).length + ' articles importés' + (ignorees ? ' · ' + ignorees + ' lignes ignorées' : '') + '.'); rendre(); };
   r.readAsText(f, 'utf-8');
 }
-function viderTarif() { if (confirm('Vider le catalogue de cet appareil ?')) { TARIF = {}; localStorage.removeItem(CLE_TARIF); rendre(); } }
+function viderTarif() { if (confirm('Vider le catalogue de cet appareil ? (la copie du serveur n\'est pas touchée)')) { TARIF = {}; localStorage.removeItem(CLE_TARIF); rendre(); } }
 function rechTarif(q) { document.getElementById('rt').innerHTML = chercher(TARIF, q, 30).map((a) => `<div class="res"><b>${e(a.code)}</b> ${e(a.designation)}<div class="muted">${e(a.unite)} · ${a.pu == null ? 'sans prix' : eur(a.pu) + ' HT'}</div></div>`).join(''); }
 
 function vBudget() {
@@ -285,9 +360,47 @@ function exporter() {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(D, null, 1)], { type: 'application/json' }));
   a.download = 'dossier-' + ((D.client.nom || 'client').replace(/\W+/g, '_')) + '.json'; a.click();
 }
-function importer(f) { if (!f) return; const r = new FileReader(); r.onload = () => { try { const x = JSON.parse(r.result); if (!x.pieces) throw 0; D = Object.assign(vide(), x); sauve(); rendre(); } catch (_) { alert('Fichier illisible : rien n\'a été changé.'); } }; r.readAsText(f); }
-function nouveau() { if (confirm('Démarrer un nouveau dossier ? Pensez à exporter celui-ci avant.')) { D = vide(); pieceSel = null; sauve(); aller('client'); } }
-rendre();
+function importer(f) { if (!f) return; const r = new FileReader(); r.onload = () => { try { const x = JSON.parse(r.result); if (!x.pieces) throw 0; D = Object.assign(vide(), x, { id: nouvelId() }); localStorage.setItem(CLE_ACTIF, D.id); pieceSel = null; sauve(); alert('Dossier importé : il s\'ajoute à vos dossiers, rien n\'est remplacé.'); aller('client'); } catch (_) { alert('Fichier illisible : rien n\'a été changé.'); } }; r.readAsText(f); }
+function nouveau() { D = vide(); localStorage.setItem(CLE_ACTIF, D.id); pieceSel = null; sauve(); aller('client'); }
+function ouvrirDossier(id) { const r = magasin.lire()[id]; if (!r) return; D = normaliser(r.donnees); localStorage.setItem(CLE_ACTIF, id); pieceSel = null; aller('client'); }
+function ranger(id) {
+  if (id === D.id) { D.archive = !D.archive; sauve(); return rendre(); }
+  const r = magasin.lire()[id]; if (!r) return; const d = normaliser(r.donnees); d.archive = !d.archive; STOCK.enregistrer(id, d); clearTimeout(minuteur); minuteur = setTimeout(lancerSynchro, 1500); rendre();
+}
+async function connexion() {
+  const mail = document.getElementById('cx_mail').value.trim(), mdp = document.getElementById('cx_mdp').value;
+  const { error } = await supa.auth.signInWithPassword({ email: mail, password: mdp });
+  if (error) return alert('Connexion refusée : ' + (error.message || 'identifiants incorrects') + '.');
+  const { data } = await supa.auth.getSession(); SESSION = data && data.session; majPastille(); rendre(); lancerSynchro();
+}
+async function deconnexion() { await supa.auth.signOut(); SESSION = null; majPastille(); rendre(); }
+// Conflits : la valeur de cet appareil est déjà gardée ; on peut reprendre celle de l'autre.
+function libelleChemin(d, chemin) {
+  let cur = d; const out = [];
+  chemin.forEach((seg) => {
+    if (seg[0] === '#' && Array.isArray(cur)) { const x = cur.find((y) => y.id === seg.slice(1)); out.push(x ? (x.nom || x.designation || seg) : seg); cur = x; } else { out.push(seg); cur = cur && cur[seg]; }
+  });
+  return out.join(' › ');
+}
+const valeurCourte = (v) => v === undefined ? '(supprimé)' : typeof v === 'object' ? JSON.stringify(v).slice(0, 70) : String(v);
+function garderMien(i) { const c = magasin.lire()[D.id].conflits[i]; STOCK.reglerConflit(D.id, c.chemin); majPastille(); rendre(); }
+function prendreAutre(i) { const c = magasin.lire()[D.id].conflits[i]; Sync.poserChemin(D, c.chemin, c.distant === undefined ? undefined : JSON.parse(JSON.stringify(c.distant))); STOCK.reglerConflit(D.id, c.chemin); sauve(); rendre(); }
+function vDossiers() {
+  const tous = Object.values(magasin.lire()).sort((a, b) => ((b.maj || '') > (a.maj || '') ? 1 : -1));
+  const vus = tous.filter((r) => voirRanges || !r.donnees.archive), nbRanges = tous.length - tous.filter((r) => !r.donnees.archive).length;
+  const compte = SESSION
+    ? `<div class="carte"><b>☁ Synchronisation</b> <span class="muted">connecté : ${e(SESSION.user && SESSION.user.email)}</span><div class="muted">${e(ETAT.message || 'Vos dossiers sont enregistrés sur cet appareil et envoyés au serveur dès que possible.')}</div><p class="rang"><button class="b s p" onclick="lancerSynchro()">Synchroniser maintenant</button><button class="b s p" onclick="deconnexion()">Se déconnecter</button></p></div>`
+    : `<div class="carte"><b>☁ Connexion</b><div class="muted">Pour retrouver vos dossiers sur l'iPhone et sur le PC. Sans connexion, tout reste enregistré sur cet appareil.</div><div class="grille"><div><label>Adresse e-mail<input id="cx_mail" type="email" autocomplete="username"></label></div><div><label>Mot de passe<input id="cx_mdp" type="password" autocomplete="current-password"></label></div></div><p><button class="b" onclick="connexion()">Se connecter</button></p></div>`;
+  const rc = magasin.lire()[D.id], cf = (rc && rc.conflits) || [];
+  const conflits = cf.map((c, i) => `<div class="carte" style="border-color:var(--warn)"><b>⚠ ${e(libelleChemin(D, c.chemin))}</b><div>Cet appareil : <b>${e(valeurCourte(c.local))}</b> · Autre appareil : <b>${e(valeurCourte(c.distant))}</b></div><div class="muted">Modifié des deux côtés. La valeur de cet appareil est gardée.</div><div class="rang"><button class="b s p" onclick="garderMien(${i})">Garder le mien</button><button class="b p" onclick="prendreAutre(${i})">Prendre l'autre</button></div></div>`).join('');
+  const lignes = vus.map((r) => {
+    const d = r.donnees, actif = d.id === D.id, cl = d.client || {};
+    return `<div class="carte" ${actif ? 'style="border-color:var(--acc)"' : ''}><div class="rang" style="justify-content:space-between"><div><b>${e(cl.nom || 'Sans nom')}</b>${actif ? ' <span class="tag v">ouvert</span>' : ''}${r.enAttente ? ' <span class="tag">à envoyer</span>' : ''}${(r.conflits || []).length ? ' <span class="tag">⚠ conflit</span>' : ''}${d.archive ? ' <span class="tag">rangé</span>' : ''}<div class="muted">${e(cl.adresse || '')} · RDV ${e(cl.rdv || '')} · ${(d.pieces || []).length} pièce(s)</div></div><div class="rang">${actif ? '' : `<button class="b p" onclick="ouvrirDossier('${r.id}')">Ouvrir</button>`}<button class="b s p" onclick="ranger('${r.id}')">${d.archive ? 'Sortir du rangement' : 'Ranger'}</button></div></div></div>`;
+  }).join('');
+  return `<h2>Dossiers</h2>${compte}${conflits}<div class="rang" style="margin-bottom:10px"><button class="b" onclick="nouveau()">＋ Nouveau dossier</button>${nbRanges ? `<button class="b s" onclick="voirRanges=!voirRanges;rendre()">${voirRanges ? 'Masquer' : 'Voir'} les ${nbRanges} dossier(s) rangé(s)</button>` : ''}</div>${lignes || '<p class="muted">Aucun dossier enregistré pour l\'instant : le dossier en cours s\'enregistre dès la première saisie.</p>'}
+  <p class="muted">Un dossier rangé n'est jamais supprimé. Les photos et documents ne sont pas concernés : seuls les dossiers de préchiffrage se synchronisent.</p>`;
+}
+rendre(); majPastille();
 </script>
 </body>
 </html>
