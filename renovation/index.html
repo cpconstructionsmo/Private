@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>CP RENOVATION — Préchiffrage</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="../releve/icone-180.png">
+<meta name="theme-color" content="#1f3a5f">
 <style>
 :root{--bleu:#1f3a5f;--acc:#c8501e;--gris:#f3f4f6;--bord:#d5d9df;--ok:#1d7a46;--warn:#b45309}
 *{box-sizing:border-box}
@@ -55,6 +58,11 @@ td input{padding:6px;font-size:14px;width:84px;text-align:right}
 <div id="dlg"><div class="f" id="dlgc"></div></div>
 
 <script src="https://unpkg.com/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+/* Hors ligne : le service worker garde l'application sur l'appareil (sw.js).
+   Sans effet en file:// ou si le navigateur ne le gère pas. */
+if('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(function(){});
+</script>
 <script src="moteur.js"></script>
 <script src="sync.js"></script>
 <script src="rapport.js"></script>

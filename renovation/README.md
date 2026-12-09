@@ -53,4 +53,8 @@ Tests : `node renovation/tests/t_moteur.js`, `node renovation/tests/t_scan.js`, 
 
 Depuis le budget, « 📄 Rapport client » ouvre une page imprimable (PDF A4 par le navigateur) : lignes par lot ou par pièce, avec ou sans prix détaillés, total HT, TVA par taux, TTC, postes à chiffrer (hors total) et réserves. Jamais de codes catalogue, d'alertes internes, de notes ni de téléphone ; aucune marge. Moteur : `rapport.js`. Tests : `t_rapport.js`, `rapport_navigateur.js`.
 
-Pas encore fait : plusieurs étages d'un même scan, PWA hors ligne, photos et documents synchronisés.
+## Hors ligne
+
+L'application s'installe sur l'appareil (service worker `sw.js`, portée `renovation/` seulement ; manifeste `manifest.webmanifest`, « Ajouter à l'écran d'accueil » sur iPhone) et s'ouvre sans réseau. Réseau d'abord, cache sinon : avec du réseau on a toujours la dernière version. Les données vivent déjà sur l'appareil et partent à Supabase au retour du réseau (voir Synchronisation). Les appels à Supabase ne passent jamais par le cache. Les icônes sont celles, déjà publiées, du relevé CP (aucun logo nouveau). Monter `VERSION` dans `sw.js` à chaque livraison de `renovation/`. Test : `horsligne_navigateur.js`.
+
+Pas encore fait : plusieurs étages d'un même scan, photos et documents synchronisés.
