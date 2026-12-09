@@ -283,7 +283,7 @@ const GOOGLE_CLIENT_ID='587680123573-hcqogjqntf39rflu3bmme0oqvj91scmi.apps.googl
 /* Affiché dans l'onglet Données. À monter à chaque changement visible, pour
    qu'on puisse dire « vous devez voir tel numéro » au lieu de deviner si la
    page servie est à jour ou sortie du cache du navigateur. */
-const VERSION='2026-12-07 · Marchés : un lot acheté chez un fournisseur passe en achat de matériaux (et la reprise du chiffrage le propose)';
+const VERSION='2026-12-09 · Rétrocessions réservées à certains comptes (RÉGLAGES › Rétrocessions) : masquées pour les autres';
 /* les corps d'état s'écrivent en majuscules partout — sur les marchés comme
    sur les documents imprimés — à la façon des bordereaux fournisseurs
    (« 033 FACADES », « 058 GOUTTIERES ALU »…) : .toUpperCase() plutôt que de
@@ -7466,7 +7466,7 @@ function xlsxOctets(nomFeuille,lignes,largeurs){
    et la récapitulation (coût, marge, prix HT, TVA par taux, TTC). À usage
    interne : la marge et la rétrocession y figurent. Tests : t_chiffrage_xlsx.js. */
 const GRANDEUR_LIB={sol:'sol',murs:'murs',perimetre:'périmètre',portes:'portes',fenetres:'fenêtres',pieces:'pièces'};
-function chiffrageInterneLignes(p,majTarifs){
+function chiffrageInterneLignes(p,majTarifs,sansRetro){
   const r2=v=>Math.round((+v||0)*100)/100;
   const L=[['Poste / ligne','Détail','Unité','Quantité','PU HT','Montant HT','TVA %','Montant TTC','Rétrocession','D’après le plan']];
   const lignesQuantitatif=x=>((x.quantitatif&&x.quantitatif.lignes)||[]).forEach(l=>{
@@ -7492,9 +7492,11 @@ function chiffrageInterneLignes(p,majTarifs){
   L.push(['Prix TTC','','','','','','',prospectPrixTTC(p,majTarifs),'','']);
   const retro=((p&&p.postes)||[]).reduce((t,x)=>t+posteRetro(x,majTarifs),0)+optionsInclues(p).reduce((t,x)=>t+optionRetro(x,majTarifs,p),0);
   if(retro)L.push(['Rétrocession totale','','','','','','','',r2(retro),'']);
-  return L;
+  /* rétrocessions réservées : ni leur colonne, ni leur total */
+  return sansRetro?L.filter(l=>l[0]!=='Rétrocession totale').map(l=>l.filter((v,i)=>i!==8)):L;
 }
-const genererChiffrageInterneXlsx=(p,majTarifs)=>xlsxOctets('Chiffrage interne',chiffrageInterneLignes(p,majTarifs),[34,40,8,10,10,12,7,12,12,24]);
+const genererChiffrageInterneXlsx=(p,majTarifs,sansRetro)=>xlsxOctets('Chiffrage interne',chiffrageInterneLignes(p,majTarifs,sansRetro),
+  sansRetro?[34,40,8,10,10,12,7,12,24]:[34,40,8,10,10,12,7,12,12,24]);
 function genererProgrammeXlsx(prog,projet){
   const lignes=[['Catégorie','N°','Prestation','Proposition','Incluse','Lot MO','Hors coord.','Montant hors coordination',
     'Marque','Référence','Photos','Pièces jointes','Observations (interne)','Texte']];
@@ -7539,7 +7541,7 @@ const PTR_MIME={
    rétrocession poste par poste, coefficient de vente. Rien de tout cela ne
    doit atteindre le client — c'est un document à part, jamais celui remis
    en dossier de présentation. */
-function chiffrageInterneDocumentXml(p,px,majTarifs){
+function chiffrageInterneDocumentXml(p,px,majTarifs,sansRetro){
   const titre=t=>par(t,{b:true,sz:22,c:DOC_TERRA,sp:20,caps:true,av:220,ap:100,filet:DOC_TERRA});
   const entC=(l,t,jc)=>tc(l,par(t,{b:true,sz:16,c:DOC_TERRA,sp:16,caps:true,jc:jc,ap:0}),
     {fond:DOC_SABLE,bords:'<w:tcBorders><w:top '+bord(DOC_BRUN,8)+'/><w:left '+bord(DOC_BRUN,4)+'/>'
@@ -7579,10 +7581,14 @@ function chiffrageInterneDocumentXml(p,px,majTarifs){
   const pPostes=[
     titre('Postes'),
     postes.length
-      ?table([5000,2200,1400,1800],['Poste','Montant HT','Rétro %','Rétrocédé'],
+      ?(sansRetro
+        ?table([7000,3400],['Poste','Montant HT'],
+          postes.map(x=>[(x.libelle?majCorps(x.libelle):'(sans libellé)')+(majorationPourCorps(majTarifs,x.libelle)?' (majoré)':''),
+            eurDoc(posteMontantMajore(x,majTarifs))]))
+        :table([5000,2200,1400,1800],['Poste','Montant HT','Rétro %','Rétrocédé'],
         postes.map(x=>[(x.libelle?majCorps(x.libelle):'(sans libellé)')+(majorationPourCorps(majTarifs,x.libelle)?' (majoré)':''),
           eurDoc(posteMontantMajore(x,majTarifs)),
-          retroTauxAffiche(x),eurDoc(posteRetro(x,majTarifs))]))
+          retroTauxAffiche(x),eurDoc(posteRetro(x,majTarifs))])))
       :par('Aucun poste chiffré.',{sz:18,i:true,c:DOC_GRIS,ap:0}),
     postes.map(detailQuantitatif).join(''),
   ].join('');
@@ -7590,7 +7596,13 @@ function chiffrageInterneDocumentXml(p,px,majTarifs){
   const options=(p.optionsChiffrage||[]).filter(x=>(x.libelle||'').trim()||+x.montant);
   const pOptions=options.length?[
     titre('Options de chiffrage'),
-    options.some(optionAHonoraires)
+    sansRetro
+      ?table([3400,1700,2000,1700,1600],['Option','Montant HT','Honoraires CP','Prix HT','Inclus'],
+        options.map(x=>[(x.libelle?majCorps(x.libelle):'(sans libellé)')+(x.moinsValue?' (moins-value)':'')+(majorationPourCorps(majTarifs,x.libelle)?' (majoré)':''),
+          eurDoc(optionMontant(x,majTarifs,p)),
+          optionAHonoraires(x)?eurDoc(optionHonoraires(x,majTarifs,p))+(saisi(x.honoMontant)?' (forfait)':' ('+nb2(x.honoPct)+' %)'):'taux du projet',
+          eurDoc(optionPrix(x,majTarifs,p)),x.moinsValue?(x.incluse?'Déduite':'Non'):(x.incluse?'Oui':'Non')]))
+    :options.some(optionAHonoraires)
       ?table([2500,1400,1600,1500,800,1000,1600],['Option','Montant HT','Honoraires CP','Prix HT','Inclus','Rétro %','Rétrocédé'],
         options.map(x=>[(x.libelle?majCorps(x.libelle):'(sans libellé)')+(x.moinsValue?' (moins-value)':'')+(majorationPourCorps(majTarifs,x.libelle)?' (majoré)':''),
           eurDoc(optionMontant(x,majTarifs,p)),
@@ -7604,11 +7616,11 @@ function chiffrageInterneDocumentXml(p,px,majTarifs){
     /* le calcul d'une option qui remplace une prestation : à vérifier ligne à ligne */
     options.filter(optionAvecInitiale).map(x=>{
       const d=optionDetail(x,majTarifs,p);
-      const r=+x.retroPct>0&&!saisi(x.retroMontant);
+      const r=!sansRetro&&+x.retroPct>0&&!saisi(x.retroMontant);
       return par((x.libelle?majCorps(x.libelle):'Option')+' : prestation choisie'+(r?' (rétrocession '+nb2(x.retroPct)+' % comprise)':'')+' '+eurDoc(d.choisi)
         +' − prestation initiale '+(d.initiale.perdu?'(poste supprimé du chiffrage : rien n’est déduit)'
           :(d.initiale.libelle?'« '+d.initiale.libelle+' »'+(d.initiale.poste?' (poste du chiffrage) ':' '):'')+eurDoc(d.initiale.montant))
-        +' = '+eurDoc(d.prix)+(d.retro?' (dont rétrocession '+eurDoc(d.retro)+')':'')
+        +' = '+eurDoc(d.prix)+(d.retro&&!sansRetro?' (dont rétrocession '+eurDoc(d.retro)+')':'')
         +(optionAHonoraires(x)?' ; honoraires CP '+eurDoc(optionHonoraires(x,majTarifs,p)):'')
         +' ; prix de l’option '+eurDoc(optionPrix(x,majTarifs,p))+' HT.',{sz:16,c:DOC_GRIS,jc:'both',av:60,ap:0});
     }).join(''),
@@ -7634,8 +7646,8 @@ function chiffrageInterneDocumentXml(p,px,majTarifs){
         :[tr([celC(6200,'TVA '+tva+' %','left'),celC(4200,eurDoc(Math.round((ttc-ht)*100)/100),'right')])]),
       tr([celC(6200,'Prix de vente TTC','left'),celC(4200,eurDoc(ttc)+' TTC','right')]),
       tr([celC(6200,'Ratio au m² pondéré','left'),celC(4200,eurM2(ratio),'right')]),
-      tr([celC(6200,'Rétrocession totale prévue','left'),celC(4200,eurDoc(retro)+' HT','right')]),
-      tr([celC(6200,'Recette totale (marge + rétrocession)','left'),celC(4200,eurDoc(marge+retro)+' HT','right')]),
+      ...(sansRetro?[]:[tr([celC(6200,'Rétrocession totale prévue','left'),celC(4200,eurDoc(retro)+' HT','right')]),
+        tr([celC(6200,'Recette totale (marge + rétrocession)','left'),celC(4200,eurDoc(marge+retro)+' HT','right')])]),
     ],{}),
   ].join('');
 
@@ -7646,10 +7658,10 @@ function chiffrageInterneDocumentXml(p,px,majTarifs){
     +'<w:cols w:space="708"/><w:docGrid w:linePitch="360"/></w:sectPr>'
     +'</w:body></w:document>';
 }
-async function genererChiffrageInterneDocx(p,majTarifs){
+async function genererChiffrageInterneDocx(p,majTarifs,sansRetro){
   let logo=null;
   try{logo=await logoDocx()}catch(e){/* sans logo, le document reste lisible */}
-  return fabriquerDocx(chiffrageInterneDocumentXml(p,logo,majTarifs),
+  return fabriquerDocx(chiffrageInterneDocumentXml(p,logo,majTarifs,sansRetro),
     'Chiffrage interne — '+(p.nom||''),logo);
 }
 
@@ -9835,7 +9847,7 @@ const positionOubliee=()=>{positionInitiale={}};
 const VUES=[...NAV,...NAV_PLUS].map(([id])=>id);
 
 function App({session}){
-  UTILISATEUR=(session&&session.user&&session.user.email)||'';
+  utilisateurConnecte((session&&session.user&&session.user.email)||'');
   useEffect(()=>{driveReconnexionAuto()},[]);
   const [data,setData]=useState(load);
   /* on arrive sur le tableau de bord : ce qui appelle une action se voit avant
@@ -12704,10 +12716,10 @@ function Quantitatif({data,f,setF,save,champ,plan}){
           {r>0&&<tr><td style={{padding:'2px 0'}}><div className="sp">
             <span className="mut">Remise {r} %</span><span className="mut">− {eurc(Math.round(brut*r)/100)}</span></div></td></tr>}
           <tr style={{borderTop:'2px solid '+RULE}}>
-            <td style={{padding:'8px 0'}}><div className="sp"><span className="b">{retroActif>0?'TOTAL H.T. — avec rétro':'TOTAL H.T.'}</span>
+            <td style={{padding:'8px 0'}}><div className="sp"><span className="b">{retroActif>0&&voitRetro(data)?'TOTAL H.T. — avec rétro':'TOTAL H.T.'}</span>
               <span className="b" style={{color:NAVY}}>{eurc(net)}</span></div></td>
           </tr>
-          {retroActif>0&&<tr><td style={{padding:'2px 0'}}><div className="sp">
+          {retroActif>0&&voitRetro(data)&&<tr><td style={{padding:'2px 0'}}><div className="sp">
             <span className="mut">Total artisan — sans rétrocession</span>
             <span className="mut">{eurc(Math.round(net*(1-retroActif/100)*100)/100)}</span></div></td></tr>}
         </tfoot>
@@ -13424,8 +13436,7 @@ function ChiffrageVersLots({data,ch,save}){
   };
   return <div className="card" style={{marginBottom:12,padding:'12px 14px',borderLeft:'3px solid '+NAVY}}>
     <div className="b sm" style={{color:NAVY,marginBottom:4}}>Reprendre le chiffrage vendu en lots de marché</div>
-    <div className="xs mut" style={{lineHeight:1.5,marginBottom:8}}>Chaque poste coché devient un lot du chantier, avec son quantitatif, sa remise,
-      sa rétrocession et sa TVA ; tout reste modifiable ensuite, comme un lot saisi à la main. Un poste acheté chez un fournisseur
+    <div className="xs mut" style={{lineHeight:1.5,marginBottom:8}}>Chaque poste coché devient un lot du chantier, avec son quantitatif, sa remise{voitRetro(data)?', sa rétrocession':''} et sa TVA ; tout reste modifiable ensuite, comme un lot saisi à la main. Un poste acheté chez un fournisseur
       (« Achat chez un fournisseur », coché d’office pour le bordereau d’un fournisseur) devient un achat de matériaux, sans marché.
       Rien n’est créé avant le clic.</div>
     {(!lies.length||P.length>1)&&<Fld label="PROSPECT">
@@ -13442,12 +13453,12 @@ function ChiffrageVersLots({data,ch,save}){
             aria-label={'Reprendre le poste '+x.lot.lot} onChange={e=>maj(x.poste.id,{on:e.target.checked})}/></td>
           <td style={{padding:'6px 4px'}}><div className="b">{x.lot.lot}</div>
             <div className="mut">{x.articles?x.articles+' article'+(x.articles>1?'s':''):'sans quantitatif'}
-              {+x.lot.retroPct>0?' · rétrocession '+nb2(x.lot.retroPct)+' %':''}{x.lot.tva!==undefined?' · TVA '+nb2(x.lot.tva)+' %':''}
+              {+x.lot.retroPct>0&&voitRetro(data)?' · rétrocession '+nb2(x.lot.retroPct)+' %':''}{x.lot.tva!==undefined?' · TVA '+nb2(x.lot.tva)+' %':''}
               {remisePct(x.lot)?' · remise '+nb2(remisePct(x.lot))+' %':''}</div>
             {x.repris&&<div style={{color:GREEN}}>✓ déjà repris{x.repris.designation!==undefined?' en achat de matériaux':''}{x.repris.depuisProspect.le?' le '+fd(x.repris.depuisProspect.le):''}</div>}
             {x.memeLot&&<div style={{color:AMBER}}>{x.memeLot.designation!==undefined?'Un achat « '+x.memeLot.designation+' »':'Un lot « '+x.memeLot.lot+' »'} existe déjà : décoché, pour ne pas le doubler.</div>}
             {x.majPct?<div style={{color:AMBER}}>Majoration de tarif de {nb2(x.majPct)} % au chiffrage (prix de vente) : non reprise dans le marché.</div>:null}
-            {x.retroForfait&&<div style={{color:AMBER}}>Rétrocession en forfait au chiffrage : à reporter à la main sur le lot.</div>}
+            {x.retroForfait&&voitRetro(data)&&<div style={{color:AMBER}}>Rétrocession en forfait au chiffrage : à reporter à la main sur le lot.</div>}
             {x.ecart!==null&&<div style={{color:AMBER}}>Le chiffrage retient {eur(x.ecart)} HT, son quantitatif fait {eur(x.lot.montantHT)} : le lot part du quantitatif, vérifiez-le.</div>}</td>
           <td style={{padding:'6px 4px',textAlign:'right',whiteSpace:'nowrap'}}>{eur(x.lot.montantHT)}</td>
           <td style={{padding:'6px 4px'}}>{x.repris?<span className="mut">{(x.repris.designation!==undefined?x.repris.fournisseur:nomArt(x.repris.artisanId))||'—'}</span>
@@ -14347,8 +14358,9 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
         <button type="button" className="btn gh s" style={{marginLeft:8}} onClick={()=>setF(p=>({...p,montantHT:lotActuel.montantHT}))}>
           Reprendre {eurc(+lotActuel.montantHT||0)}</button>
       </div>}
-      {/* la rétrocession, ajoutée au prix de l'artisan dans les prix unitaires : rien n'en paraît sur le marché */}
-      {(()=>{
+      {/* la rétrocession, ajoutée au prix de l'artisan dans les prix unitaires : rien n'en paraît sur le marché ;
+          réservée à certains comptes, elle ne s'affiche pas pour les autres */}
+      {voitRetro(data)&&(()=>{
         const signe=marcheSigne(f), a=+f.retroPctApplique||0, t=+f.retroPct||0;
         const appliquer=()=>{if(signe)return;const patch=releverMarche(f,f.retroPct);if(Object.keys(patch).length)setF(p=>({...p,...patch}))};
         const artisan=a>0?Math.round((+f.montantHT||0)*(1-a/100)*100)/100:+f.montantHT||0;
@@ -24784,7 +24796,7 @@ function Honoraires({data,ch,save}){
         Le montant des honoraires se modifie via « Modifier » sur la fiche du chantier.
       </div>
     </div>
-    {retroDu>0&&<div className="card" style={{marginTop:8,borderLeft:'3px solid '+NAVY}}>
+    {retroDu>0&&voitRetro(data)&&<div className="card" style={{marginTop:8,borderLeft:'3px solid '+NAVY}}>
       <div className="xs mut">Recette totale du chantier — honoraires + rétrocessions</div>
       <div className="b" style={{fontSize:20,marginTop:2,color:NAVY}}>{eur(total+retroDu)} HT</div>
       <div className="xs mut" style={{marginTop:6}}>Encaissé : <b>{eur(facture+retroFac)}</b> · Reste à facturer : <b style={{color:(total+retroDu-facture-retroFac)>0?TERRA:GREEN}}>{eur(total+retroDu-facture-retroFac)}</b></div>
@@ -24830,6 +24842,8 @@ function Honoraires({data,ch,save}){
         {luHono.patch.tva!==undefined&&<span> · TVA <b>{luHono.patch.tva} %</b></span>}. À vérifier.</div>}
     </div>)}
 
+    {/* réservées à certains comptes : la section entière ne s'affiche pas pour les autres */}
+    {voitRetro(data)&&<React.Fragment>
     <div className="sp" style={{margin:'20px 0 12px'}}>
       <span className="h2">RÉTROCESSIONS</span>
       <span className="xs mut">{eur(retroFac)} / {eur(retroDu)} HT</span>
@@ -24894,6 +24908,7 @@ function Honoraires({data,ch,save}){
         {retroDu-retroFac>0&&<div className="xs" style={{marginTop:10,color:TERRA}}>Reste à facturer en rétrocessions : <b>{eur(retroDu-retroFac)} HT</b></div>}
         <ConventionsRetro data={data} ch={ch} ms={ms}/>
       </div>}
+    </React.Fragment>}
     <DriveStatus/>
   </div>;
 }
@@ -25832,14 +25847,14 @@ function Bordereaux({data,save}){
             tarifaire probable entre le chiffrage et la commande. La ligne reste ensuite modifiable comme les autres.
           </div>
         </Fld>
-        <Fld label="% RÉTROCESSION SUGGÉRÉE">
+        {voitRetro(data)&&<Fld label="% RÉTROCESSION SUGGÉRÉE">
           <input className="in" type="number" step="0.1" placeholder="Ex. 10" value={f.retroPct===undefined||f.retroPct===null?'':f.retroPct}
             onChange={e=>setF({...f,retroPct:e.target.value})}/>
           <div className="xs mut" style={{marginTop:4,lineHeight:1.5}}>
             Propose ce taux sur un poste de chiffrage encore vide du sien — à ajuster vous-même selon le projet,
             à tout moment, sur le poste.
           </div>
-        </Fld>
+        </Fld>}
       </div>
       {/* une même grille peut servir à plusieurs entreprises : Plomberie Ornaise
           et BVPC appliquent les mêmes prix, elles la partagent. Un achat de
@@ -25929,10 +25944,10 @@ function Bordereaux({data,save}){
           <span className="xs mut" style={{whiteSpace:'nowrap'}}>{(b.articles||[]).length} articles</span></div>
         <div className="xs" style={{marginTop:3,color:art?MUTED:AMBER}}>{art?art+(b.corps?' — '+majCorps(b.corps):''):'Aucune entreprise rattachée'}</div>
         {b.maj&&<div className="xs mut" style={{marginTop:2}}>Prix à jour au {fd(b.maj)}</div>}
-        {(!!(+b.aleasPct)||!!(+b.retroPct))&&<div className="xs mut" style={{marginTop:2}}>
+        {(!!(+b.aleasPct)||(!!(+b.retroPct)&&voitRetro(data)))&&<div className="xs mut" style={{marginTop:2}}>
           {!!(+b.aleasPct)&&<span>Aléas {nb2(+b.aleasPct)} %</span>}
-          {!!(+b.aleasPct)&&!!(+b.retroPct)&&<span> · </span>}
-          {!!(+b.retroPct)&&<span>Rétrocession suggérée {nb2(+b.retroPct)} %</span>}
+          {!!(+b.aleasPct)&&!!(+b.retroPct)&&voitRetro(data)&&<span> · </span>}
+          {!!(+b.retroPct)&&voitRetro(data)&&<span>Rétrocession suggérée {nb2(+b.retroPct)} %</span>}
         </div>}
       </button>;
     })}
@@ -28685,6 +28700,7 @@ function Prospects({data,save,cible}){
       <LignesMontants lignes={f.taxes||[]} onChange={v=>setF({...f,taxes:v})}
         label="AUTRES TAXES ET PARTICIPATIONS" ajout="+ Taxe" exemple="PFAC, PVR…"/>
 
+      {voitRetro(data)&&<React.Fragment>
       <div className="h2" style={{marginTop:16,marginBottom:8,fontSize:13}}>RÉTROCESSION PRÉVUE</div>
       <div className="xs" style={{marginBottom:8,padding:'8px 10px',borderRadius:8,
         background:'#F4F1EB',borderLeft:'3px solid '+NAVY,lineHeight:1.6}}>
@@ -28700,8 +28716,9 @@ function Prospects({data,save,cible}){
             placeholder={'Auto : '+eur(prospectCoutHT(f,data.majorationsCorps)*(+f.retroPct||0)/100)}
             value={f.retroMontant||''} onChange={e=>setF({...f,retroMontant:e.target.value})}/></Fld>
         </div>}
+      </React.Fragment>}
 
-      <RecapChiffrage p={f} interne majTarifs={data.majorationsCorps}/>
+      <RecapChiffrage p={f} interne majTarifs={data.majorationsCorps} sansRetro={!voitRetro(data)}/>
       <div className="g2">
         <Fld label="STATUT"><select className="in" value={f.statut} onChange={e=>setF({...f,statut:e.target.value})}>
           {PROSPECT_ST.map(s=><option key={s.id} value={s.id}>{s.label}</option>)}</select></Fld>
@@ -28755,6 +28772,56 @@ function Prospects({data,save,cible}){
    rappel : elle remonte alors au tableau de bord à l'approche de la date,
    jusqu'à ce qu'on la coche comme faite. Rangées dans notesDossier. */
 let UTILISATEUR='';
+const utilisateurConnecte=e=>{UTILISATEUR=e||''};
+/* ---------------- RÉTROCESSIONS RÉSERVÉES ----------------
+   CP Constructions peut réserver les rétrocessions à certains comptes
+   (RÉGLAGES › Rétrocessions, data.retroReservees : adresses de connexion).
+   Les autres comptes n'en voient rien à l'écran — taux et montants des lots,
+   des prospects et des bordereaux, onglet Honoraires › Rétrocessions,
+   rapports — et le chiffrage interne sort sans elles, sauf choix contraire
+   d'un compte autorisé. Masquage à l'écran seulement, choisi par CP
+   (décembre 2026) : les chiffres restent dans les données partagées que
+   l'application charge. Sans réservation, tout le monde les voit, comme
+   avant ; les prix relevés et leur calcul ne changent jamais. */
+const retroReservees=data=>((data&&data.retroReservees)||[]).map(x=>String(x||'').trim().toLowerCase()).filter(Boolean);
+const voitRetro=(data,qui)=>{const L=retroReservees(data);
+  return !L.length||L.indexOf(String(qui===undefined?UTILISATEUR:qui||'').trim().toLowerCase())>=0};
+/* RÉGLAGES › Rétrocessions : les réserver à son compte, ajouter ou retirer
+   une adresse, les rendre de nouveau visibles à tous */
+function RetroReserveesReglage({data,save,email}){
+  const L=retroReservees(data), moi=String(email||'').trim().toLowerCase();
+  const [ajout,setAjout]=useState('');
+  const poser=liste=>save({...data,retroReservees:[...new Set(liste.map(x=>String(x||'').trim().toLowerCase()).filter(Boolean))]});
+  const adr=emailsDans(ajout)[0];
+  return <div className="card">
+    <div className="sm b">Rétrocessions</div>
+    {!L.length
+      ?<div className="xs mut" style={{marginTop:6,lineHeight:1.6}}>Visibles par tous les comptes connectés.
+        <div style={{marginTop:8}}><button className="btn acc s" disabled={!moi} onClick={()=>poser([moi])}>
+          Les réserver à mon compte{moi?' ('+moi+')':''}</button></div></div>
+      :<div className="xs" style={{marginTop:6,lineHeight:1.6}}>
+        <div className="mut">Réservées à :</div>
+        {L.map(x=><div key={x} className="row" style={{gap:10,alignItems:'center',flexWrap:'wrap'}}>
+          <b>{x}</b>{x===moi&&<span className="mut">(vous)</span>}
+          <button className="xs" style={{background:'none',border:'none',padding:0,color:MUTED,cursor:'pointer'}}
+            onClick={()=>{if(L.length===1&&!confirm('Retirer la dernière adresse ? Les rétrocessions redeviennent visibles par tous les comptes.'))return;
+              if(x===moi&&L.length>1&&!confirm('Retirer votre propre adresse ? Vous ne verrez plus les rétrocessions.'))return;
+              poser(L.filter(y=>y!==x))}}>Retirer</button></div>)}
+        <div className="row" style={{gap:8,alignItems:'center',flexWrap:'wrap',marginTop:6}}>
+          <input className="in" type="email" placeholder="Autre adresse de connexion" aria-label="Autre adresse autorisée"
+            style={{flex:'1 1 200px',padding:'5px 8px',fontSize:12}} value={ajout} onChange={e=>setAjout(e.target.value)}/>
+          <button className="btn gh s" disabled={!adr} onClick={()=>{poser([...L,adr]);setAjout('')}}>Ajouter</button>
+        </div>
+        <button className="btn gh s" style={{marginTop:8}} onClick={()=>{if(confirm('Rendre les rétrocessions visibles par tous les comptes connectés ?'))poser([])}}>
+          Les rendre visibles à tous</button>
+      </div>}
+    <div className="xs mut" style={{marginTop:8,lineHeight:1.6}}>
+      Pour les autres comptes, aucune rétrocession ne s’affiche (lots, prospects, bordereaux, honoraires, rapports) et le chiffrage
+      interne sort sans elles. C’est un masquage à l’écran : les chiffres restent dans les données que l’application charge, et
+      les documents déjà déposés sur le Drive commun (relevés de rétrocession, chiffrages internes) restent lisibles par qui ouvre ce Drive.
+    </div>
+  </div>;
+}
 const RAPPEL_AVANCE=7;
 /* au-delà, un prospect chiffré sans réponse est à relancer */
 const RELANCE_PROSPECT_JOURS=14;
@@ -29042,6 +29109,7 @@ function PostesChiffrage({data,save,p,postes,onChange,options}){
             onChange={e=>set(x.id,{initiale:{...x.initiale,libelle:e.target.value}})}/>
         </React.Fragment>}
       </div>}
+      {voitRetro(data)&&<React.Fragment>
       <div className="row xs mut" style={{gap:6,alignItems:'center',marginTop:3,paddingLeft:2,flexWrap:'wrap'}}>
         <span>Rétrocession</span>
         <input className="in" style={{width:60,flex:'0 0 auto'}} type="number" step="0.1" value={x.retroPct||''}
@@ -29070,6 +29138,7 @@ function PostesChiffrage({data,save,p,postes,onChange,options}){
             placeholder="€ HT" onChange={e=>set(x.id,{prixBase:e.target.value})} onBlur={()=>appliquerPrixBase(x.id)}/>
           {+x.prixBase>0&&<span>→ prix de vente avec {nb2(x.retroPct)} % de rétrocession, posé automatiquement : <b>{eur(prixAvecRetro(x.prixBase,x.retroPct))}</b></span>}
         </div>)}
+      </React.Fragment>}
       {/* les honoraires de CP sur l'option, propres à ce lot, compris dans son prix */}
       {options&&<div className="row xs mut" style={{gap:6,alignItems:'center',marginTop:3,paddingLeft:2,flexWrap:'wrap'}}>
         <span>Honoraires CP sur cette option</span>
@@ -29091,11 +29160,11 @@ function PostesChiffrage({data,save,p,postes,onChange,options}){
         return <div className="xs" data-option-prix={x.id} style={{marginTop:4,marginLeft:2,padding:'6px 8px',borderRadius:6,maxWidth:520,
           background:'#F4F1EB',borderLeft:'3px solid '+NAVY,lineHeight:1.6}}>
           {ini?<React.Fragment>
-            <div className="sp"><span className="mut">Prestation choisie {+x.retroPct>0?'(rétrocession '+nb2(x.retroPct)+' % comprise)':'(sans rétrocession)'}</span><span>{eurDoc(d.choisi)}</span></div>
+            <div className="sp"><span className="mut">Prestation choisie{!voitRetro(data)?'':+x.retroPct>0?' (rétrocession '+nb2(x.retroPct)+' % comprise)':' (sans rétrocession)'}</span><span>{eurDoc(d.choisi)}</span></div>
             <div className="sp"><span className="mut">− Prestation initiale{d.initiale.libelle?' : '+d.initiale.libelle:''}{d.initiale.poste?' (au chiffrage)':''}</span>
               <span>{d.initiale.perdu?'—':'− '+eurDoc(d.initiale.montant)}</span></div>
             {d.initiale.perdu&&<div style={{color:TERRA}}>Ce poste n’existe plus dans le chiffrage : rien n’est déduit. Choisissez de nouveau la prestation initiale.</div>}
-            <div className="sp"><span className="mut">= Montant de l’option{d.retro?' (dont rétrocession '+eurDoc(d.retro)+')':''}</span><span>{eurDoc(d.prix)}</span></div>
+            <div className="sp"><span className="mut">= Montant de l’option{d.retro&&voitRetro(data)?' (dont rétrocession '+eurDoc(d.retro)+')':''}</span><span>{eurDoc(d.prix)}</span></div>
           </React.Fragment>
           :<div className="sp"><span className="mut">Montant de l’option</span><span>{eurDoc(optionMontant(x,majTarifs,pLive))}</span></div>}
           {hono&&<div className="sp"><span className="mut">+ Honoraires CP {saisi(x.honoMontant)?'(forfait)':nb2(x.honoPct)+' %'}</span>
@@ -29578,7 +29647,7 @@ function LignesMontants({lignes,onChange,label,ajout,exemple,liste}){
 
 /* le récapitulatif du chiffrage, tel qu'il se lit une fois les postes saisis.
    « interne » ajoute la rétrocession : elle n'a pas à figurer ailleurs. */
-function RecapChiffrage({p,interne,majTarifs}){
+function RecapChiffrage({p,interne,majTarifs,sansRetro}){
   const cout=prospectCoutHT(p,majTarifs), marge=prospectMargeHT(p,majTarifs);
   const ht=prospectPrixHT(p,majTarifs), ttc=prospectPrixTTC(p,majTarifs);
   const rTTC=ratioM2(ttc,p), rHT=ratioM2(ht,p);
@@ -29637,7 +29706,7 @@ function RecapChiffrage({p,interne,majTarifs}){
       Budget annoncé par le client {eur(bud)} TTC — {op>bud?'dépassé de '+eur(op-bud):'marge de '+eur(bud-op)}
       {(taxes>0||dOuv>0)&&<span className="mut"> (opération complète, taxes et assurance comprises)</span>}
     </div>}
-    {interne&&retro>0&&<div className="xs" style={{marginTop:10,paddingTop:10,borderTop:'2px solid '+NAVY}}>
+    {interne&&!sansRetro&&retro>0&&<div className="xs" style={{marginTop:10,paddingTop:10,borderTop:'2px solid '+NAVY}}>
       <div className="sp"><span className="mut">Rétrocession prévue — interne</span>
         <span className="b" style={{color:NAVY}}>{eur(retro)} HT</span></div>
       <div className="mut" style={{marginTop:2}}>
@@ -29716,12 +29785,12 @@ function DetailProspect({p,maj,data,onModifier,onPtr}){
         {p.postes.map(x=><div key={x.id} style={{padding:'2px 0'}}>
           <div className="sp"><span className="mut">{x.libelle?majCorps(x.libelle):'Poste'}</span>
             <span>{eur(posteMontantMajore(x,data.majorationsCorps))} HT</span></div>
-          {(+x.retroPct>0||!!(x.retroMontant!==undefined&&x.retroMontant!==null&&x.retroMontant!==''))&&
+          {voitRetro(data)&&(+x.retroPct>0||!!(x.retroMontant!==undefined&&x.retroMontant!==null&&x.retroMontant!==''))&&
             <div className="mut" style={{textAlign:'right'}}>
             rétrocession {retroTauxAffiche(x)==='Forfait'?'forfait':x.retroPct+' %'} soit {eur(posteRetro(x,data.majorationsCorps))}</div>}
         </div>)}
       </div>}
-      <RecapChiffrage p={p} interne majTarifs={data.majorationsCorps}/>
+      <RecapChiffrage p={p} interne majTarifs={data.majorationsCorps} sansRetro={!voitRetro(data)}/>
       {p.reponse&&<div className="xs" style={{marginTop:10,marginBottom:10,padding:'8px 10px',borderRadius:8,background:'#F4F1EB',lineHeight:1.6}}>
         <b style={{color:NAVY}}>Votre réponse</b><div style={{marginTop:3,whiteSpace:'pre-wrap'}}>{p.reponse}</div></div>}
 
@@ -30004,6 +30073,14 @@ function SortirDossier({data,p,maj}){
 function SortirChiffrageInterne({data,p,maj}){
   const [etat,setEtat]=useState(null);
   const [mail,setMail]=useState(null);
+  /* rétrocessions réservées : ce document part au commercial et sur le
+     Drive commun — il sort sans elles, sauf si un compte autorisé coche de
+     les inclure ; un autre compte ne peut pas les y mettre. Sans
+     réservation, il les porte comme avant. */
+  const reservees=retroReservees(data).length>0, autorise=voitRetro(data);
+  const [avecRetro,setAvecRetro]=useState(false);
+  const sansRetro=reservees&&!(autorise&&avecRetro);
+  const docAvecRetro=(etat&&etat.etat==='ok')?!etat.sansRetro:p.chiffrageInterneRetro!==false;
   const pret=prospectPrixTTC(p)>0;
   const expediteur=((data&&data.expediteurMail)||'').trim();
   const lien=(etat&&etat.lien)||p.chiffrageInterneLien;
@@ -30011,14 +30088,14 @@ function SortirChiffrageInterne({data,p,maj}){
   const produire=async()=>{
     setEtat({etat:'travail'});
     try{
-      const buf=await genererChiffrageInterneDocx(p,data&&data.majorationsCorps);
+      const buf=await genererChiffrageInterneDocx(p,data&&data.majorationsCorps,sansRetro);
       const nom='Chiffrage interne — '+(p.nom||'projet')+'.docx';
       const token=await getDriveToken();
       const dossierId=await driveProspectFolder(token,p.id,p.nom);
       const {webViewLink}=await uploadToDrive(new File([buf],nom,
         {type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}),dossierId);
-      maj({chiffrageInterneLe:today(),chiffrageInterneLien:webViewLink,chiffrageInterneNom:nom});
-      setEtat({etat:'ok',lien:webViewLink,nom});
+      maj({chiffrageInterneLe:today(),chiffrageInterneLien:webViewLink,chiffrageInterneNom:nom,chiffrageInterneRetro:!sansRetro});
+      setEtat({etat:'ok',lien:webViewLink,nom,sansRetro});
     }catch(e){
       const c=String((e&&(e.error||e.message))||e);
       setEtat({etat:'erreur',msg:c==='auth_required'
@@ -30030,7 +30107,7 @@ function SortirChiffrageInterne({data,p,maj}){
     setMail({etat:'apercu',compte:'',destinataire:p.commercialEmail,
       sujet:'Chiffrage interne — '+(p.nom||'projet'),
       corps:'Bonjour,\n\nVous trouverez ci-joint le chiffrage interne du projet '+(p.nom||'')
-        +' : détail des postes et des options avec rétrocession, marge et coefficient de vente.'
+        +' : détail des postes et des options'+(docAvecRetro?' avec rétrocession,':',')+' marge et coefficient de vente.'
         +'\n\nÀ usage interne uniquement — ce document ne doit pas être remis au client.'
         +'\n\nCordialement,\n'+SIGNATAIRE_MAIL});
     getDriveToken().then(driveCompteConnecte).then(c=>setMail(m=>m&&({...m,compte:c}))).catch(()=>{});
@@ -30058,20 +30135,23 @@ function SortirChiffrageInterne({data,p,maj}){
   return <div className="card" style={{marginTop:12,padding:10,borderLeft:'3px solid '+TERRA}}>
     <div className="b sm" style={{color:TERRA}}>Chiffrage interne (à ne pas remettre au client)</div>
     <div className="xs mut" style={{marginTop:3,lineHeight:1.5}}>
-      Détail des postes et des options avec rétrocession, marge et coefficient de vente — réservé à l'usage interne.
+      Détail des postes et des options{sansRetro?',':' avec rétrocession,'} marge et coefficient de vente — réservé à l'usage interne.
       {p.chiffrageInterneLe?<span> Dernière sortie le {fd(p.chiffrageInterneLe)}.</span>:null}
     </div>
     <div className="row" style={{gap:8,marginTop:8,flexWrap:'wrap'}}>
       <button className="btn gh s" disabled={!pret||(etat&&etat.etat==='travail')} onClick={produire}>
         {etat&&etat.etat==='travail'?'Composition…':'Sortir le chiffrage interne'}</button>
       {/* l'Excel se compose et se télécharge dans le même geste (Safari refuse un téléchargement différé) */}
-      <button className="btn gh s chiffrage-xlsx" disabled={!pret} title="Postes, lignes du quantitatif, TVA, rétrocession et marge, en vrais nombres"
-        onClick={()=>telechargerOctets(genererChiffrageInterneXlsx(p,data&&data.majorationsCorps),
+      <button className="btn gh s chiffrage-xlsx" disabled={!pret} title={'Postes, lignes du quantitatif, TVA, '+(sansRetro?'':'rétrocession ')+'et marge, en vrais nombres'}
+        onClick={()=>telechargerOctets(genererChiffrageInterneXlsx(p,data&&data.majorationsCorps,sansRetro),
           /* nom sans tiret long ni accent : Chrome remplace sinon le nom par « download » */
           'Chiffrage_interne_'+(ptrSlug(p.nom||'')||'Projet')+'.xlsx',PTR_MIME.xlsx)}>Exporter en Excel</button>
       {lien&&<a href={lien} target="_blank" rel="noreferrer" className="btn gh s"
         style={{textDecoration:'none'}}>Ouvrir</a>}
     </div>
+    {reservees&&autorise&&<label className="row xs" style={{gap:6,alignItems:'center',marginTop:8}}>
+      <input type="checkbox" checked={avecRetro} onChange={e=>setAvecRetro(e.target.checked)}/>
+      Inclure les rétrocessions (réservées à votre compte : ce document part au commercial et sur le Drive commun)</label>}
     {etat&&etat.etat==='ok'&&<div className="xs" style={{marginTop:8,color:GREEN,lineHeight:1.5}}>
       Déposé dans Drive › Prospects › {p.nom} — {etat.nom}</div>}
     {etat&&etat.etat==='erreur'&&<div className="xs" style={{marginTop:8,color:TERRA,lineHeight:1.5}}>{etat.msg}</div>}
@@ -32228,10 +32308,13 @@ function Bilan({data,open}){
   const tOuvTTC=T('ouvTTC'),tTotTTC=T('totalTTC');
   const tFacHT=T('factureHT'),tFacTVA=T('factureTVA'),tFacTTC=T('factureTTC');
   const tr=T('retro'),trFac=T('retroFac');
+  /* réservées à certains comptes : ni à l'écran ni dans l'export pour les autres */
+  const vr=voitRetro(data);
   const csv=()=>{
     const rows=[['Chantier','Client','Phase','Avancement %','Budget client TTC (avenants validés compris)','Marchés HT','Matériaux HT','Honoraires HT','Total engagé TTC','Écart TTC','Facturé HT','TVA facturée','Facturé TTC','Reste à facturer TTC','Rétrocessions dues HT','Rétrocessions facturées HT'],
       ...L.map(l=>[l.nom,l.client,PHASE[l.statut]||'',l.av,Math.round(l.budgetClientTTC),l.eng,l.mat,Math.round(l.hono),Math.round(l.totalTTC),Math.round(l.ecart),Math.round(l.factureHT),Math.round(l.factureTVA),Math.round(l.factureTTC),Math.round((l.budgetClientTTC||l.totalTTC)-l.factureTTC),Math.round(l.retro),Math.round(l.retroFac)]),
-      ['TOTAL','','','',Math.round(tbTTC),te,tm,Math.round(th),Math.round(tTotTTC),Math.round(tbTTC-tTotTTC),Math.round(tFacHT),Math.round(tFacTVA),Math.round(tFacTTC),Math.round((tbTTC||tTotTTC)-tFacTTC),Math.round(tr),Math.round(trFac)]];
+      ['TOTAL','','','',Math.round(tbTTC),te,tm,Math.round(th),Math.round(tTotTTC),Math.round(tbTTC-tTotTTC),Math.round(tFacHT),Math.round(tFacTVA),Math.round(tFacTTC),Math.round((tbTTC||tTotTTC)-tFacTTC),Math.round(tr),Math.round(trFac)]]
+      .map(r=>vr?r:r.slice(0,-2));
     const a=document.createElement('a');
     a.href='data:text/csv;charset=utf-8,﻿'+encodeURIComponent(rows.map(r=>r.map(v=>'"'+v+'"').join(';')).join('\n'));
     a.download='CP-suivi-financier-'+today()+'.csv';a.click();
@@ -32262,11 +32345,11 @@ function Bilan({data,open}){
         <div><div className="mut">Honoraires facturés</div><div className="b">{eur(thFac)} HT</div></div>
         <div><div className="mut">Reste à facturer</div><div className="b" style={{color:th-thFac>0?TERRA:GREEN}}>{th-thFac>0?eur(th-thFac)+' HT':'soldé'}</div></div>
       </div>
-      {tr>0&&<div className="g2 xs" style={{marginTop:10,paddingTop:10,borderTop:'1px solid '+RULE}}>
+      {vr&&tr>0&&<div className="g2 xs" style={{marginTop:10,paddingTop:10,borderTop:'1px solid '+RULE}}>
         <div><div className="mut">Rétrocessions dues</div><div className="b">{eur(tr)} HT</div></div>
         <div><div className="mut">Rétrocessions facturées</div><div className="b" style={{color:tr-trFac>0?TERRA:GREEN}}>{eur(trFac)} HT</div></div>
       </div>}
-      {tr>0&&<div className="xs" style={{marginTop:10,paddingTop:10,borderTop:'2px solid '+TERRA}}>
+      {vr&&tr>0&&<div className="xs" style={{marginTop:10,paddingTop:10,borderTop:'2px solid '+TERRA}}>
         <div className="mut">Recette totale — honoraires + rétrocessions</div>
         <div className="b" style={{fontSize:18,color:NAVY,marginTop:2}}>{eur(th+tr)} HT</div>
         <div className="mut" style={{marginTop:2}}>encaissé {eur(thFac+trFac)} · reste {eur(th+tr-thFac-trFac)}</div>
@@ -32286,7 +32369,7 @@ function Bilan({data,open}){
         <div><div className="mut">Engagé TTC</div><div>{eur(l.totalTTC)}</div></div>
         <div><div className="mut">Facturé TTC</div><div>{eur(l.factureTTC)}</div></div>
       </div>
-      {l.retro>0&&<div className="xs mut" style={{marginTop:6}}>Rétrocessions : <b>{eur(l.retro)}</b> HT dont {eur(l.retroFac)} facturé</div>}
+      {vr&&l.retro>0&&<div className="xs mut" style={{marginTop:6}}>Rétrocessions : <b>{eur(l.retro)}</b> HT dont {eur(l.retroFac)} facturé</div>}
     </button>)}
   </div>;
 }
@@ -32549,6 +32632,8 @@ function Donnees({data,save,session}){
         </div>
       </div>
     </div>
+    {/* invisible pour un compte qui n'y a pas accès : il n'en sait rien */}
+    {voitRetro(data)&&<RetroReserveesReglage data={data} save={save} email={session&&session.user&&session.user.email}/>}
     <div className="card">
       <div className="sm b">Version</div>
       <div className="xs mut" style={{marginTop:6,lineHeight:1.6}}>{VERSION}

@@ -339,6 +339,19 @@ qu'on ait à les redire.
   chantier sans prospect ; PV et fin de mission par `pvMaitreOuvrage`, le
   second client du chantier l'emportant sur celui du prospect). Sans second
   client, rien ne change. Tests : `t_chantier_client2.js`.
+- **Rétrocessions réservées** (RÉGLAGES › Rétrocessions, `RetroReserveesReglage`,
+  `data.retroReservees` : adresses de connexion) : pour les autres comptes
+  (`voitRetro(data)` faux), aucune rétrocession ne s'affiche — champ du lot
+  et total « avec rétro » du quantitatif, Honoraires › Rétrocessions et
+  recette totale, postes, options et rétrocession prévue des prospects,
+  récapitulatif (`RecapChiffrage` `sansRetro`), bordereaux, reprise en lots,
+  rapports et leur export — et le réglage lui-même n'apparaît pas. Le
+  chiffrage interne (Word et Excel, `sansRetro`) sort sans elles quand elles
+  sont réservées, sauf « Inclure les rétrocessions » coché par un compte
+  autorisé (`p.chiffrageInterneRetro`). Masquage à l'écran seulement, choisi
+  par CP : les chiffres restent dans `app_data`, chargée par tous ; prix
+  relevés et calculs inchangés. Sans réservation, rien ne change. Le compte
+  connecté passe par `utilisateurConnecte`. Tests : `t_retro_reservees.js`.
 - **Marchés sur téléphone** (tableaux `table.tab-lots` : marchés, achats,
   honoraires) : jusqu'à 760 px de large, l'entreprise et le marché restent
   côte à côte et les factures (`td.col-fac`) passent dessous sur toute la
