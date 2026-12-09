@@ -6,8 +6,14 @@ dossier `renovation/`, sans dépendance ni compilation (`index.html`).
 - `moteur.js` : métrés d'une pièce (sol, murs bruts/nets, plinthes, plafond,
   corrections manuelles), lignes de budget, totaux en centimes, TVA ventilée par
   taux, import CSV du catalogue, recherche tolérante.
-- `compositions.js` : compositions de travaux **sans prix** (peinture, sol,
-  doublage, cloison, salle de bains, électricité) avec leurs questions.
+- `compositions.js` : 8 compositions de travaux **sans prix** (peinture, sol, doublage, cloison,
+  salle de bains, électricité, plomberie, menuiseries) avec leurs questions ; les menuiseries
+  prennent leurs quantités dans les portes et fenêtres de la pièce (donc du scan). Le pack
+  « Rénovation complète du logement » (`PACKS`) ajoute à chaque pièce les travaux habituels
+  d'après son nom (salle de bains → `sdb`, cuisine / WC → plomberie…), après aperçu, sans
+  jamais retirer ni modifier une composition déjà choisie. Chaque composition peut porter sa TVA
+  (« TVA de ce poste ») ; dans le budget, une ligne se corrige (qté, prix, TVA), se **retire**
+  (rétablissable) ou s'ajoute à la main (**ligne libre**, lot « Divers », prix vide = à confirmer).
 - `scan.js` : lecteur d'export **OpenPlan 3D** (Apple RoomPlan, fichier accepté même sans
   extension). Onglet « Pièces » › « 📡 Importer un scan ». La lecture du scan est faite par
   `releve/moteur/convertisseur.js` (déjà éprouvé sur des scans réels, donc non réécrit : ne pas
