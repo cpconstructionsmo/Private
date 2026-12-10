@@ -186,13 +186,13 @@ function toutesLesLignes(avecRetirees) {
       genererLignes(p, c, tr[c.id].reponses || {}, TARIF, D.liens).forEach((l) => {
         if (tr[c.id].tva != null) l.tva = tr[c.id].tva; // taux du poste ; la correction d'une ligne passe par-dessus
         l.compoNom = c.nom; l.cleLien = c.id + ':' + l.ligneModele;
-        finir(l, p.nom);
+        finir(l, libellePiece(p));
       });
     });
     (D.lignesLibres || []).filter((x) => x.pieceId === p.id).forEach((x) => finir({
       id: x.id, pieceId: p.id, lot: x.lot || 'Divers', designation: x.designation, unite: x.unite, qte: x.qte,
       pu: x.pu == null ? null : x.pu, code: null, alertes: x.pu == null ? ['Prix à confirmer : à saisir.'] : [],
-      compoNom: 'Ligne ajoutée', cleLien: null, libre: true }, p.nom));
+      compoNom: 'Ligne ajoutée', cleLien: null, libre: true }, libellePiece(p)));
   });
   return out;
 }
@@ -227,6 +227,7 @@ function vPieces() {
     const ouv = (p.ouvertures || []).map((o, i) => `<div class="rang"><span>${o.type === 'porte' ? '🚪 Porte' : '🪟 Fenêtre'} ${o.nb || 1} × ${nb(o.largeur)}×${nb(o.hauteur)} m</span><button class="b s p" onclick="retirerOuv('${p.id}',${i})">Retirer</button></div>`).join('');
     const corr = p.corr || {};
     return `<div class="carte"><div class="rang" style="justify-content:space-between"><input style="max-width:60%;font-weight:700" value="${e(p.nom)}" onchange="majPiece('${p.id}','nom',this.value)"><button class="b s p" onclick="suppPiece('${p.id}')">Supprimer</button></div>
+    <div style="margin-top:6px"><label>Étage <input list="etages" style="max-width:11em" placeholder="(un seul niveau)" value="${e(p.etage || '')}" onchange="majPiece('${p.id}','etage',this.value)"></label></div>
     <div class="grille" style="margin-top:8px">${champ('longueur', 'Longueur (m)')}${champ('largeur', 'Largeur (m)')}${champ('hauteur', 'Hauteur (m)')}</div>
     <p>${ouv}<span class="rang"><button class="b s p" onclick="ajoutOuv('${p.id}','porte')">＋ Porte</button><button class="b s p" onclick="ajoutOuv('${p.id}','fenetre')">＋ Fenêtre</button></span></p>
     <div class="muted">Sol <b>${nb(m.sol)} m²</b> · périmètre <b>${nb(m.perimetre)} m</b> · murs bruts <b>${nb(m.mursBruts)} m²</b> · murs nets <b>${nb(m.mursNets)} m²</b> · plinthes <b>${nb(m.plinthes)} ml</b></div>
@@ -237,7 +238,7 @@ function vPieces() {
       <div><label>Murs nets (m²)<input inputmode="decimal" placeholder="${nb(m.mursNets)}" value="${e(corr.mursNets == null ? '' : corr.mursNets)}" onchange="majCorr('${p.id}','mursNets',this.value)"></label></div></div>
       <div class="muted">Pièce en L ou irrégulière : ajoutez-la en plusieurs pièces rectangulaires, ou corrigez la surface ici.</div></details></div>`;
   }).join('');
-  return `<h2>Pièces</h2>${cartes || '<p class="muted">Aucune pièce. Ajoutez la première.</p>'}
+  return `<h2>Pièces</h2><datalist id="etages"><option value="Sous-sol"><option value="RDC"><option value="Étage 1"><option value="Étage 2"><option value="Combles"></datalist>${cartes || '<p class="muted">Aucune pièce. Ajoutez la première.</p>'}
   <div class="rang"><button class="b" onclick="ajoutPiece()">＋ Ajouter une pièce</button><button class="b s" onclick="document.getElementById('fscan').click()">📡 Importer un scan OpenPlan 3D</button><input id="fscan" class="imp" type="file" onchange="importerScan(this.files[0]);this.value=''">${D.pieces.length ? `<button class="b s" onclick="aller('travaux')">Suite : les travaux →</button>` : ''}</div>`;
 }
 // Le fichier d'OpenPlan 3D est accepté même sans extension. Les pièces s'ajoutent, rien n'est remplacé.
@@ -247,7 +248,7 @@ function importerScan(f) {
   r.onload = () => {
     try {
       const res = Scan.lireScan(r.result, { convertirRoomPlan, estRoomPlan, doublonsPortesCoin });
-      const noms = res.pieces.map((p) => p.nom + ' (' + nb(mesurer(p).sol) + ' m²)').join('\n');
+      const noms = res.pieces.map((p) => (p.etage ? p.etage + ' · ' : '') + p.nom + ' (' + nb(mesurer(p).sol) + ' m²)').join('\n');
       if (!confirm(res.pieces.length + ' pièce(s) lue(s) dans le scan :\n' + noms + (res.avertissements.length ? '\n\n⚠ ' + res.avertissements.join('\n⚠ ') : '') + '\n\nLes ajouter au dossier ?')) return;
       D.pieces.push(...res.pieces); sauve(); rendre();
     } catch (err) { alert(err.message + '\nRien n\'a été changé.'); }
@@ -320,9 +321,11 @@ async function hydrater() {
     el.textContent = st === 'attente' ? '⏳ à envoyer' : st === 'refuse' ? '⚠ refusé par le serveur' : st === 'absent' ? 'pas encore reçu' : '';
   }
 }
+// Le nom d'une pièce, précisé de son étage dès que le dossier en compte plusieurs (deux « Chambre » ne se confondent pas).
+function libellePiece(p) { const n = new Set(D.pieces.map((x) => x.etage).filter(Boolean)); return n.size > 1 && p.etage ? p.nom + ' (' + p.etage + ')' : p.nom; }
 function ajoutPiece() { D.pieces.push({ id: uid(), nom: 'Pièce ' + (D.pieces.length + 1), longueur: '', largeur: '', hauteur: 2.5, ouvertures: [] }); sauve(); rendre(); }
 function suppPiece(id) { if (!confirm('Supprimer cette pièce et ses travaux ?')) return; D.pieces = D.pieces.filter((p) => p.id !== id); delete D.travaux[id]; sauve(); rendre(); }
-function majPiece(id, k, v) { const p = D.pieces.find((x) => x.id === id); p[k] = k === 'nom' ? v : v.replace(',', '.'); sauve(); rendre(); }
+function majPiece(id, k, v) { const p = D.pieces.find((x) => x.id === id); p[k] = k === 'nom' ? v : k === 'etage' ? v.trim() : v.replace(',', '.'); sauve(); rendre(); }
 function majCorr(id, k, v) { const p = D.pieces.find((x) => x.id === id); p.corr = p.corr || {}; if (v === '') delete p.corr[k]; else p.corr[k] = v.replace(',', '.'); sauve(); rendre(); }
 function ajoutOuv(id, type) {
   const p = D.pieces.find((x) => x.id === id);
@@ -337,7 +340,7 @@ function vTravaux() {
   if (!D.pieces.length) return `<h2>Travaux</h2><p class="muted">Ajoutez d'abord une pièce.</p><button class="b" onclick="aller('pieces')">Aller aux pièces</button>`;
   if (!D.pieces.find((p) => p.id === pieceSel)) pieceSel = D.pieces[0].id;
   const p = D.pieces.find((x) => x.id === pieceSel), tr = D.travaux[p.id] || {};
-  const onglets = `<div class="rang noprint" style="margin-bottom:10px">${D.pieces.map((x) => `<button class="b p ${x.id === pieceSel ? '' : 's'}" onclick="pieceSel='${x.id}';rendre()">${e(x.nom)}</button>`).join('')}</div>`;
+  const onglets = `<div class="rang noprint" style="margin-bottom:10px">${D.pieces.map((x) => `<button class="b p ${x.id === pieceSel ? '' : 's'}" onclick="pieceSel='${x.id}';rendre()">${e(libellePiece(x))}</button>`).join('')}</div>`;
   const cartes = COMPOS.map((c) => {
     const actif = !!tr[c.id], rep = actif ? tr[c.id].reponses || {} : {};
     const qs = actif ? c.questions.map((q) => {
@@ -359,7 +362,7 @@ function appliquerPack() {
   const plan = D.pieces.map((p) => ({ p, ajout: PACKS[0].choisir(p).filter((id) => !(D.travaux[p.id] || {})[id]) })).filter((x) => x.ajout.length);
   if (!plan.length) return alert('Toutes les pièces ont déjà ces travaux : rien à ajouter.');
   const nom = (id) => COMPOS.find((c) => c.id === id).nom;
-  if (!confirm(plan.map((x) => x.p.nom + ' : ' + x.ajout.map(nom).join(', ')).join('\n') + '\n\nAjouter ces travaux ? (rien n\'est retiré)')) return;
+  if (!confirm(plan.map((x) => libellePiece(x.p) + ' : ' + x.ajout.map(nom).join(', ')).join('\n') + '\n\nAjouter ces travaux ? (rien n\'est retiré)')) return;
   plan.forEach((x) => { D.travaux[x.p.id] = D.travaux[x.p.id] || {}; x.ajout.forEach((id) => { D.travaux[x.p.id][id] = { reponses: {} }; }); });
   sauve(); rendre();
 }
@@ -398,7 +401,7 @@ function vBudget() {
       <td class="n"><select class="tvasel" title="Taux de TVA de cette ligne" onchange="surcharge('${l.id}','tva',this.value)">${optsTva(l.tva)}</select></td>
       <td class="n">${l.pu == null ? '<span class="tag">à confirmer</span>' : eur(Moteur.arrondi(l.qte * l.pu))}</td></tr>`;
     }).join('');
-    return `<div class="carte"><b>${e(p.nom)}</b> <span class="muted">· ${eur(T.parPiece[p.id] || 0)} HT</span><span class="noprint" style="float:right"><select class="tvasel" title="Même taux pour toutes les lignes de la pièce" onchange="tvaPiece('${p.id}',this.value);this.value=''"><option value="">TVA de la pièce…</option>${[5.5, 10, 20].map((t) => `<option value="${t}">Toute la pièce à ${nb(t)} %</option>`).join('')}<option value="reset">Toute la pièce : taux du projet</option></select></span>
+    return `<div class="carte"><b>${e(libellePiece(p))}</b> <span class="muted">· ${eur(T.parPiece[p.id] || 0)} HT</span><span class="noprint" style="float:right"><select class="tvasel" title="Même taux pour toutes les lignes de la pièce" onchange="tvaPiece('${p.id}',this.value);this.value=''"><option value="">TVA de la pièce…</option>${[5.5, 10, 20].map((t) => `<option value="${t}">Toute la pièce à ${nb(t)} %</option>`).join('')}<option value="reset">Toute la pièce : taux du projet</option></select></span>
     <table><tr><th>Poste</th><th class="n">Qté</th><th class="n">PU HT</th><th class="n">TVA</th><th class="n">Total HT</th></tr>${rows}</table>
     <div class="rang noprint"><button class="b s p" onclick="ajoutLibre('${p.id}')">＋ Ligne libre</button></div>
     ${rs.length ? `<div class="muted noprint">Retirées : ${rs.map((l) => `${e(l.designation)} <button class="b s p" onclick="retablirLigne('${l.id}')">Rétablir</button>`).join(' · ')}</div>` : ''}</div>`;
