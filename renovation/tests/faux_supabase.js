@@ -4,7 +4,20 @@
 
 // Le « client » : construit une requête (from/select/eq/…) et la remet à `executer(op)`.
 function creerClient(executer, session) {
+  // octets <-> texte pour traverser la frontière page / Node (test navigateur)
+  const versB64 = async (blob) => { const u = new Uint8Array(await blob.arrayBuffer()); let t = ''; for (let i = 0; i < u.length; i += 8192) t += String.fromCharCode.apply(null, u.subarray(i, i + 8192)); return btoa(t); };
+  const deB64 = (b64, type) => { const t = atob(b64), u = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) u[i] = t.charCodeAt(i); return new Blob([u], { type }); };
   return {
+    storage: { from: (espace) => ({
+      async upload(chemin, blob, opts) {
+        const r = await executer({ table: '__storage', kind: 'upload', espace, chemin, type: (opts && opts.contentType) || blob.type, taille: blob.size, b64: await versB64(blob), connecte: !!(session && session()) });
+        return { data: r.data, error: r.error };
+      },
+      async download(chemin) {
+        const r = await executer({ table: '__storage', kind: 'download', espace, chemin, connecte: !!(session && session()) });
+        return { data: r.data ? deB64(r.data.b64, r.data.type) : null, error: r.error };
+      },
+    }) },
     from(table) {
       const op = { table, filters: [] };
       const q = {
@@ -25,9 +38,20 @@ function creerClient(executer, session) {
 // Le « serveur » : des tables en mémoire, un contrôle d'accès (connecté ou non) et des
 // pannes à la demande (`hors_ligne`, `tables_absentes`).
 function creerServeur() {
-  const srv = { tables: {}, hors_ligne: false, tables_absentes: false, ecritures: 0 };
+  const srv = { tables: {}, hors_ligne: false, tables_absentes: false, ecritures: 0, fichiers: {}, espace_absent: false, taille_max: Infinity };
   srv.executer = function (op) {
     if (srv.hors_ligne) return { data: null, error: { message: 'Failed to fetch' } };
+    if (op.table === '__storage') {
+      if (srv.espace_absent) return { data: null, error: { statusCode: '404', message: 'Bucket not found' } };
+      if (!op.connecte) return { data: null, error: { statusCode: '403', message: 'new row violates row-level security policy' } };
+      const cle = op.espace + '/' + op.chemin;
+      if (op.kind === 'upload') {
+        if (srv.fichiers[cle]) return { data: null, error: { statusCode: '409', message: 'The resource already exists' } };
+        if (op.taille > srv.taille_max) return { data: null, error: { statusCode: '413', message: 'The object exceeded the maximum allowed size' } };
+        srv.fichiers[cle] = { b64: op.b64, type: op.type }; return { data: { path: op.chemin }, error: null };
+      }
+      return srv.fichiers[cle] ? { data: srv.fichiers[cle], error: null } : { data: null, error: { statusCode: '404', message: 'Object not found' } };
+    }
     if (srv.tables_absentes) return { data: null, error: { code: '42P01', message: 'relation does not exist' } };
     if (!op.connecte) return { data: null, error: { code: '42501', message: 'new row violates row-level security policy' } };
     const t = (srv.tables[op.table] = srv.tables[op.table] || []);

@@ -50,3 +50,15 @@ drop policy if exists "renovation reglages : mise à jour app" on public.renovat
 create policy "renovation reglages : lecture app" on public.renovation_reglages for select to authenticated using (true);
 create policy "renovation reglages : création app" on public.renovation_reglages for insert to authenticated with check (true);
 create policy "renovation reglages : mise à jour app" on public.renovation_reglages for update to authenticated using (true) with check (true);
+
+-- Photos et documents des dossiers : espace de fichiers PRIVÉ « renovation » (aucun lien public),
+-- 20 Mo par fichier. Un fichier s'envoie une seule fois (son identifiant ne sert qu'une fois) :
+-- lecture et ajout seulement, ni remplacement ni suppression depuis l'application.
+insert into storage.buckets (id, name, public, file_size_limit)
+values ('renovation', 'renovation', false, 20971520)
+on conflict (id) do update set public = false, file_size_limit = 20971520;
+
+drop policy if exists "renovation fichiers : lecture app" on storage.objects;
+drop policy if exists "renovation fichiers : ajout app" on storage.objects;
+create policy "renovation fichiers : lecture app" on storage.objects for select to authenticated using (bucket_id = 'renovation');
+create policy "renovation fichiers : ajout app" on storage.objects for insert to authenticated with check (bucket_id = 'renovation');

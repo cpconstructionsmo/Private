@@ -57,4 +57,8 @@ Depuis le budget, « 📄 Rapport client » ouvre une page imprimable (PDF A4 pa
 
 L'application s'installe sur l'appareil (service worker `sw.js`, portée `renovation/` seulement ; manifeste `manifest.webmanifest`, « Ajouter à l'écran d'accueil » sur iPhone) et s'ouvre sans réseau. Réseau d'abord, cache sinon : avec du réseau on a toujours la dernière version. Les données vivent déjà sur l'appareil et partent à Supabase au retour du réseau (voir Synchronisation). Les appels à Supabase ne passent jamais par le cache. Les icônes sont celles, déjà publiées, du relevé CP (aucun logo nouveau). Monter `VERSION` dans `sw.js` à chaque livraison de `renovation/`. Test : `horsligne_navigateur.js`.
 
-Pas encore fait : plusieurs étages d'un même scan, photos et documents synchronisés.
+## Photos et documents
+
+Par pièce : « 📷 Photos » (appareil photo ou photothèque, réduites à 1 600 px, légende par photo). Pour le dossier : « 📎 Documents » (plans, devis reçus, PDF…, 20 Mo au plus). Le dossier ne porte que la fiche (`piece.photos`, `dossier.documents`) et se synchronise comme avant ; les octets se gardent d'abord sur l'appareil (IndexedDB) puis partent dans l'espace privé `renovation` de Supabase (`dossier/identifiant`), au retour du réseau. La pastille compte les fichiers à envoyer. Un fichier ajouté sur l'autre appareil se télécharge à l'ouverture. Rien n'est supprimé sur le serveur : retirer un fichier l'enlève du dossier et de l'appareil. Un fichier refusé (trop gros) est signalé et ne bloque pas les autres. **À installer une fois** : l'espace et ses règles sont à la fin de `supabase/renovation/schema.sql` (à rejouer). Moteur : `medias.js`. Tests : `t_medias.js`, `medias_navigateur.js`. Les photos ne figurent pas (encore) dans le rapport client.
+
+Pas encore fait : plusieurs étages d'un même scan.
