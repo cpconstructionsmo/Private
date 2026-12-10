@@ -18,6 +18,7 @@ import * as AV from './aide-vente.js';
 import * as CH from './chiffrage.js';
 import { dossierClient, OPTIONS_DEFAUT } from './dossier.js';
 import * as A from './assistant.js';
+import * as IA from './import_analyse.js';
 import * as DR from './dessin.js';
 import * as AN from './annotations.js';
 import * as T from './terrain.js';
@@ -983,9 +984,26 @@ function etapePieces(v) {
             onclick: () => choisirFichier({ accept: 'image/*,application/pdf', multiple: true }, fs => { allerEtape(iScan); lirePlan2D(fs); }) }, '🖼 Plan ou esquisse') : null),
         h('p', { class: 'mut petit', style: 'margin:6px 0 0' }, 'Note manuscrite : recopiée dans l’assistant, qui remplit la fiche. Plan ou esquisse à la main : l’IA en tire le dessin des pièces (étape Scan).'),
         info = h('div', { role: 'status', style: 'margin-top:6px' }),
+        // une analyse « cp-releve » (fichier .json) : client, pièces et notes de visite, sans rien écraser
+        h('button', { class: 'gros sec', type: 'button', id: 'importerAnalyse', style: 'margin:6px 0 0', onclick: () => importerAnalyse(info) }, '📥 Importer une analyse (.json)'),
         h('button', { class: 'lienRetour', type: 'button', id: 'raccourciAssistant', style: 'margin-top:4px', onclick: () => { S.ecran = 'assistant'; S.propAssistant = null; S.message = null; dessiner(); window.scrollTo(0, 0); } }, '🎙 Ouvrir l’assistant'));
     })(),
   ];
+}
+
+/* l'import d'une analyse « cp-releve » : le fichier est lu, vérifié, puis rangé dans la visite ouverte
+   (client : cases vides seulement ; pièces ajoutées ou complétées ; notes de visite : un bloc remplaçable) */
+async function importerAnalyse(info) {
+  const dire = (cls, t) => { info.textContent = ''; info.append(h('div', { class: cls }, t)); };
+  choisirFichier({}, async ([f]) => {
+    let texte;
+    try { texte = await f.text(); } catch (e) { dire('message err', 'Ce fichier n’a pas pu être lu.'); return; }
+    const r = IA.lire(texte);
+    if (!r.ok) { dire('message err', r.erreur); return; }
+    const P = IA.propositions(r.analyse, visite());
+    await changer(x => IA.appliquer(x, r.analyse));
+    vibrer(); montrerMessage('ok', IA.resume(P));
+  });
 }
 
 /* un texte attaché à une pièce ou à une photo (note, légende), avec dictée ;
