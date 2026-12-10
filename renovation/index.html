@@ -50,6 +50,7 @@ td input{padding:6px;font-size:14px;width:84px;text-align:right}
 .ph img{width:100%;height:96px;object-fit:cover;border-radius:6px;background:var(--gris)}
 .ph input{font-size:13px;padding:4px}
 @media print{header,nav,.noprint,button{display:none!important}body{padding:0}main{max-width:none;padding:0}.imp{display:block}.carte{break-inside:avoid}.rapport{font-size:12.5px}.rapport h3{break-after:avoid}.rapport table{break-inside:auto}.rapport tr{break-inside:avoid}}
+.rphotos{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.rphoto{break-inside:avoid;font-size:12px}.rphoto img{width:100%;height:150px;object-fit:cover;border-radius:4px;background:var(--gris)}.rphoto.absente{display:none}
 .rapport h1{margin:0;color:var(--bleu);font-size:22px}.rapport h3{margin:18px 0 4px;color:var(--bleu);border-bottom:2px solid var(--bleu);padding-bottom:3px}
 .rapport .entete{display:flex;justify-content:space-between;gap:10px;border-bottom:3px solid var(--acc);padding-bottom:8px;margin-bottom:10px}
 .rapport td.n,.rapport th.n{text-align:right}.rapport tr.st td{font-weight:700;border-top:1px solid #888}.rapport .gd{font-size:17px;font-weight:700}
@@ -260,7 +261,7 @@ const nouvelIdMedia = () => 'm' + Date.now().toString(36) + Math.random().toStri
 const taille = (o) => o < 1048576 ? Math.max(1, Math.round(o / 1024)) + ' Ko' : (o / 1048576).toFixed(1).replace('.', ',') + ' Mo';
 const URLS = {};
 function blocPhotos(p) {
-  const l = (p.photos || []).map((f) => `<div class="ph"><img data-m="${e(f.id)}" alt="${e(f.legende || f.nom)}"><input placeholder="Légende" value="${e(f.legende || '')}" onchange="legendePhoto('${p.id}','${f.id}',this.value)"><div class="rang" style="justify-content:space-between"><span class="muted" data-st="${e(f.id)}"></span><button class="b s p" onclick="retirerPhoto('${p.id}','${f.id}')">✕</button></div></div>`).join('');
+  const l = (p.photos || []).map((f) => `<div class="ph"><img data-m="${e(f.id)}" alt="${e(f.legende || f.nom)}"><input placeholder="Légende" value="${e(f.legende || '')}" onchange="legendePhoto('${p.id}','${f.id}',this.value)"><label class="muted" style="display:flex;gap:4px;align-items:center"><input type="checkbox" style="width:18px;height:18px" ${f.horsRapport ? '' : 'checked'} onchange="photoRapport('${p.id}','${f.id}',this.checked)"> Rapport</label><div class="rang" style="justify-content:space-between"><span class="muted" data-st="${e(f.id)}"></span><button class="b s p" onclick="retirerPhoto('${p.id}','${f.id}')">✕</button></div></div>`).join('');
   return `<div class="noprint"><b>📷 Photos</b> <span class="muted">${(p.photos || []).length ? '(' + p.photos.length + ')' : ''}</span>${l ? `<div class="photos">${l}</div>` : ''}
     <div class="rang"><button class="b s p" onclick="document.getElementById('fph_${p.id}').click()">＋ Photo</button><input id="fph_${p.id}" type="file" accept="image/*" multiple style="display:none" onchange="ajouterPhotos('${p.id}',this.files);this.value=''"></div></div>`;
 }
@@ -292,6 +293,7 @@ async function garderFichiers(files, pour, reduire) {
 }
 function ajouterPhotos(pid, files) { const p = D.pieces.find((x) => x.id === pid); return garderFichiers(files, (f) => { (p.photos = p.photos || []).push({ ...f, legende: '' }); }, true); }
 function ajouterDocuments(files) { return garderFichiers(files, (f) => { (D.documents = D.documents || []).push(f); }, false); }
+function photoRapport(pid, id, oui) { const f = D.pieces.find((x) => x.id === pid).photos.find((x) => x.id === id); if (oui) delete f.horsRapport; else f.horsRapport = true; sauve(); }
 function legendePhoto(pid, id, v) { D.pieces.find((x) => x.id === pid).photos.find((f) => f.id === id).legende = v; sauve(); }
 async function oterFichier(id) { if (URLS[id]) { URL.revokeObjectURL(URLS[id]); delete URLS[id]; } await MEDIAS.retirer(id); }
 function retirerPhoto(pid, id) {
@@ -315,7 +317,10 @@ async function hydrater() {
     if (URLS[id]) { el.src = URLS[id]; continue; }
     const b = await MEDIAS.obtenir(f, D.id);
     if (b) { URLS[id] = URL.createObjectURL(b); el.src = URLS[id]; }
+    else if (el.closest('.rphoto')) el.closest('.rphoto').classList.add('absente'); // pas encore reçue sur cet appareil : jamais un cadre vide dans le PDF
   }
+  const manq = document.getElementById('rph_manq');
+  if (manq) { const n = document.querySelectorAll('.rphoto.absente').length; manq.textContent = n ? '⚠ ' + n + ' photo' + (n > 1 ? 's' : '') + ' pas encore reçue' + (n > 1 ? 's' : '') + ' sur cet appareil : absente' + (n > 1 ? 's' : '') + ' du rapport. Synchronisez, puis rouvrez le rapport.' : ''; }
   for (const el of document.querySelectorAll('[data-st]')) {
     const id = el.dataset.st, st = await MEDIAS.statut(id);
     el.textContent = st === 'attente' ? '⏳ à envoyer' : st === 'refuse' ? '⚠ refusé par le serveur' : st === 'absent' ? 'pas encore reçu' : '';
@@ -446,23 +451,34 @@ function optRapport(k, v) { D.rapport = Object.assign({ detailPrix: true, regrou
 function vRapport() {
   const L = toutesLesLignes(), T = totaux(L, D.tva), o = Object.assign({ detailPrix: true, regroupement: 'lot' }, D.rapport);
   if (!L.length) return `<h2>Rapport client</h2><p class="muted">Aucun poste chiffré : choisissez d'abord les travaux.</p><button class="b" onclick="aller('travaux')">Choisir les travaux</button>`;
-  const R = Rapport.construire(D, L, T, o), groupes = o.regroupement === 'piece' ? R.parPiece : R.parLot, parPiece = o.regroupement === 'piece';
+  const R = Rapport.construire(D, L, T, Object.assign({}, o, { libellePiece })), groupes = o.regroupement === 'piece' ? R.parPiece : R.parLot, parPiece = o.regroupement === 'piece';
   const tables = groupes.map((g) => `<h3>${e(g.nom)}</h3><table><tr><th>Poste</th><th>${parPiece ? 'Lot' : 'Pièce'}</th><th class="n">Quantité</th>${o.detailPrix ? '<th class="n">PU HT</th>' : ''}<th class="n">Total HT</th></tr>
     ${g.lignes.map((l) => `<tr><td>${e(l.designation)}</td><td>${e(parPiece ? l.lot : l.piece)}</td><td class="n">${l.aVerifier ? '—' : nb(l.qte) + ' ' + e(l.unite)}</td>${o.detailPrix ? `<td class="n">${l.pu == null ? '—' : eur(l.pu)}</td>` : ''}<td class="n">${l.aChiffrer ? 'à chiffrer' : eur(l.totalHT)}</td></tr>`).join('')}
     <tr class="st"><td colspan="${o.detailPrix ? 4 : 3}">Sous-total ${e(g.nom)}</td><td class="n">${eur(g.totalHT)}${g.nbAChiffrer ? '<div class="muted">hors ' + g.nbAChiffrer + ' poste(s) à chiffrer</div>' : ''}</td></tr></table>`).join('');
+  const nbPhotos = D.pieces.reduce((n, p) => n + (p.photos || []).length, 0);
+  const galerie = R.photos.length ? `<h3>Photos</h3>${R.photos.map((g) => `<div><b>${e(g.piece)}</b><div class="rphotos">${g.photos.map((f) => `<div class="rphoto"><img data-m="${e(f.id)}" alt="">${f.legende ? '<div>' + e(f.legende) + '</div>' : ''}</div>`).join('')}</div></div>`).join('')}` : '';
   const tva = R.tva.map((d) => `<tr><td>TVA ${nb(d.taux)} % sur ${eur(d.baseHT)}</td><td class="n">${eur(d.tva)}</td></tr>`).join('');
   return `<div class="noprint"><h2>Rapport client</h2><div class="carte"><div class="rang">
     <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:22px;height:22px" ${o.detailPrix ? 'checked' : ''} onchange="optRapport('detailPrix',this.checked)"> Afficher les prix unitaires</label>
     <label style="max-width:240px">Regrouper par<select onchange="optRapport('regroupement',this.value)"><option value="lot" ${parPiece ? '' : 'selected'}>corps d'état (lot)</option><option value="piece" ${parPiece ? 'selected' : ''}>pièce</option></select></label></div>
-    <div class="rang" style="margin-top:8px"><button class="b" onclick="print()">🖨 Imprimer / enregistrer en PDF</button><button class="b s" onclick="aller('budget')">← Retour au budget</button></div>
+    ${nbPhotos ? `<label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" style="width:22px;height:22px" ${o.photos ? 'checked' : ''} onchange="optRapport('photos',this.checked)"> Joindre les photos des pièces (${nbPhotos}) <span class="muted">· la légende de chaque photo figure dans le rapport ; décochez « Rapport » sur une photo pour l'écarter</span></label>` : ''}
+    <div id="rph_manq" class="alerte"></div>
+    <div class="rang" style="margin-top:8px"><button class="b" onclick="imprimerRapport()">🖨 Imprimer / enregistrer en PDF</button><button class="b s" onclick="aller('budget')">← Retour au budget</button></div>
     <div class="muted">Le rapport ne montre ni les codes du catalogue, ni les alertes internes, ni les notes de visite. Les « réserves et exclusions » se saisissent dans le budget.</div></div></div>
   <div class="rapport"><div class="entete"><div><h1>Budget prévisionnel</h1><div>Travaux de rénovation</div></div><div style="text-align:right"><b>CP Constructions</b><div>${e(R.client.rdv)}</div></div></div>
     <div><b>${e(R.client.nom || 'Client')}</b>${R.client.adresse ? '<div>' + e(R.client.adresse) + '</div>' : ''}</div>
     ${tables}
     <h3>Récapitulatif</h3><table><tr><td>Total HT</td><td class="n gd">${eur(R.ht)}</td></tr>${tva}<tr><td><b>Total TTC</b></td><td class="n gd">${eur(R.ttc)}</td></tr></table>
+    ${galerie}
     ${R.aChiffrer.length ? `<h3>Postes à chiffrer (non compris dans le total)</h3><ul>${R.aChiffrer.map((x) => `<li>${e(x.designation)} <span class="muted">(${e(x.piece)})</span></li>`).join('')}</ul>` : ''}
     <h3>Réserves et exclusions</h3>${R.reserves ? '<p style="white-space:pre-wrap">' + e(R.reserves) + '</p>' : '<p class="muted">Aucune réserve saisie.</p>'}
     <ul class="muted">${R.mentions.map((m) => '<li>' + e(m) + '</li>').join('')}</ul></div>`;
+}
+// Imprime une fois les images posées : sinon le PDF partirait avec des cadres vides.
+async function imprimerRapport() {
+  await hydrater();
+  await Promise.all(Array.from(document.querySelectorAll('.rphoto img')).map((i) => (i.src && i.decode ? i.decode().catch(() => {}) : null)));
+  print();
 }
 function surcharge(id, k, v) { D.surcharges[id] = D.surcharges[id] || {}; const n = parseFloat(String(v).replace(',', '.')); if (v === '' || isNaN(n)) delete D.surcharges[id][k]; else D.surcharges[id][k] = n; sauve(); rendre(); }
 function lier(cle) {

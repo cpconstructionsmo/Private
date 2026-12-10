@@ -32,6 +32,23 @@ const path = require('path'), fs = require('fs'), os = require('os'), assert = r
   // les options sont gardées avec le dossier
   await p.reload(); await p.click('nav button:nth-child(5)'); await p.click('text=📄 Rapport client');
   assert(/Sous-total Pièce 1/.test(await txt('.rapport')), 'options conservées après rechargement');
+  // photos : écartées d'office ; jointes à la demande avec leur légende, une par une écartables
+  assert(!/Joindre les photos/.test(await txt()), 'pas d\'option photos sans photo');
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  await p.click('nav button:nth-child(2)');
+  await p.setInputFiles('input[id^=fph_]', { name: 'IMG_9999.png', mimeType: 'image/png', buffer: PNG }); await p.waitForSelector('img[data-m][src^="blob:"]');
+  await p.fill('input[placeholder="Légende"]', 'Fissure du mur nord'); await p.press('input[placeholder="Légende"]', 'Tab');
+  await p.click('nav button:nth-child(5)'); await p.click('text=📄 Rapport client');
+  assert(/Joindre les photos des pièces \(1\)/.test(await txt()) && !/Fissure du mur nord/.test(await txt('.rapport')), 'photos non jointes par défaut');
+  await p.getByLabel(/Joindre les photos/).check(); await p.waitForSelector('.rphoto img[src^="blob:"]');
+  t = await txt('.rapport'); assert(/Photos/.test(t) && /Pièce 1/.test(t) && /Fissure du mur nord/.test(t), 'photo et légende dans le rapport');
+  assert(!/IMG_9999/.test(await p.innerHTML('.rapport')), 'jamais le nom du fichier');
+  assert(await p.evaluate(async () => { const i = document.querySelector('.rphoto img'); await i.decode(); return i.naturalWidth === 1; }), 'image lisible');
+  await p.click('nav button:nth-child(2)'); await p.getByLabel('Rapport', { exact: true }).uncheck();
+  await p.click('nav button:nth-child(5)'); await p.click('text=📄 Rapport client');
+  assert(!/Fissure du mur nord/.test(await txt('.rapport')) && (await p.locator('.rphoto').count()) === 0, 'photo écartée du rapport');
+  await p.click('nav button:nth-child(2)'); await p.getByLabel('Rapport', { exact: true }).check();
+  await p.click('nav button:nth-child(5)'); await p.click('text=📄 Rapport client'); await p.waitForSelector('.rphoto img[src^="blob:"]');
   // vrai PDF : imprimé sans la barre, l'en-tête ni les boutons
   const pdf = path.join(os.tmpdir(), 'rapport_test.pdf'); await p.emulateMedia({ media: 'print' }); await p.pdf({ path: pdf, format: 'A4' });
   assert(fs.statSync(pdf).size > 5000, 'PDF produit');

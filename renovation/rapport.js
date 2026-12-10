@@ -30,13 +30,18 @@
     const aChiffrer = lignes.filter((l) => l.pu == null).map((l) => ({ piece: l.pieceNom, designation: l.designation }));
     const aVerifier = lignes.filter((l) => !(Number(l.qte) > 0)).map((l) => ({ piece: l.pieceNom, designation: l.designation }));
     const c = (dossier && dossier.client) || {};
+    // Photos : seulement si l'option est cochée, rangées par pièce, sans celles que l'utilisateur écarte (`horsRapport`).
+    // Rien d'autre qu'une photo et sa légende : ni nom de fichier, ni date, ni note.
+    const photos = !o.photos ? [] : ((dossier && dossier.pieces) || [])
+      .map((p) => ({ piece: o.libellePiece ? o.libellePiece(p) : p.nom, photos: (p.photos || []).filter((f) => !f.horsRapport).map((f) => ({ id: f.id, legende: String(f.legende || '').trim() })) }))
+      .filter((g) => g.photos.length);
     return {
       client: { nom: c.nom || '', adresse: c.adresse || '', rdv: c.rdv || '' },
       options: o,
       parLot: grouper((l) => l.lot || 'Divers'),
       parPiece: grouper((l) => l.pieceNom),
       ht: T.ht, tva: T.detailTva, tvaTotale: T.tva, ttc: T.ttc,
-      aChiffrer, aVerifier,
+      aChiffrer, aVerifier, photos,
       reserves: String((dossier && dossier.reserves) || '').trim(),
       // phrases factuelles, déduites des données : jamais de mention légale inventée
       mentions: [
