@@ -25,4 +25,10 @@ ok(r.mentions.some((m) => /pas un devis/.test(m)) && r.mentions.some((m) => /1 p
 const json = JSON.stringify(r);
 ok(!/SECRET1|interne|NOTE INTERNE|0600/.test(json), 'aucun code, alerte, note ni téléphone dans le rapport');
 eq(R.construire({ client: {} }, [], M.totaux([], 10), {}).parLot, [], 'sans ligne : rapport vide, sans erreur');
+// Photos : écartées par défaut, rangées par pièce quand l'option est cochée, sans celles écartées une à une
+const dossierPh = { client: {}, pieces: [{ id: 'a', nom: 'Salon', photos: [{ id: 'f1', nom: 'IMG_0001.jpg', legende: ' Mur nord ' }, { id: 'f2', legende: '', horsRapport: true }] }, { id: 'b', nom: 'Cuisine' }, { id: 'c', nom: 'Chambre', etage: 'Étage 1', photos: [{ id: 'f3', legende: '' }] }] };
+eq(R.construire(dossierPh, [], M.totaux([], 10), {}).photos, [], 'photos absentes sans l\'option');
+const rp = R.construire(dossierPh, [], M.totaux([], 10), { photos: true, libellePiece: (p) => p.nom + (p.etage ? ' (' + p.etage + ')' : '') });
+eq(rp.photos, [{ piece: 'Salon', photos: [{ id: 'f1', legende: 'Mur nord' }] }, { piece: 'Chambre (Étage 1)', photos: [{ id: 'f3', legende: '' }] }], 'photos par pièce, écartées retirées, pièces sans photo omises');
+ok(!/IMG_0001/.test(JSON.stringify(rp)), 'jamais le nom du fichier');
 console.log('OK : ' + n + ' vérifications');

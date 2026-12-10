@@ -51,7 +51,7 @@ Tests : `node renovation/tests/t_moteur.js`, `node renovation/tests/t_scan.js`, 
 
 ## Rapport client
 
-Depuis le budget, « 📄 Rapport client » ouvre une page imprimable (PDF A4 par le navigateur) : lignes par lot ou par pièce, avec ou sans prix détaillés, total HT, TVA par taux, TTC, postes à chiffrer (hors total) et réserves. Jamais de codes catalogue, d'alertes internes, de notes ni de téléphone ; aucune marge. Moteur : `rapport.js`. Tests : `t_rapport.js`, `rapport_navigateur.js`.
+Depuis le budget, « 📄 Rapport client » ouvre une page imprimable (PDF A4 par le navigateur) : lignes par lot ou par pièce, avec ou sans prix détaillés, total HT, TVA par taux, TTC, postes à chiffrer (hors total) et réserves. Jamais de codes catalogue, d'alertes internes, de notes ni de téléphone ; aucune marge. Option « Joindre les photos des pièces » (décochée d'office) : les photos rangées par pièce avec leur légende (jamais le nom du fichier), chacune écartable d'une case « Rapport » sur sa fiche ; une photo pas encore reçue sur l'appareil en est absente et le dit ; l'impression attend que les images soient posées. Moteur : `rapport.js`. Tests : `t_rapport.js`, `rapport_navigateur.js`.
 
 ## Hors ligne
 
@@ -65,4 +65,4 @@ Par pièce : « 📷 Photos » (appareil photo ou photothèque, réduites à 1 6
 
 Si l'export contient des murs à des hauteurs très différentes (pied de mur écarté de plus de 1,5 m : marche, mezzanine et dénivelé restent un seul niveau), `Scan.separerNiveaux` les range par niveau et chaque niveau est lu à part par le convertisseur du relevé. Chaque pièce porte son `etage` (« RDC » pour le plus bas, puis « Étage 1 »…, déduits de la hauteur : à corriger si besoin) ; il se change sur la fiche de la pièce (liste libre : Sous-sol, RDC, Étage 1, Étage 2, Combles). Dès que le dossier a plusieurs étages, les pièces se nomment « Chambre (Étage 1) » dans les travaux, le budget et le rapport. L'aperçu d'import annonce les niveaux trouvés. Un scan d'un seul niveau est lu comme avant. Tests : `t_scan.js`, `scan_navigateur.js`.
 
-Pas encore fait : les photos dans le rapport client ; deux scans séparés (un par étage) restent des imports distincts, étage à saisir sur la fiche de la pièce.
+Pas encore fait : deux scans séparés (un par étage) restent des imports distincts, étage à saisir sur la fiche de la pièce.
