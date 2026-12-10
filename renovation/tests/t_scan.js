@@ -47,4 +47,26 @@ proche(sans.plinthes - avec.plinthes, 1.0, 0.01, 'plinthe interrompue au passage
   assert.throws(() => S.lireScan(t, conv), /export|JSON|mur/i); n++;
 });
 
+// 6. Un scan sur deux niveaux : RDC (4 × 3,97) et un étage plus petit (3 × 3) 3 m plus haut, les mêmes noms de murs n'étant jamais repris
+const hauts = (o, dy, suf) => Object.assign({}, o, { identifier: o.identifier + suf, parentIdentifier: o.parentIdentifier ? o.parentIdentifier + suf : undefined,
+  transform: o.transform.map((v, i) => (i === 13 ? v + dy : v)) });
+const bas = F.scan([F.porte('P1', 'M1', 1, 0, 1, 0, 0.9)], [fen]);
+const etage = { walls: [F.mur('A1', 1, 0, 1.5, 0, 3), F.mur('B1', 1, 0, 1.5, 3, 3), F.mur('C1', 0, 1, 0, 1.5, 3), F.mur('D1', 0, 1, 3, 1.5, 3)].map((w) => hauts(w, 3, '')),
+  doors: [hauts(F.porte('PE', 'A1', 1, 0, 1, 0, 0.8), 3, '')], windows: [], openings: [], floors: [hauts({ identifier: 'SE', transform: F.mat(1, 0, 1.5, 0, 1.5), dimensions: [3, 3, 0] }, 3, '')] };
+const deux = { walls: bas.walls.concat(etage.walls), doors: bas.doors.concat(etage.doors), windows: bas.windows, openings: [], floors: bas.floors.concat(etage.floors) };
+r = lire(deux);
+eq(r.niveaux, 2, 'deux niveaux détectés');
+eq(r.pieces.length, 2, 'une pièce par niveau');
+eq(r.pieces.map((x) => x.etage), ['RDC', 'Étage 1'], 'étages nommés du plus bas au plus haut');
+proche(M.mesurer(r.pieces[0]).sol, 15.7, 0.5, 'sol du RDC'); proche(M.mesurer(r.pieces[1]).sol, 9, 0.5, 'sol de l\'étage');
+eq(r.pieces[0].ouvertures.map((o) => o.type).sort(), ['fenetre', 'porte'], 'ouvertures du RDC');
+eq(r.pieces[1].ouvertures.map((o) => o.type), ['porte'], 'la porte de l\'étage reste à l\'étage');
+ok(new Set(r.pieces.map((x) => x.id)).size === 2, 'identifiants distincts');
+ok(r.avertissements.some((a) => /2 niveaux détectés/.test(a)), 'les niveaux déduits sont signalés');
+// un scan d'un seul niveau, même avec un mur plus haut posé (mezzanine à 1 m), n'est pas coupé
+const meza = { walls: F.scan([]).walls.concat([hauts(F.mur('Z', 1, 0, 2, 1, 1), 1, '')]), doors: [], windows: [], openings: [], floors: F.scan([]).floors };
+eq(S.separerNiveaux(meza).length, 1, 'un écart de 1 m ne fait pas un étage');
+eq(lire(F.scan([])).pieces[0].etage, undefined, 'un niveau : pas d\'étage inventé');
+eq(lire(F.scan([])).niveaux, 1, 'un niveau');
+
 console.log('OK : ' + n + ' vérifications');

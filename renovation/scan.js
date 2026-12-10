@@ -52,19 +52,56 @@
     });
   }
 
+  // Un scan peut couvrir plusieurs niveaux (étages rassemblés dans un même export) : on les sépare d'après
+  // la hauteur du pied de chaque mur, puis chaque niveau est lu à part par le convertisseur du relevé.
+  // Deux murs dont les pieds sont à moins de 1,5 m l'un de l'autre sont du même niveau (marche, mezzanine,
+  // dénivelé) : ne jamais couper une pièce en deux sur un détail. Un seul niveau : le scan reste tel quel.
+  const ECART_NIVEAU = 1.5;
+  const nomEtage = (i) => (i === 0 ? 'RDC' : 'Étage ' + i);
+  function separerNiveaux(rp) {
+    const murs = (rp.walls || []).filter((w) => Array.isArray(w.transform) && w.transform.length === 16 && Array.isArray(w.dimensions));
+    if (murs.length < 2) return [{ rp, bas: 0 }];
+    const bas = (w) => w.transform[13] - w.dimensions[1] / 2;
+    const tri = murs.slice().sort((a, b) => bas(a) - bas(b));
+    const groupes = [[tri[0]]];
+    tri.slice(1).forEach((w) => { const g = groupes[groupes.length - 1]; if (bas(w) - bas(g[g.length - 1]) > ECART_NIVEAU) groupes.push([w]); else g.push(w); });
+    if (groupes.length < 2) return [{ rp, bas: 0 }];
+    const niv = groupes.map((g) => ({ g, ids: new Set(g.map((w) => w.identifier)), bas: Math.min(...g.map(bas)), haut: Math.max(...g.map((w) => w.transform[13] + w.dimensions[1] / 2)) }));
+    const centre = (n) => (n.bas + n.haut) / 2;
+    const plusProche = (y) => niv.reduce((m, n) => (Math.abs(y - centre(n)) < Math.abs(y - centre(m)) ? n : m));
+    const yDe = (o) => (Array.isArray(o.transform) && o.transform.length === 16 ? o.transform[13] : 0);
+    const dans = (liste, n) => (liste || []).filter((o) => (o.parentIdentifier != null && niv.some((x) => x.ids.has(o.parentIdentifier)) ? n.ids.has(o.parentIdentifier) : plusProche(yDe(o)) === n));
+    return niv.map((n) => ({
+      bas: n.bas,
+      rp: Object.assign({}, rp, { walls: n.g, doors: dans(rp.doors, n), windows: dans(rp.windows, n), openings: dans(rp.openings, n),
+        floors: dans(rp.floors, n), sections: dans(rp.sections, n) }),
+    }));
+  }
+
   // texte : contenu du fichier ; conv : { convertirRoomPlan, estRoomPlan, doublonsPortesCoin }
   function lireScan(texte, conv, prefixe) {
     let json;
     try { json = JSON.parse(texte); } catch (_) { throw new Error('Ce fichier n\'est pas un export OpenPlan 3D lisible (JSON attendu).'); }
     if (!conv.estRoomPlan(json)) throw new Error('Ce fichier n\'est pas un export RoomPlan d\'OpenPlan 3D (aucun mur reconnu).');
-    const { donnees, rapport } = conv.convertirRoomPlan(json);
-    if (!donnees.pieces.length) throw new Error('Aucune pièce fermée reconnue dans ce scan : vérifiez que les murs se rejoignent.');
-    const pieces = piecesDepuisDonnees(donnees, conv.doublonsPortesCoin(donnees), prefixe);
-    const resume = (rapport.avertissements || []).slice();
-    if (rapport.ignorees) resume.push(rapport.ignorees + ' ouverture(s) ignorée(s) car sur aucun mur de pièce.');
-    return { pieces, avertissements: resume, nbOuverturesScan: rapport.totalOuvertures };
+    const niveaux = separerNiveaux(json), resume = [], pieces = [];
+    let total = 0, ignorees = 0;
+    niveaux.forEach((nv, k) => {
+      let res;
+      try { res = conv.convertirRoomPlan(nv.rp); } catch (err) { if (niveaux.length === 1) throw err; resume.push(nomEtage(k) + ' : niveau non lisible (' + err.message + ').'); return; }
+      const { donnees, rapport } = res;
+      (rapport.avertissements || []).forEach((a) => resume.push(niveaux.length > 1 ? nomEtage(k) + ' : ' + a : a));
+      ignorees += rapport.ignorees || 0; total += rapport.totalOuvertures || 0;
+      const pre = (prefixe || 'sc' + Date.now().toString(36)) + (niveaux.length > 1 ? 'n' + k : '');
+      const lues = piecesDepuisDonnees(donnees, conv.doublonsPortesCoin(donnees), pre);
+      if (niveaux.length > 1) lues.forEach((p) => { p.etage = nomEtage(k); });
+      pieces.push(...lues);
+    });
+    if (!pieces.length) throw new Error('Aucune pièce fermée reconnue dans ce scan : vérifiez que les murs se rejoignent.');
+    if (niveaux.length > 1) resume.unshift(niveaux.length + ' niveaux détectés d\'après la hauteur des murs : le plus bas est appelé « RDC ». Les pièces portent leur étage, à corriger si besoin.');
+    if (ignorees) resume.push(ignorees + ' ouverture(s) ignorée(s) car sur aucun mur de pièce.');
+    return { pieces, avertissements: resume, nbOuverturesScan: total, niveaux: niveaux.length };
   }
 
-  const API = { piecesDepuisDonnees, lireScan };
+  const API = { piecesDepuisDonnees, lireScan, separerNiveaux, nomEtage };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.Scan = API;
 })(typeof window !== 'undefined' ? window : globalThis);
