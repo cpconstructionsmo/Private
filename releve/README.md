@@ -904,3 +904,15 @@ Une fenêtre ou une porte qu'on vient de poser, ou sur laquelle on **clique** (s
 l'entoure sur le plan et une carte bleue (`barreOuverture`) apparaît en haut des réglages, à côté du plan : **largeur**, **hauteur**
 et **distance depuis le coin** (− / + ou saisie), « 🗑 Retirer », « OK ». On la glisse toujours le long du mur. Test :
 `releve_ouverture_choisie_navigateur.js`.
+
+## Importer une analyse (`import_analyse.js`)
+
+Étape « Pièces et photos » › **📥 Importer une analyse (.json)** : lit un fichier
+`cp-releve` (analyse de notes manuscrites et de photos de RDV). Rien n'est
+écrasé : le client n'est complété que dans ses cases vides ; les pièces citées
+sont ajoutées (ou leur note est complétée, avec les postes concernés et les
+dimensions « à vérifier ») ; un bloc « ANALYSE IMPORTÉE » rejoint les notes de
+visite (questions à poser, points de vigilance, lectures incertaines, postes,
+contexte). Réimporter le même fichier remplace ce bloc, sans doublon. Aucun
+plan n'est dessiné d'après ces cotes (elles mélangent le plan imprimé et les
+annotations). Tests : `t_releve_import_analyse.js`, `releve_import_analyse_navigateur.js`.
