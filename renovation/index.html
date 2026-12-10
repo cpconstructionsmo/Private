@@ -45,6 +45,10 @@ td input{padding:6px;font-size:14px;width:84px;text-align:right}
 #dlg .f{background:#fff;width:100%;max-width:700px;max-height:80vh;overflow:auto;border-radius:16px 16px 0 0;padding:14px}
 .res{padding:10px;border-bottom:1px solid var(--bord);cursor:pointer}.res:hover{background:var(--gris)}
 .imp{display:none}
+.photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin:8px 0}
+.ph{border:1px solid var(--bord);border-radius:10px;padding:6px;display:flex;flex-direction:column;gap:4px;font-size:12px}
+.ph img{width:100%;height:96px;object-fit:cover;border-radius:6px;background:var(--gris)}
+.ph input{font-size:13px;padding:4px}
 @media print{header,nav,.noprint,button{display:none!important}body{padding:0}main{max-width:none;padding:0}.imp{display:block}.carte{break-inside:avoid}.rapport{font-size:12.5px}.rapport h3{break-after:avoid}.rapport table{break-inside:auto}.rapport tr{break-inside:avoid}}
 .rapport h1{margin:0;color:var(--bleu);font-size:22px}.rapport h3{margin:18px 0 4px;color:var(--bleu);border-bottom:2px solid var(--bleu);padding-bottom:3px}
 .rapport .entete{display:flex;justify-content:space-between;gap:10px;border-bottom:3px solid var(--acc);padding-bottom:8px;margin-bottom:10px}
@@ -65,6 +69,7 @@ if('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigato
 </script>
 <script src="moteur.js"></script>
 <script src="sync.js"></script>
+<script src="medias.js"></script>
 <script src="rapport.js"></script>
 <script src="../releve/moteur/convertisseur.js"></script>
 <script src="scan.js"></script>
@@ -113,6 +118,8 @@ const supaAbsent = { auth: { getSession: async () => ({ data: { session: null } 
   signInWithPassword: async () => ({ error: { message: 'pas de réseau pour l\'instant' } }) }, from: () => { throw { code: 'hors_ligne' }; } };
 const supa = window.supabase && window.supabase.createClient ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY) : supaAbsent;
 const SYNCHRO = Sync.creerSynchro({ supa, stock: STOCK, enLigne: () => navigator.onLine !== false, surEtat: (e) => { ETAT = e; majPastille(); } });
+// Photos et documents : octets sur l'appareil (IndexedDB), envoyés dans l'espace privé « renovation » (medias.js).
+const MEDIAS = Medias.creerMedias({ magasin: Medias.magasinIndexedDB(), supa, enLigne: () => navigator.onLine !== false, lireErreur: Sync.lireErreur, surChangement: () => majPastille() });
 const tarifMeta = () => { try { return JSON.parse(localStorage.getItem(CLE_TARIF_META) || '{}'); } catch (_) { return {}; } };
 const ecrireMeta = (m) => localStorage.setItem(CLE_TARIF_META, JSON.stringify(m));
 // Catalogue partagé : un import explicite remplace celui du serveur ; sinon on reprend celui d'un autre appareil.
@@ -129,7 +136,9 @@ async function passeTarif() {
 }
 async function lancerSynchro() {
   if (!SESSION) { ETAT = { etat: 'connexion', message: 'Non connecté : tout reste enregistré sur cet appareil.' }; majPastille(); return; }
-  await SYNCHRO.demander(); await passeTarif(); majPastille();
+  await SYNCHRO.demander(); await passeTarif();
+  try { await MEDIAS.envoyer(); if (await MEDIAS.rapatrier(Medias.listerMedias(D), D.id)) hydrater(); } catch (_) { /* repris à la prochaine synchro */ }
+  majPastille();
 }
 function majPastille() {
   const b = document.getElementById('pastille'); if (!b) return;
@@ -141,6 +150,9 @@ function majPastille() {
   else if (ETAT.etat === 'installation' || ETAT.etat === 'autre') { t = '⚠ serveur à installer'; cl = 'mal'; }
   else if (ETAT.etat === 'connexion') { t = '☁ reconnexion nécessaire'; cl = 'att'; }
   else if (n) { t = '☁ ' + n + ' en attente'; cl = 'att'; }
+  const nf = MEDIAS.enAttente(), es = MEDIAS.etat().etat;
+  if (nf) { t = cl === 'ok' ? '☁ ' + nf + ' fichier' + (nf > 1 ? 's' : '') + ' à envoyer' : t + ' · ' + nf + ' fichier' + (nf > 1 ? 's' : ''); cl = cl === 'mal' ? cl : 'att'; }
+  if (es === 'installation') t += ' · ⚠ espace de fichiers à installer';
   if (c) t += ' · ⚠ ' + c + ' conflit' + (c > 1 ? 's' : '');
   b.textContent = t; b.className = 'pastille ' + cl; b.title = ETAT.message || '';
 }
@@ -196,6 +208,7 @@ function rendre() {
   const v = document.getElementById('vue'), rc = magasin.lire()[D.id], nc = rc && rc.conflits ? rc.conflits.length : 0;
   const bandeau = nc && ecran !== 'dossiers' ? `<div class="carte" style="border-color:var(--warn)">⚠ ${nc} champ(s) de ce dossier ont été modifiés des deux côtés (iPhone et PC). La version de cet appareil est gardée. <button class="b s p" onclick="aller('dossiers')">Voir</button></div>` : '';
   v.innerHTML = bandeau + { client: vClient, pieces: vPieces, travaux: vTravaux, tarif: vTarif, budget: vBudget, dossiers: vDossiers, rapport: vRapport }[ecran]();
+  hydrater();
 }
 
 function vClient() {
@@ -203,6 +216,7 @@ function vClient() {
   return `<h2>Fiche client</h2><div class="carte"><div class="grille">${f('nom', 'Nom')}${f('tel', 'Téléphone', 'tel')}${f('email', 'Email', 'email')}${f('rdv', 'Date du rendez-vous', 'date')}</div>
   <p>${f('adresse', 'Adresse du chantier')}</p>
   <label>Notes générales<textarea rows="3" onchange="D.client.notes=this.value;sauve()">${e(c.notes)}</textarea></label></div>
+  ${blocDocuments()}
   <div class="rang"><button class="b" onclick="aller('pieces')">Suite : les pièces →</button></div>`;
 }
 
@@ -217,6 +231,7 @@ function vPieces() {
     <p>${ouv}<span class="rang"><button class="b s p" onclick="ajoutOuv('${p.id}','porte')">＋ Porte</button><button class="b s p" onclick="ajoutOuv('${p.id}','fenetre')">＋ Fenêtre</button></span></p>
     <div class="muted">Sol <b>${nb(m.sol)} m²</b> · périmètre <b>${nb(m.perimetre)} m</b> · murs bruts <b>${nb(m.mursBruts)} m²</b> · murs nets <b>${nb(m.mursNets)} m²</b> · plinthes <b>${nb(m.plinthes)} ml</b></div>
     ${m.alertes.map((a) => `<div class="alerte">⚠ ${e(a)}</div>`).join('')}
+    ${blocPhotos(p)}
     <details><summary class="muted">Corriger à la main (surfaces)</summary><div class="grille">
       <div><label>Sol (m²)<input inputmode="decimal" placeholder="${nb(m.sol)}" value="${e(corr.sol == null ? '' : corr.sol)}" onchange="majCorr('${p.id}','sol',this.value)"></label></div>
       <div><label>Murs nets (m²)<input inputmode="decimal" placeholder="${nb(m.mursNets)}" value="${e(corr.mursNets == null ? '' : corr.mursNets)}" onchange="majCorr('${p.id}','mursNets',this.value)"></label></div></div>
@@ -238,6 +253,72 @@ function importerScan(f) {
     } catch (err) { alert(err.message + '\nRien n\'a été changé.'); }
   };
   r.readAsText(f, 'utf-8');
+}
+// ── Photos des pièces et documents du dossier (octets : medias.js ; ici la fiche dans le dossier) ──
+const nouvelIdMedia = () => 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const taille = (o) => o < 1048576 ? Math.max(1, Math.round(o / 1024)) + ' Ko' : (o / 1048576).toFixed(1).replace('.', ',') + ' Mo';
+const URLS = {};
+function blocPhotos(p) {
+  const l = (p.photos || []).map((f) => `<div class="ph"><img data-m="${e(f.id)}" alt="${e(f.legende || f.nom)}"><input placeholder="Légende" value="${e(f.legende || '')}" onchange="legendePhoto('${p.id}','${f.id}',this.value)"><div class="rang" style="justify-content:space-between"><span class="muted" data-st="${e(f.id)}"></span><button class="b s p" onclick="retirerPhoto('${p.id}','${f.id}')">✕</button></div></div>`).join('');
+  return `<div class="noprint"><b>📷 Photos</b> <span class="muted">${(p.photos || []).length ? '(' + p.photos.length + ')' : ''}</span>${l ? `<div class="photos">${l}</div>` : ''}
+    <div class="rang"><button class="b s p" onclick="document.getElementById('fph_${p.id}').click()">＋ Photo</button><input id="fph_${p.id}" type="file" accept="image/*" multiple style="display:none" onchange="ajouterPhotos('${p.id}',this.files);this.value=''"></div></div>`;
+}
+function blocDocuments() {
+  const l = (D.documents || []).map((f) => `<div class="rang" style="justify-content:space-between;margin:6px 0"><span>📄 <a href="#" onclick="ouvrirDocument('${f.id}');return false">${e(f.nom)}</a> <span class="muted">${taille(f.taille || 0)}</span> <span class="muted" data-st="${e(f.id)}"></span></span><button class="b s p" onclick="retirerDocument('${f.id}')">✕</button></div>`).join('');
+  return `<div class="carte noprint"><b>📎 Documents du dossier</b> <span class="muted">plans, devis reçus, PDF… (20 Mo au plus par fichier)</span>${l || '<div class="muted">Aucun document.</div>'}
+    <div class="rang"><button class="b s" onclick="document.getElementById('fdoc').click()">＋ Ajouter un document</button><input id="fdoc" type="file" multiple style="display:none" onchange="ajouterDocuments(this.files);this.value=''"></div></div>`;
+}
+// Photo réduite avant gardée : 1 600 px au plus, JPEG ; l'original reste si la réduction ne l'allège pas ou échoue.
+async function reduirePhoto(f) {
+  try {
+    const bm = await createImageBitmap(f, { imageOrientation: 'from-image' }), k = Math.min(1, 1600 / Math.max(bm.width, bm.height));
+    const c = document.createElement('canvas'); c.width = Math.round(bm.width * k); c.height = Math.round(bm.height * k);
+    c.getContext('2d').drawImage(bm, 0, 0, c.width, c.height);
+    const b = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.82));
+    return b && b.size < f.size ? b : f;
+  } catch (_) { return f; }
+}
+async function garderFichiers(files, pour, reduire) {
+  const refus = [];
+  for (const f of Array.from(files || [])) {
+    try {
+      const blob = reduire ? await reduirePhoto(f) : f, id = nouvelIdMedia();
+      await MEDIAS.ajouter({ id, dossier: D.id, blob, nom: f.name, type: blob.type || f.type });
+      pour({ id, nom: f.name, type: blob.type || f.type || 'application/octet-stream', taille: blob.size, ajoute: new Date().toISOString() });
+    } catch (err) { refus.push(f.name + ' : ' + err.message); }
+  }
+  sauve(); rendre(); if (refus.length) alert(refus.join('\n'));
+}
+function ajouterPhotos(pid, files) { const p = D.pieces.find((x) => x.id === pid); return garderFichiers(files, (f) => { (p.photos = p.photos || []).push({ ...f, legende: '' }); }, true); }
+function ajouterDocuments(files) { return garderFichiers(files, (f) => { (D.documents = D.documents || []).push(f); }, false); }
+function legendePhoto(pid, id, v) { D.pieces.find((x) => x.id === pid).photos.find((f) => f.id === id).legende = v; sauve(); }
+async function oterFichier(id) { if (URLS[id]) { URL.revokeObjectURL(URLS[id]); delete URLS[id]; } await MEDIAS.retirer(id); }
+function retirerPhoto(pid, id) {
+  if (!confirm('Retirer cette photo du dossier ?')) return;
+  const p = D.pieces.find((x) => x.id === pid); p.photos = p.photos.filter((f) => f.id !== id); sauve(); oterFichier(id); rendre();
+}
+function retirerDocument(id) {
+  if (!confirm('Retirer ce document du dossier ?')) return;
+  D.documents = (D.documents || []).filter((f) => f.id !== id); sauve(); oterFichier(id); rendre();
+}
+async function ouvrirDocument(id) {
+  const f = Medias.listerMedias(D).find((x) => x.id === id), b = f && await MEDIAS.obtenir(f, D.id);
+  if (!b) return alert('Ce document n\'est pas encore arrivé sur cet appareil (ajouté depuis l\'autre appareil, il faut du réseau et être connecté).');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = f.nom; a.target = '_blank'; document.body.appendChild(a); a.click(); a.remove();
+}
+// Remplit les vignettes et l'état d'envoi de l'écran affiché.
+async function hydrater() {
+  const fiches = Medias.listerMedias(D);
+  for (const el of document.querySelectorAll('img[data-m]')) {
+    const id = el.dataset.m, f = fiches.find((x) => x.id === id); if (!f) continue;
+    if (URLS[id]) { el.src = URLS[id]; continue; }
+    const b = await MEDIAS.obtenir(f, D.id);
+    if (b) { URLS[id] = URL.createObjectURL(b); el.src = URLS[id]; }
+  }
+  for (const el of document.querySelectorAll('[data-st]')) {
+    const id = el.dataset.st, st = await MEDIAS.statut(id);
+    el.textContent = st === 'attente' ? '⏳ à envoyer' : st === 'refuse' ? '⚠ refusé par le serveur' : st === 'absent' ? 'pas encore reçu' : '';
+  }
 }
 function ajoutPiece() { D.pieces.push({ id: uid(), nom: 'Pièce ' + (D.pieces.length + 1), longueur: '', largeur: '', hauteur: 2.5, ouvertures: [] }); sauve(); rendre(); }
 function suppPiece(id) { if (!confirm('Supprimer cette pièce et ses travaux ?')) return; D.pieces = D.pieces.filter((p) => p.id !== id); delete D.travaux[id]; sauve(); rendre(); }
@@ -433,7 +514,7 @@ function vDossiers() {
     return `<div class="carte" ${actif ? 'style="border-color:var(--acc)"' : ''}><div class="rang" style="justify-content:space-between"><div><b>${e(cl.nom || 'Sans nom')}</b>${actif ? ' <span class="tag v">ouvert</span>' : ''}${r.enAttente ? ' <span class="tag">à envoyer</span>' : ''}${(r.conflits || []).length ? ' <span class="tag">⚠ conflit</span>' : ''}${d.archive ? ' <span class="tag">rangé</span>' : ''}<div class="muted">${e(cl.adresse || '')} · RDV ${e(cl.rdv || '')} · ${(d.pieces || []).length} pièce(s)</div></div><div class="rang">${actif ? '' : `<button class="b p" onclick="ouvrirDossier('${r.id}')">Ouvrir</button>`}<button class="b s p" onclick="ranger('${r.id}')">${d.archive ? 'Sortir du rangement' : 'Ranger'}</button></div></div></div>`;
   }).join('');
   return `<h2>Dossiers</h2>${compte}${conflits}<div class="rang" style="margin-bottom:10px"><button class="b" onclick="nouveau()">＋ Nouveau dossier</button>${nbRanges ? `<button class="b s" onclick="voirRanges=!voirRanges;rendre()">${voirRanges ? 'Masquer' : 'Voir'} les ${nbRanges} dossier(s) rangé(s)</button>` : ''}</div>${lignes || '<p class="muted">Aucun dossier enregistré pour l\'instant : le dossier en cours s\'enregistre dès la première saisie.</p>'}
-  <p class="muted">Un dossier rangé n'est jamais supprimé. Les photos et documents ne sont pas concernés : seuls les dossiers de préchiffrage se synchronisent.</p>`;
+  <p class="muted">Un dossier rangé n'est jamais supprimé. Les photos et documents d'un dossier suivent le dossier : gardés d'abord sur l'appareil, envoyés dans l'espace privé du serveur au retour du réseau. Un fichier retiré du dossier l'est aussi de l'appareil ; la copie du serveur reste.</p>`;
 }
 rendre(); majPastille();
 </script>

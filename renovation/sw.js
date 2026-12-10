@@ -10,8 +10,8 @@
    Stratégie : réseau d'abord (on a toujours la dernière version quand le
    réseau est là), cache sinon. Monter VERSION à chaque livraison de
    renovation/ fait le ménage des anciens caches. */
-const VERSION = 'renovation-2026-12-09-1';
-const COQUILLE = ['./', 'index.html', 'moteur.js', 'sync.js', 'rapport.js', 'scan.js', 'compositions.js',
+const VERSION = 'renovation-2026-12-10-1';
+const COQUILLE = ['./', 'index.html', 'moteur.js', 'sync.js', 'medias.js', 'rapport.js', 'scan.js', 'compositions.js',
   'manifest.webmanifest',
   // lecteur d'export OpenPlan 3D / RoomPlan, réutilisé tel quel du relevé
   '../releve/moteur/convertisseur.js',
