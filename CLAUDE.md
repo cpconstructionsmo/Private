@@ -269,6 +269,15 @@ qu'on ait à les redire.
   cochés d'office (`PIECES_MAIL_SIGNE`) ; la date est gardée
   (`mailSigneLe`) ; l'aperçu s'ouvre sous le bouton cliqué (`mail.ou`,
   `apercuMail`). Tests : `t_marche_signe_mail.js`, `t_lot_mails.js`.
+  En une fois pour tout le chantier (onglet MARCHÉS, carte « Envoyer les
+  marchés signés aux artisans », `EnvoiMarchesSignes`, rappel tant qu'un
+  marché signé déposé n'est pas envoyé) : un mail par entreprise
+  (`envoisMarchesSignes` : ses lots signés, `mailMarchesSignes` : même texte
+  que depuis la fiche, retouchable), ses marchés signés tels que déposés et
+  les plans d'exécution cochés (`plansExecution`, lus une fois) ; un marché
+  déjà envoyé reste proposé, décoché ; une entreprise sans e-mail est dite ;
+  `mailSigneLe` noté sur chaque lot du mail. Tests :
+  `t_marches_signes_envoi.js`.
 - **Statut d'un lot** (`STATUTS`, liste voulue par CP, décembre 2026) :
   « À réaliser » (d'office), « Réalisé », « À signer », « Signé ». Il avance
   seul, jamais en arrière (`avancerStatut`, `ORDRE_STATUT`) : marché rédigé →
