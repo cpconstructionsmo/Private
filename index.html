@@ -283,7 +283,7 @@ const GOOGLE_CLIENT_ID='587680123573-hcqogjqntf39rflu3bmme0oqvj91scmi.apps.googl
 /* Affiché dans l'onglet Données. À monter à chaque changement visible, pour
    qu'on puisse dire « vous devez voir tel numéro » au lieu de deviner si la
    page servie est à jour ou sortie du cache du navigateur. */
-const VERSION='2026-12-09 · Rétrocessions réservées à certains comptes (RÉGLAGES › Rétrocessions) : masquées pour les autres';
+const VERSION='2026-12-12 · Marchés : envoyer les marchés signés aux artisans en une fois, avec les plans d’exécution';
 /* les corps d'état s'écrivent en majuscules partout — sur les marchés comme
    sur les documents imprimés — à la façon des bordereaux fournisseurs
    (« 033 FACADES », « 058 GOUTTIERES ALU »…) : .toUpperCase() plutôt que de
@@ -13277,6 +13277,142 @@ function AttestationMarche({a,raison,data,save,ressortir}){
   </div>;
 }
 
+/* ---------- les marchés signés envoyés aux artisans, en une fois ----------
+   Une fois les marchés revenus signés déposés (fiche du lot, liste des lots,
+   tableau de bord), chacun repart à son artisan avec les plans d'exécution
+   du chantier — sans ouvrir les lots un à un. Un mail par entreprise : une
+   entreprise titulaire de deux lots (charpente et couverture) reçoit ses
+   deux marchés signés dans le même mail, et les plans une seule fois. Les
+   fichiers signés et les plans partent tels qu'ils sont sur le Drive. Un
+   marché déjà envoyé (mailSigneLe) reste proposé, décoché ; l'envoi se note
+   sur chaque lot, comme depuis sa fiche. */
+function envoisMarchesSignes(data,ch){
+  const G=new Map();
+  for(const m of ((data&&data.marches)||[]).filter(m=>m.chantierId===ch.id&&marcheSignes(m).length)){
+    const a=((data&&data.artisans)||[]).find(x=>x.id===m.artisanId)||null;
+    const cle=a?a.id:'sans:'+m.id;
+    if(!G.has(cle))G.set(cle,{cle,artisan:a,email:a?(emailsDans(a.email)[0]||''):'',lots:[]});
+    G.get(cle).lots.push(m);
+  }
+  return [...G.values()].map(g=>({...g,aEnvoyer:g.lots.filter(m=>!m.mailSigneLe),
+    envoyeLe:g.lots.every(m=>m.mailSigneLe)?g.lots.map(m=>m.mailSigneLe).sort().slice(-1)[0]:''}));
+}
+const plansExecution=ch=>piecesAJoindre(ch).filter(p=>PIECES_MAIL_SIGNE.indexOf(p.doc)>=0);
+/* le mail d'une entreprise : le même texte que depuis la fiche d'un lot */
+function mailMarchesSignes(ch,g,avecPlans){
+  const L=g.lots, n=m=>m.numeroMarche?'n° '+m.numeroMarche+' ':'';
+  const lib=(DOCS.find(x=>x.id==='plans_exe')||{l:'plans d’exécution'}).l.toLowerCase();
+  const lieu=' pour le chantier '+(ch.nom||'')+(ch.adresse?' ('+ch.adresse+')':'')+'.';
+  return {
+    sujet:(L.length>1?'Marchés signés — '+L.map(m=>m.lot||'lot').join(', '):'Marché signé '+n(L[0])+'— '+(L[0].lot||'lot'))+' — '+(ch.nom||''),
+    corps:'Bonjour,\n\nVeuillez trouver ci-joint '+(L.length>1?'vos marchés de travaux signés ('+L.map(m=>m.lot||'lot').join(', ')+')':'votre marché de travaux signé')
+      +(avecPlans?' ainsi que les '+lib:'')+lieu
+      +'\n\nMerci de '+(L.length>1?'les':'le')+' conserver avec vos documents de chantier, et de me signaler toute réserve avant le démarrage.'
+      +'\n\nCordialement,\n'+SIGNATAIRE_MAIL};
+}
+function EnvoiMarchesSignes({data,ch,save}){
+  const dataRef=useRef(data);dataRef.current=data;
+  const G=envoisMarchesSignes(data,ch), plans=plansExecution(ch);
+  const enAttente=G.filter(g=>g.email&&g.aEnvoyer.length);
+  const [ouvert,setOuvert]=useState(false);
+  const [choix,setChoix]=useState({});
+  const [plansOff,setPlansOff]=useState({});
+  const [textes,setTextes]=useState({});
+  const [voir,setVoir]=useState('');
+  const [etat,setEtat]=useState(null);
+  const expediteur=((data&&data.expediteurMail)||'').trim();
+  const coche=g=>g.email&&(choix[g.cle]!==undefined?choix[g.cle]:g.aEnvoyer.length>0);
+  const plansJoints=plans.filter(p=>!plansOff[p.cle]);
+  const texte=g=>textes[g.cle]||mailMarchesSignes(ch,g,plansJoints.length>0);
+  const nLots=enAttente.reduce((t,g)=>t+g.aEnvoyer.length,0);
+  if(!ouvert){
+    if(etat&&etat.etat==='fini')return <div className="card xs" role="status" style={{marginBottom:12,padding:'10px 12px',borderLeft:'3px solid '+(etat.erreurs.length?AMBER:GREEN),lineHeight:1.5}}>
+      {etat.ok>0&&<b style={{color:GREEN}}>✓ {etat.ok} mail{etat.ok>1?'s':''} envoyé{etat.ok>1?'s':''} : marchés signés{etat.plans?' et plans d’exécution':''}. </b>}
+      {etat.erreurs.map(x=><div key={x.cle} style={{color:TERRA}}>{x.nom} : {x.msg}</div>)}
+      <button className="btn gh s" style={{marginLeft:8}} onClick={()=>setEtat(null)}>Fermer</button></div>;
+    if(!enAttente.length)return null;
+    return <div className="card" style={{marginBottom:12,padding:'10px 12px',borderLeft:'3px solid '+NAVY}}>
+      <div className="row" style={{gap:10,alignItems:'center',flexWrap:'wrap'}}>
+        <span className="xs" style={{flex:'1 1 280px',lineHeight:1.5}}>{nLots} marché{nLots>1?'s':''} signé{nLots>1?'s':''} déposé{nLots>1?'s':''},
+          {' '}pas encore envoyé{nLots>1?'s':''} à {enAttente.length>1?'leurs artisans':'l’artisan'} ({enAttente.map(g=>g.artisan.nom).join(', ')}).</span>
+        <button className="btn acc s" onClick={()=>{setOuvert(true);setEtat(null)}}>Envoyer les marchés signés (avec les plans d’exécution)</button>
+      </div></div>;
+  }
+  const choisis=G.filter(coche);
+  const envoyer=async()=>{
+    const liste=choisis.map(g=>({g,t:texte(g)}));
+    setEtat({etat:'envoi',i:0,n:liste.length});
+    let ok=0;const erreurs=[];
+    let token;
+    try{token=await getDriveToken()}catch(e){setEtat({etat:'erreur',msg:mailErreurTexte(String((e&&(e.error||e.message))||e),expediteur)});return}
+    /* les plans d'exécution, lus une fois pour tous les mails */
+    const octetsPlans=[];
+    for(const p of plansJoints){
+      try{octetsPlans.push({nom:p.nom,type:typeFichier(p.nom),data:await driveFichierBytes(token,driveIdDepuisLien(p.lien))})}
+      catch(x){setEtat({etat:'erreur',msg:'« '+p.nom+' » ne se lit pas sur le Drive : redéposez-le dans l’onglet PIÈCES, ou décochez-le.'});return}
+    }
+    for(let i=0;i<liste.length;i++){
+      const {g,t}=liste[i];
+      setEtat({etat:'envoi',i:i+1,n:liste.length,nom:g.artisan.nom});
+      try{
+        const pieces=[];
+        for(const m of g.lots)for(const s of marcheSignes(m)){
+          try{pieces.push({nom:s.nom,type:typeFichier(s.nom),data:await driveFichierBytes(token,driveIdDepuisLien(s.lien))})}
+          catch(x){if(x&&x.error==='auth_required')throw x;
+            throw new Error('« '+s.nom+' » ne se lit pas sur le Drive : redéposez-le dans la fiche du lot « '+(m.lot||'')+' »')}
+        }
+        await gmailEnvoyer(token,{destinataire:g.email,sujet:t.sujet,corps:t.corps,pieces:[...pieces,...octetsPlans],
+          expediteur,expediteurNom:expediteur?SIGNATAIRE_MAIL:''});
+        ok++;
+        /* noté tout de suite, sur chaque lot du mail */
+        const d=dataRef.current, ids=g.lots.map(m=>m.id);
+        save({...d,marches:(d.marches||[]).map(m=>ids.indexOf(m.id)>=0?{...m,mailSigneLe:today()}:m)});
+      }catch(e){
+        erreurs.push({cle:g.cle,nom:g.artisan.nom,msg:mailErreurTexte(String((e&&(e.error||e.message))||e),expediteur)});
+      }
+    }
+    setOuvert(false);setChoix({});setTextes({});setVoir('');
+    setEtat({etat:'fini',ok,erreurs,plans:octetsPlans.length>0});
+  };
+  const enCours=etat&&etat.etat==='envoi';
+  return <div className="card" style={{marginBottom:12,padding:'12px 14px',borderLeft:'3px solid '+NAVY}}>
+    <div className="b sm" style={{color:NAVY,marginBottom:4}}>Envoyer les marchés signés aux artisans</div>
+    <div className="xs mut" style={{lineHeight:1.5,marginBottom:8}}>Un mail par entreprise : son ou ses marchés signés, tels que déposés,
+      et les plans d’exécution cochés ci-dessous. Rien ne part avant « Envoyer ».</div>
+    {G.map(g=><div key={g.cle} className="xs" style={{padding:'6px 0',borderTop:'1px solid '+RULE,lineHeight:1.5,opacity:g.email?1:.6}}>
+      <label className="row" style={{gap:8,alignItems:'flex-start'}}>
+        <input type="checkbox" disabled={!g.email||enCours} checked={!!coche(g)} aria-label={'Envoyer à '+((g.artisan&&g.artisan.nom)||'l’entreprise')}
+          onChange={e=>setChoix(c=>({...c,[g.cle]:e.target.checked}))}/>
+        <span style={{flex:1,minWidth:0}}><b>{(g.artisan&&g.artisan.nom)||'Aucune entreprise attribuée'}</b>
+          {g.email?<span className="mut"> — {g.email}</span>:<span style={{color:AMBER}}> — {g.artisan?'pas d’e-mail sur sa fiche (onglet ARTISANS)':'lot sans entreprise'}</span>}
+          <div className="mut">{g.lots.map(m=>(m.lot||'lot')+' : '+marcheSignes(m).map(s=>s.nom).join(', ')).join(' · ')}</div>
+          {g.envoyeLe&&<div style={{color:GREEN}}>✓ déjà envoyé le {fd(g.envoyeLe)}</div>}</span>
+        {g.email&&<button type="button" className="xs" style={{background:'none',border:'none',padding:0,color:NAVY,cursor:'pointer'}}
+          onClick={e=>{if(e&&e.preventDefault)e.preventDefault();setVoir(voir===g.cle?'':g.cle)}}>{voir===g.cle?'Masquer le message':'Voir le message'}</button>}
+      </label>
+      {voir===g.cle&&<div style={{marginTop:6,marginLeft:24}}>
+        <Fld label="OBJET"><input className="in" value={texte(g).sujet} onChange={e=>{const v=e.target.value;setTextes(t=>({...t,[g.cle]:{...texte(g),sujet:v}}))}}/></Fld>
+        <Fld label="MESSAGE"><textarea className="in" rows="7" value={texte(g).corps} onChange={e=>{const v=e.target.value;setTextes(t=>({...t,[g.cle]:{...texte(g),corps:v}}))}}/></Fld>
+      </div>}
+    </div>)}
+    <div className="xs" style={{padding:'8px 0',borderTop:'1px solid '+RULE,lineHeight:1.5}}>
+      <div className="b" style={{color:NAVY}}>Plans d’exécution joints</div>
+      {plans.length?plans.map(p=><label key={p.cle} className="row" style={{gap:8,alignItems:'center',marginTop:2}}>
+        <input type="checkbox" disabled={enCours} checked={!plansOff[p.cle]} onChange={e=>setPlansOff(o=>({...o,[p.cle]:!e.target.checked}))}/>
+        <span>{p.nom}</span></label>)
+        :<div style={{color:AMBER}}>Aucun plan d’exécution déposé dans l’onglet PIÈCES : les marchés partiront seuls.</div>}
+    </div>
+    {!expediteur&&<div className="xs mut" style={{marginBottom:6,lineHeight:1.5}}>Les mails partiront du compte Google connecté
+      (RÉGLAGES › Adresse d’expédition pour une adresse cpconstructions.fr).</div>}
+    {etat&&etat.etat==='erreur'&&<div className="xs" style={{color:TERRA,marginBottom:6,lineHeight:1.5}}>{etat.msg}</div>}
+    <div className="row" style={{gap:8,alignItems:'center',flexWrap:'wrap',marginTop:4}}>
+      <button className="btn acc s" disabled={!choisis.length||enCours} onClick={envoyer}>
+        {enCours?'Envoi '+etat.i+' / '+etat.n+(etat.nom?' — '+etat.nom:'')+'…':'Envoyer '+choisis.length+' mail'+(choisis.length>1?'s':'')}</button>
+      <button className="btn gh s" disabled={enCours} onClick={()=>{setOuvert(false);setEtat(null)}}>Annuler</button>
+    </div>
+  </div>;
+}
+
 /* ---------- le chiffrage vendu repris en lots de marché ----------
    Le prospect vendu porte déjà, poste par poste, tout ce qu'un lot demande :
    le quantitatif (articles, quantités, prix unitaires relevés de la
@@ -14805,6 +14941,8 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
     {showImport&&<ImportMarches data={data} ch={ch} save={save} close={()=>setShowImport(false)}/>}
     {/* le chiffrage vendu du prospect, poste par poste, repris en lots */}
     <ChiffrageVersLots data={data} ch={ch} save={save}/>
+    {/* les marchés revenus signés, renvoyés à leurs artisans en une fois */}
+    <EnvoiMarchesSignes data={data} ch={ch} save={save}/>
     {brouillon.bandeau}
     {/* un lot tout neuf n'a pas encore de ligne : il s'ouvre en haut */}
     {f&&!f.id&&formulaireLot}
