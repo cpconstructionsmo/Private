@@ -128,6 +128,15 @@ const D=JSON.parse(fs.readFileSync(path.join(__dirname,'fixtures','chiffrage_fic
    const R=C.rebaser(D,M,C.MOYENNE,P5,idk,{});chk(R.length===M.length,'rebaser accepte la moyenne');
    chk(C.genererLignes({gabarits:[],articles:{}},C.MOYENNE,P5,idk).length===0,'catalogue sans dossier : aucune ligne');}
 
+  // moyenne : un article à l'unité présent dans au moitié des dossiers reste posé (au moins 1), sinon il s'efface
+  {const DU={v:1,articles:{A:{l:'Regard',u:'U',lot:'x',pu:50,d:'S'},B:{l:'Puisard',u:'U',lot:'x',pu:900,d:'S'}},
+     gabarits:[{id:'g1',S:100,Sg:0,P:66,lignes:[['A',2],['B',1]]},{id:'g2',S:100,Sg:0,P:66,lignes:[['A',2]]},{id:'g3',S:100,Sg:0,P:66,lignes:[['A',2]]}]};
+   const R=C.genererLignes(DU,C.MOYENNE,{S:100,Sg:0,P:66},idk,{});
+   chk(R.some(l=>l.code==='A'&&l.qte===2)&&!R.some(l=>l.code==='B'),'moyenne : un puisard présent dans 1 dossier sur 3 n\'est pas posé');
+   DU.gabarits[1].lignes.push(['B',1]);
+   const R2=C.genererLignes(DU,C.MOYENNE,{S:100,Sg:0,P:66},idk,{});
+   chk(R2.some(l=>l.code==='B'&&l.qte>=1),'moyenne : présent dans 2 dossiers sur 3 → posé (au moins 1)');}
+
   chk(C.catalogueValide(D)&&!C.catalogueValide(null)&&!C.catalogueValide({})&&!C.catalogueValide({v:2,articles:{},gabarits:[1]}),'catalogue valide, absent, vide ou d\'une autre version : le bloc reste caché');
   fin();
 })();
