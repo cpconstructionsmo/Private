@@ -122,14 +122,14 @@ export function genererLignes(donnees, gabaritId, pilotes, nouvelId, options) {
       const r = qteGabarit(donnees, g, code, qte, cible, ref);
       if (!r) continue;
       const prev = somme.get(code) || { a: r.a, d: r.d, q: 0, unitaire: false };
-      prev.q += r.q; prev.unitaire = prev.unitaire || qte >= 1; somme.set(code, prev);
+      prev.q += r.q; prev.n = (prev.n || 0) + (r.q > 0 ? 1 : 0); prev.unitaire = prev.unitaire || qte >= 1; somme.set(code, prev);
     }
   }
   for (const [code, x] of somme) {
     let q = x.q / groupe.length;
     // des pièces entières pour les articles comptés à l'unité (une porte, un regard) ;
     // en moyenne, un article à l'unité présent dans moins de la moitié des dossiers n'est pas posé
-    if (x.a.u === 'U' && (x.d !== 'CONST' || moy) && x.unitaire) q = moy ? Math.round(q) : Math.max(1, Math.round(q));
+    if (x.a.u === 'U' && (x.d !== 'CONST' || moy) && x.unitaire) q = moy ? (x.n * 2 >= groupe.length ? Math.max(1, Math.round(q)) : Math.round(q)) : Math.max(1, Math.round(q));
     else q = arr2(q);
     if (q > 0) sortie.push({ id: nouvelId(), code, qte: q, qte0: q });
   }
