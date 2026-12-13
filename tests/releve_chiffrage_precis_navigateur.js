@@ -67,8 +67,10 @@ let b;
   const S0=nb(await p.inputValue('input[name="chiffrage-S"]')), Sg0=nb(await p.inputValue('input[name="chiffrage-Sg"]'));
   chk(S0>15&&S0<16.5&&Sg0===0,'surface habitable lue dans le plan (≈ 15,9 m², pas de garage) : '+S0);
   chk(/lues dans le plan/.test(await p.textContent('#chiffragePrecis')),'la source des surfaces est dite');
-  chk(await p.inputValue('#gabaritChiffrage')==='ga','gabarit proposé : le plus proche, sans garage');
+  chk(await p.inputValue('#gabaritChiffrage')==='*','gabarit proposé d\'office : la moyenne des dossiers proches');
   chk(/plus de 25 %/.test(await p.textContent('#chiffragePrecis')),'écart de taille avec le gabarit signalé (16 m² contre 100 m²)');
+  await p.selectOption('#gabaritChiffrage','ga');   // la suite du parcours chiffre sur un dossier précis
+  await p.waitForFunction(()=>document.getElementById('gabaritChiffrage').value==='ga');
   chk(await p.locator('#bilanChiffrage').count()===0,'rien n’est chiffré avant « Générer »');
   chk(await p.locator('#questionsChiffrage select').count()===2&&await p.inputValue('select[name="question-fond"]')==='ref','les questions d’affinage sont posées avant de générer (2 questions, « comme la référence »)');
 

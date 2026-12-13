@@ -4143,7 +4143,7 @@ function blocChiffragePrecis(v, budget, pieces, SP, majBudget) {
   // saisies pas encore validées par « Générer » : rattachées à CETTE visite (S.chiffrageBr.v), jamais reprises sur une autre
   const br = S.chiffrageBr && S.chiffrageBr.v === v.id ? S.chiffrageBr : null;
   const pil = c ? c.pilotes : { ...depart, ...((br && br.pilotes) || {}) };
-  const gab = c ? c.gabarit : ((br && br.gabarit) || (pil.S > 0 ? (CH.gabaritProche(D, pil) || {}).id : D.gabarits[0].id));
+  const gab = c ? c.gabarit : ((br && br.gabarit) || (pil.S > 0 ? CH.MOYENNE : D.gabarits[0].id));
   const maj = f => majBudget(b => { if (b.chiffrage) f(b.chiffrage, b); return b; });
   const ouvert = S.chiffrageOuvert != null ? S.chiffrageOuvert : !!c;
   const det = h('details', { class: 'approfondir interne', id: 'chiffragePrecis', open: ouvert, ontoggle: e => { S.chiffrageOuvert = e.target.open; } },
@@ -4162,8 +4162,9 @@ function blocChiffragePrecis(v, budget, pieces, SP, majBudget) {
     : !c && depart.source === 'projet' ? 'Pas de plan : surface dite à l’étape Projet, à vérifier.' : !c ? 'Pas de plan : saisissez les surfaces.' : 'Surfaces du chiffrage : modifiez-les puis « Recalculer les quantités ».'));
   det.appendChild(h('label', { class: 'champ' }, 'GABARIT (DOSSIER DE RÉFÉRENCE)',
     h('select', { class: 'in', id: 'gabaritChiffrage', onchange: e => { if (c) maj(x => { x.gabarit = e.target.value; }); else { S.chiffrageBr = { ...(br || {}), v: v.id, gabarit: e.target.value }; redessiner(); } } },
-      D.gabarits.map(g => h('option', { value: g.id, selected: g.id === gab }, g.nom)))));
-  const g0 = D.gabarits.find(x => x.id === gab);
+      [h('option', { value: CH.MOYENNE, selected: gab === CH.MOYENNE }, 'Moyenne des ' + CH.NB_MOYENNE + ' dossiers les plus proches (recommandé)')]
+        .concat(D.gabarits.map(g => h('option', { value: g.id, selected: g.id === gab }, g.nom))))));
+  const g0 = gab === CH.MOYENNE ? (pil.S > 0 ? CH.gabaritProche(D, pil) : null) : D.gabarits.find(x => x.id === gab);
   if (g0 && pil.S > 0 && CH.ecartGabarit(g0, pil) > 0.25)
     det.appendChild(h('div', { class: 'manque', style: 'margin:6px 0' }, 'Votre surface s’écarte de plus de 25 % de celle du gabarit : l’estimation sera moins fiable, choisissez-en un plus proche si possible.'));
 
