@@ -141,20 +141,49 @@
 
   // ── Catalogue : import CSV (code;désignation;unité;PU) ────────────────
   // Le catalogue reste sur l'appareil : il ne va jamais dans le dépôt public.
+  // Découpe une ligne CSV en respectant les guillemets (un champ « 1,5 » peut contenir le séparateur).
+  function cellules(ligne, sep) {
+    const out = []; let cur = '', q = false;
+    for (let i = 0; i < ligne.length; i++) {
+      const ch = ligne[i];
+      if (ch === '"') { if (q && ligne[i + 1] === '"') { cur += '"'; i++; } else q = !q; }
+      else if (ch === sep && !q) { out.push(cur.trim()); cur = ''; }
+      else cur += ch;
+    }
+    out.push(cur.trim()); return out;
+  }
+  const sansAccent = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  // Colonnes reconnues par leur en-tête (Code/Référence, Désignation/Libellé, Unité, PU/Prix HT). Sans en-tête
+  // reconnu : l'ordre Code ; Désignation ; Unité ; PU, comme avant.
+  function colonnes(c) {
+    const n = c.map(sansAccent), cherche = (re) => n.findIndex((x) => re.test(x));
+    const code = cherche(/^(code|ref|reference|ref\.?|article)/), des = cherche(/designation|libelle|ouvrage|intitule|description/), unite = cherche(/^unite|^u$/);
+    const prix = n.findIndex((x) => /prix|^pu|tarif/.test(x) && /ht/.test(x)); const pu = prix >= 0 ? prix : cherche(/prix|^pu|tarif/);
+    return code >= 0 && des >= 0 ? { code, des, unite, pu } : null;
+  }
+  // « Unité à préciser » (ou vide) n'est pas une unité : elle reste vide, jamais devinée ; sansUnite les compte.
+  const UNITE_INCONNUE = /^(unit[ée]s?\s+)?[àa]\s+pr[ée]ciser$|^[-—?]*$/i;
   function lireTarifCSV(texte) {
-    const tarif = {}; let ignorees = 0;
-    texte.split(/\r?\n/).forEach((ligne, i) => {
+    const tarif = {}; let ignorees = 0, sansUnite = 0, col = null, entete = false;
+    texte.replace(/^\uFEFF/, '').split(/\r?\n/).forEach((ligne, i) => {
       if (!ligne.trim()) return;
       const sep = ligne.indexOf(';') >= 0 ? ';' : (ligne.indexOf('\t') >= 0 ? '\t' : ',');
-      const c = ligne.split(sep).map((s) => s.trim().replace(/^"|"$/g, ''));
-      if (c.length < 2 || !c[0]) { ignorees++; return; }
-      if (i === 0 && /code/i.test(c[0])) return; // en-tête
-      const brut = (c[3] || '').replace(/\s/g, '').replace(',', '.');
+      const c = cellules(ligne, sep).map((s) => s.replace(/^"|"$/g, ''));
+      if (!entete && i === 0) {
+        const m = colonnes(c);
+        if (m) { col = m; entete = true; return; }
+        if (/code/i.test(c[0])) { entete = true; return; } // en-tête à l'ancienne : ordre inchangé
+      }
+      const k = col || { code: 0, des: 1, unite: 2, pu: 3 };
+      if (c.length < 2 || !c[k.code]) { ignorees++; return; }
+      const brut = (k.pu >= 0 ? (c[k.pu] || '') : '').replace(/[\s€]/g, '').replace(',', '.');
       const pu = brut !== '' && isFinite(parseFloat(brut)) ? parseFloat(brut) : null;
-      if (tarif[c[0]]) return; // code en double : la première ligne est gardée
-      tarif[c[0]] = { designation: c[1], unite: c[2] || '', pu };
+      if (tarif[c[k.code]]) return; // code en double : la première ligne est gardée
+      let unite = k.unite >= 0 ? (c[k.unite] || '') : '';
+      if (UNITE_INCONNUE.test(unite.trim())) { unite = ''; sansUnite++; }
+      tarif[c[k.code]] = { designation: c[k.des], unite, pu };
     });
-    return { tarif, ignorees };
+    return { tarif, ignorees, sansUnite };
   }
 
   // Recherche tolérante : sans accents, mots dans le désordre, fautes légères (préfixe).

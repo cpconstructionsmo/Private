@@ -23,7 +23,7 @@ dossier `renovation/`, sans dépendance ni compilation (`index.html`).
   irrégulière et porte vue deux fois dans un coin sont signalés, les pièces s'ajoutent sans
   rien écraser, et l'aperçu demande confirmation.
 - Les prix (grille d'avril 2026, HT) s'importent depuis l'appareil
-  (onglet « Tarifs », CSV `Code;Désignation;Unité;PU`) et **ne sont jamais dans
+  (onglet « Tarifs », CSV `Code;Désignation;Unité;PU`, ou l'export d'une bibliothèque tarifaire : en-têtes reconnus par leur nom — Code/Référence, Désignation/Libellé, Unité, PU/Prix HT —, champs entre guillemets, prix « 3,54 € » ; une unité « à préciser » reste vide et est comptée à l'import, jamais devinée) et **ne sont jamais dans
   le dépôt public**. Sans article lié, une ligne reste « à confirmer » ; aucune
   marge n'est appliquée.
 - TVA par ligne : chaque ligne du budget a son taux (5,5 / 10 / 20 %, ou « Projet » = taux général),
