@@ -64,4 +64,14 @@ eq(T.A3.pu, null, 'prix vide = null');
 eq(M.chercher(T, 'peintures mur')[0].code, 'A1', 'recherche sans accent, pluriel toléré');
 eq(M.chercher(T, 'xyz').length, 0, 'aucun résultat');
 
+// Export d'une bibliothèque tarifaire : en-têtes libres, guillemets, virgule comme séparateur, prix « 3,54 € », unité à préciser
+const exp = '\uFEFF"Référence","Désignation","Unité","Prix HT"\n"AUBADE-07","Carrelage, grès cérame 60x60","Unité à préciser","3,54 €"\n"AUBADE-08","Plinthe","ml","4,2"\n"X","Sans prix","m²",""\n';
+const E = M.lireTarifCSV(exp);
+eq(Object.keys(E.tarif), ['AUBADE-07', 'AUBADE-08', 'X'], 'codes lus par leur en-tête');
+eq(E.tarif['AUBADE-07'].designation, 'Carrelage, grès cérame 60x60', 'virgule dans un champ entre guillemets');
+eq(E.tarif['AUBADE-07'].pu, 3.54, 'prix « 3,54 € »'); eq(E.tarif['AUBADE-07'].unite, '', 'unité à préciser laissée vide, jamais devinée');
+eq(E.sansUnite, 1, 'comptée'); eq(E.tarif.X.pu, null, 'prix vide : à confirmer');
+const E2 = M.lireTarifCSV('Libellé;Prix unitaire HT;Code;Unité\nPeinture;12,5;P1;m²\n');
+eq(E2.tarif.P1, { designation: 'Peinture', unite: 'm²', pu: 12.5 }, 'colonnes dans un autre ordre');
+
 console.log('OK : ' + n + ' vérifications');

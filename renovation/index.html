@@ -384,7 +384,7 @@ function vTarif() {
 function importTarif() {
   const f = document.getElementById('fcsv').files[0]; if (!f) return alert('Choisissez un fichier.');
   const r = new FileReader();
-  r.onload = () => { const { tarif, ignorees } = lireTarifCSV(r.result); TARIF = tarif; localStorage.setItem(CLE_TARIF, JSON.stringify(TARIF)); ecrireMeta({ version: tarifMeta().version || 0, enAttente: true }); lancerSynchro(); alert(Object.keys(tarif).length + ' articles importés' + (ignorees ? ' · ' + ignorees + ' lignes ignorées' : '') + '.'); rendre(); };
+  r.onload = () => { const { tarif, ignorees, sansUnite } = lireTarifCSV(r.result); TARIF = tarif; localStorage.setItem(CLE_TARIF, JSON.stringify(TARIF)); ecrireMeta({ version: tarifMeta().version || 0, enAttente: true }); lancerSynchro(); alert(Object.keys(tarif).length + ' articles importés' + (ignorees ? ' · ' + ignorees + ' lignes ignorées' : '') + (sansUnite ? ' · ' + sansUnite + ' sans unité (« à préciser » : jamais devinée, à vérifier avant de lier)' : '') + '.'); rendre(); };
   r.readAsText(f, 'utf-8');
 }
 function viderTarif() { if (confirm('Vider le catalogue de cet appareil ? (la copie du serveur n\'est pas touchée)')) { TARIF = {}; localStorage.removeItem(CLE_TARIF); rendre(); } }
