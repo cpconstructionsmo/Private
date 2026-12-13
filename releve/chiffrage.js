@@ -82,20 +82,55 @@ export function ecartGabarit(g, pilotes) {
   return a > 0 ? Math.abs(b - a) / a : 1;
 }
 
+/* « gabarit » spécial : la MOYENNE des dossiers les plus proches. Un seul
+   dossier de référence suit ses particularités (sa pente, son garage, son
+   chauffage) ; la moyenne de trois les lisse. Mesuré sur les dossiers de CP,
+   chacun recalculé à partir des autres (prix constants) : écart moyen ~14 %
+   avec le plus proche seul, ~9 % avec la moyenne de trois. */
+export const MOYENNE = '*';
+export const NB_MOYENNE = 3;
+export function gabaritsProches(donnees, pilotes, k = NB_MOYENNE) {
+  const G = (donnees && donnees.gabarits) || [];
+  const cible = (+pilotes.S || 0) + (+pilotes.Sg || 0), garage = (+pilotes.Sg || 0) > 0;
+  return G.map(g => ({ g, d: Math.abs((g.S + (g.Sg || 0)) - cible) + ((g.Sg || 0) > 0 !== garage ? 15 : 0) }))
+    .sort((a, b) => a.d - b.d).slice(0, Math.max(1, k)).map(x => x.g);
+}
+/* quantité d'un article du dossier `g` pour les pilotes `cible` */
+function qteGabarit(donnees, g, code, qte, cible, ref) {
+  const a = donnees.articles[code];
+  if (!a) return null;                                  // article retiré du catalogue depuis
+  const d = a.d || 'CONST';
+  let q = qte;
+  if (d !== 'CONST') q = ref[d] > 0 ? qte * cible[d] / ref[d] : 0;   // gabarit sans garage : pas de ligne de garage
+  return { a, d, q };
+}
+
 /* les lignes d'un gabarit, remises à l'échelle des pilotes. `nouvelId` est
-   fourni par l'appelant (identifiants stables, modele.js) */
+   fourni par l'appelant (identifiants stables, modele.js). `gabaritId` vaut
+   MOYENNE : la moyenne des dossiers proches (un article absent d'un dossier
+   y compte pour zéro : c'est son espérance de coût) */
 export function genererLignes(donnees, gabaritId, pilotes, nouvelId, options) {
-  const g = ((donnees && donnees.gabarits) || []).find(x => x.id === gabaritId);
-  if (!g) return [];
-  const cible = pilotesDe(pilotes), ref = pilotesDe(g), sortie = [];
-  for (const [code, qte] of g.lignes) {
-    const a = donnees.articles[code];
-    if (!a) continue;                                   // article retiré du catalogue depuis
-    const d = a.d || 'CONST';
-    let q = qte;
-    if (d !== 'CONST') q = ref[d] > 0 ? qte * cible[d] / ref[d] : 0;   // gabarit sans garage : pas de ligne de garage
-    // des pièces entières pour les articles comptés à l'unité (une porte, un regard)
-    q = a.u === 'U' && d !== 'CONST' && qte >= 1 ? Math.max(1, Math.round(q)) : arr2(q);
+  const tous = (donnees && donnees.gabarits) || [];
+  const moy = gabaritId === MOYENNE;
+  const groupe = moy ? gabaritsProches(donnees, pilotes) : tous.filter(x => x.id === gabaritId);
+  if (!groupe.length) return [];
+  const cible = pilotesDe(pilotes), sortie = [];
+  const somme = new Map();
+  for (const g of groupe) {
+    const ref = pilotesDe(g);
+    for (const [code, qte] of g.lignes) {
+      const r = qteGabarit(donnees, g, code, qte, cible, ref);
+      if (!r) continue;
+      const prev = somme.get(code) || { a: r.a, d: r.d, q: 0, unitaire: false };
+      prev.q += r.q; prev.unitaire = prev.unitaire || qte >= 1; somme.set(code, prev);
+    }
+  }
+  for (const [code, x] of somme) {
+    let q = x.q / groupe.length;
+    // des pièces entières pour les articles comptés à l'unité (une porte, un regard) ;
+    // en moyenne, un article à l'unité présent dans moins de la moitié des dossiers n'est pas posé
+    if (x.a.u === 'U' && (x.d !== 'CONST' || moy) && x.unitaire) q = moy ? Math.round(q) : Math.max(1, Math.round(q));
+    else q = arr2(q);
     if (q > 0) sortie.push({ id: nouvelId(), code, qte: q, qte0: q });
   }
   // les réponses aux questions, dans l'ordre du catalogue

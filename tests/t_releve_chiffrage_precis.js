@@ -115,6 +115,19 @@ const D=JSON.parse(fs.readFileSync(path.join(__dirname,'fixtures','chiffrage_fic
    D3.questions[D3.questions.length-1].choix[1].depuis='inconnu';
    {const x=C.genererLignes(D3,'ga',P3,idk,{maco:'gb'});chk(x.length===b3.length&&qq(x,'T_AGGLO')===110,'dossier source inconnu : sans effet, lignes du dossier gardées');}}
 
+  // moyenne des dossiers proches (gabarit « * »)
+  {const P5={S:120,Sg:0,P:80},M=C.genererLignes(D,C.MOYENNE,P5,idk,{});
+   const ids=C.gabaritsProches(D,P5).map(g=>g.id);
+   chk(ids.length===2&&ids[0]==='ga','dossiers proches : le plus proche d\'abord, jamais plus que ceux du catalogue');
+   const qm=c=>(M.find(x=>x.code===c)||{}).qte;
+   // T_PLAF : ga 100→120 ; gb 150→120 ; moyenne 120
+   chk(qm('T_PLAF')===120,'moyenne : plafond = moyenne des quantités remises à l\'échelle');
+   // T_GARAGE absent de ga : compte pour zéro côté ga (Sg=0 → pas de ligne), 0 pour cible sans garage
+   chk(!M.some(l=>l.code==='T_GARAGE'),'projet sans garage : pas de ligne de garage');
+   chk(M.every(l=>l.qte0===l.qte&&l.id)&&new Set(M.map(l=>l.code)).size===M.length,'lignes identifiées, sans doublon');
+   const R=C.rebaser(D,M,C.MOYENNE,P5,idk,{});chk(R.length===M.length,'rebaser accepte la moyenne');
+   chk(C.genererLignes({gabarits:[],articles:{}},C.MOYENNE,P5,idk).length===0,'catalogue sans dossier : aucune ligne');}
+
   chk(C.catalogueValide(D)&&!C.catalogueValide(null)&&!C.catalogueValide({})&&!C.catalogueValide({v:2,articles:{},gabarits:[1]}),'catalogue valide, absent, vide ou d\'une autre version : le bloc reste caché');
   fin();
 })();
