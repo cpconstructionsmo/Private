@@ -103,6 +103,18 @@ const D=JSON.parse(fs.readFileSync(path.join(__dirname,'fixtures','chiffrage_fic
   const qa2=C.rebaser(D,qa1,'ga',{S:100,Sg:0,P:66},idk,{});
   chk(qa2.some(l=>l.code==='T_SEMELLE')&&!qa2.some(l=>l.code==='T_RADIER')&&qa2.find(l=>l.code==='T_PLAF').qte===95&&qa2.length===base.length,'retour à « référence » : les lignes d\'origine reviennent, sans doublon');
 
+  // variante de lot : le choix reprend un lot d'un autre dossier de référence
+  {const D3=JSON.parse(JSON.stringify(D));
+   D3.questions.push({id:'maco',nom:'Maçonnerie (fictif)',choix:[{id:'ref',nom:'Comme le dossier'},{id:'gb',nom:'Comme la grande maison',depuis:'gb',lots:['031']}]});
+   const P3={S:100,Sg:0,P:66},b3=C.genererLignes(D3,'ga',P3,idk,{}),v3=C.genererLignes(D3,'ga',P3,idk,{maco:'gb'});
+   const qq=(L,c)=>(L.find(x=>x.code===c)||{}).qte;
+   chk(qq(b3,'T_AGGLO')===110&&qq(v3,'T_AGGLO')===108.9,'variante de lot : agglos de la grande maison (165 pour P=100) remis à l\'échelle de P=66 → 108,9');
+   chk(qq(v3,'T_PLAF')===qq(b3,'T_PLAF')&&qq(v3,'T_CLOISON')===qq(b3,'T_CLOISON'),'les autres lots ne bougent pas');
+   chk(v3.filter(l=>l.code==='T_AGGLO').length===1,'jamais de doublon');
+   const v4=C.genererLignes(D3,'ga',P3,idk,{maco:'ref'});chk(v4.length===b3.length,'retour à la référence : rien ne change');
+   D3.questions[D3.questions.length-1].choix[1].depuis='inconnu';
+   {const x=C.genererLignes(D3,'ga',P3,idk,{maco:'gb'});chk(x.length===b3.length&&qq(x,'T_AGGLO')===110,'dossier source inconnu : sans effet, lignes du dossier gardées');}}
+
   chk(C.catalogueValide(D)&&!C.catalogueValide(null)&&!C.catalogueValide({})&&!C.catalogueValide({v:2,articles:{},gabarits:[1]}),'catalogue valide, absent, vide ou d\'une autre version : le bloc reste caché');
   fin();
 })();

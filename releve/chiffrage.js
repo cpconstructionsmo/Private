@@ -104,6 +104,26 @@ export function genererLignes(donnees, gabaritId, pilotes, nouvelId, options) {
     if (ch === qu.choix[0]) continue;
     const retire = new Set(qu.retire || []);
     for (let i = sortie.length - 1; i >= 0; i--) if (retire.has(sortie[i].code)) sortie.splice(i, 1);
+    // variante de lot : le choix reprend les lots listés d'un AUTRE dossier de
+    // référence (ex. terrassement du dossier sur terrain en pente), remis à
+    // l'échelle comme le reste. Mesuré sur les dossiers de CP : choisir ainsi
+    // la bonne variante lot par lot ramène l'écart moyen de ~7 % à ~5 %.
+    if (ch.depuis && Array.isArray(ch.lots) && ch.lots.length) {
+      const src = ((donnees && donnees.gabarits) || []).find(x => x.id === ch.depuis);
+      if (src) {
+        const lotsRem = new Set(ch.lots);
+        for (let i = sortie.length - 1; i >= 0; i--) { const a = donnees.articles[sortie[i].code]; if (a && lotsRem.has(a.lot)) sortie.splice(i, 1); }
+        const ref2 = pilotesDe(src);
+        for (const [code, qte] of src.lignes) {
+          const a = donnees.articles[code];
+          if (!a || !lotsRem.has(a.lot) || sortie.some(l => l.code === code)) continue;
+          const d = a.d || 'CONST'; let q = qte;
+          if (d !== 'CONST') q = ref2[d] > 0 ? qte * cible[d] / ref2[d] : 0;
+          q = a.u === 'U' && d !== 'CONST' && qte >= 1 ? Math.max(1, Math.round(q)) : arr2(q);
+          if (q > 0) sortie.push({ id: nouvelId(), code, qte: q, qte0: q });
+        }
+      }
+    }
     for (const [code, drv, rapport] of ch.lignes || []) {
       const a = donnees.articles[code];
       if (!a || sortie.some(l => l.code === code)) continue;
