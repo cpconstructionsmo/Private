@@ -63,6 +63,7 @@ let b;
   await p.waitForSelector('#chiffragePrecis');
   chk(true,'avec le catalogue, le bloc « Chiffrage précis » s’affiche sous « Approfondir »');
   await p.tap('#chiffragePrecis > summary');
+  chk(await p.locator('#precisionBudget').count()===0,'rénovation : le catalogue (maisons neuves) ne remplace pas la fourchette au m²');
   chk(/interne/i.test(await p.textContent('#chiffragePrecis summary')),'il est marqué « interne »');
   const S0=nb(await p.inputValue('input[name="chiffrage-S"]')), Sg0=nb(await p.inputValue('input[name="chiffrage-Sg"]'));
   chk(S0>15&&S0<16.5&&Sg0===0,'surface habitable lue dans le plan (≈ 15,9 m², pas de garage) : '+S0);
@@ -166,6 +167,32 @@ let b;
   /* hors ligne : le catalogue copié sur l'appareil sert encore */
   const copie=await p.evaluate(()=>{try{return JSON.parse(localStorage.getItem('cp-releve-chiffrage')).gabarits.length}catch(e){return -1}});
   chk(copie===2,'le catalogue est copié sur l’appareil (2 gabarits) pour servir sans réseau');
+
+  /* construction neuve, surface dite sans plan : un seul chiffre issu du catalogue, avec son écart habituel */
+  {const ctx=await b.newContext({serviceWorkers:'block',viewport:{width:390,height:844},deviceScaleFactor:1,hasTouch:true,isMobile:true});
+   await ctx.addInitScript(c=>{window.__etat=window.__etat||{};window.__etat.reglages={chiffrage:{id:'chiffrage',donnees:c,version:1}}},CATALOGUE);
+   await ctx.route('**/*',async r=>{const u=r.request().url();
+     if(/supabase-js/.test(u))return r.fulfill({body:BIBLIO,contentType:'text/javascript'});
+     const m=u.match(/^https:\/\/app\.local\/([^?#]*)/);
+     if(m){let f=path.join(R,decodeURIComponent(m[1]));if(fs.existsSync(f)&&fs.statSync(f).isDirectory())f=path.join(f,'index.html');
+       if(fs.existsSync(f)&&fs.statSync(f).isFile())return r.fulfill({path:f,contentType:/\.js$/.test(f)?'text/javascript':/\.html$/.test(f)?'text/html':undefined});
+       return r.fulfill({status:404,body:''})}
+     return r.fulfill({status:204,body:''});});
+   const q=await ctx.newPage();q.setDefaultTimeout(15000);q.erreurs=[];q.on('pageerror',e=>q.erreurs.push(String(e)));q.on('dialog',d=>d.accept());
+   await q.goto('https://app.local/releve/');await q.waitForSelector('#nouvelleVisite');
+   const [cc]=await Promise.all([q.waitForEvent('filechooser'),q.tap('#nouvelleVisite')]);await cc.setFiles(PHOTO);
+   await q.waitForSelector('img.garde[src^="blob:"]');
+   await q.tap('.natures >> text=Construction neuve');
+   await q.waitForFunction(()=>/Le terrain en photo/.test(document.querySelector('main').textContent));
+   await q.tap('#suivant');await q.tap('#suivant');await q.waitForSelector('text=Le projet de construction');
+   await q.tap('.puce >> text="Clé en main"');await q.fill('input[name="construction.surface"]','100');
+   for(let i=0;i<3;i++)await q.tap('#suivant');
+   await q.waitForSelector('#totalBudget');
+   const aff=plat(await q.textContent('#totalBudget'));
+   chk(/environ [\d\s\u202f\u00a0]+ € TTC/.test(aff)&&await q.locator('#precisionBudget').count()===1,'construction neuve : un chiffre unique « environ … € TTC » : '+aff.slice(0,80));
+   chk(/± 8 %/.test(await q.textContent('#precisionBudget')),'son écart habituel (± 8 %) est dit');
+   chk(q.erreurs.length===0,'aucune erreur de page (construction) : '+q.erreurs.join(' | '));
+   await ctx.close();}
 
   chk(p.erreurs.length===0,'aucune erreur de page : '+p.erreurs.join(' | '));
   await b.close();

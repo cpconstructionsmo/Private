@@ -88,6 +88,11 @@ export function ecartGabarit(g, pilotes) {
    chacun recalculé à partir des autres (prix constants) : écart moyen ~14 %
    avec le plus proche seul, ~9 % avec la moyenne de trois. */
 export const MOYENNE = '*';
+/* l'écart habituel d'un chiffrage fait sur la moyenne des dossiers proches :
+   mesuré sur les dossiers de CP (chacun recalculé à partir des autres, prix
+   constants) il est de ~4 à 5 % en moyenne et jusqu'à ~10 % sur une maison
+   qui ne ressemble à aucun dossier ; 8 % est la marge annoncée sur l'écran */
+export const ECART_HABITUEL = 0.08;
 export const NB_MOYENNE = 3;
 export function gabaritsProches(donnees, pilotes, k = NB_MOYENNE) {
   const G = (donnees && donnees.gabarits) || [];
