@@ -132,5 +132,13 @@ const {chk,fin}=verif();
   chk(s3.join()==='extension,garage-neuf,etude-sol,fondations','agrandissement sur argile forte : extension, garage, étude de sol, fondations');
   chk(B.OUVRAGES.filter(o=>o.natures.includes('construction')&&o.id!=='exterieur').every(o=>o.repere==='estimation'),'prix de départ de la construction : tous « à confirmer » par CP');
 }
+  /* toiture lue sur une photo : surface = emprise ÷ cos(pente) + 6 %, gamme selon la complexité et la couverture */
+  {const T=B.toitureDepuisLecture;
+   const a=T({forme:'2 pentes',pente:35,couverture:'tuile béton',complexite:'simple',lucarnes:0,velux:2,cheminees:1},100);
+   chk(a.surface===129&&a.niveau==='eco'&&a.pente===35&&a.aCompter.velux===2,'100 m² d\'emprise, 35°, simple : ~129 m² (comme la règle 1,3 × emprise), gamme éco');
+   chk(T({forme:'2 pentes',pente:35,couverture:'ardoise',complexite:'simple'},100).niveau==='standard'&&T({forme:'2 pentes',pente:35,couverture:'zinc',complexite:'complexe'},100).niveau==='haut','ardoise ou zinc : un cran au-dessus, sans dépasser « haut de gamme »');
+   chk(T({forme:'plat',pente:null,couverture:'membrane (toit plat)',complexite:'moyenne'},80).pente===2&&T({forme:'plat',pente:null,complexite:'moyenne'},80).surface===85,'pente non lue : celle, courante, de la forme (toit plat 2°)');
+   chk(T({forme:'2 pentes',pente:80},100).pente===70&&T({forme:'2 pentes',pente:35},0)===null&&T(null,100)===null,'pente bornée à 70° ; sans emprise ou sans lecture : rien');
+   chk(B.empriseDuPlan([{nom:'Séjour',sol:40},{nom:'Garage',sol:30},{nom:'Chambre',sol:12,etage:1}])===70,'emprise : le rez-de-chaussée, garage compris, sans les étages');}
 fin();
 })();

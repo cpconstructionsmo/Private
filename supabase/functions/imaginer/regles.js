@@ -200,13 +200,23 @@ export function lireDescription(corps) {
   const image = String(corps?.image ?? '').replace(/^data:image\/[a-z+]+;base64,/i, '');
   if (!image || !/^[A-Za-z0-9+/=\s]+$/.test(image.slice(0, 2000))) return { erreur: 'image_absente' };
   if (image.length > IMAGE_MAX) return { erreur: 'image_trop_lourde' };
-  const mode = ['note', 'plan', 'terrain'].includes(corps?.mode) ? corps.mode : 'photo';
+  const mode = ['note', 'plan', 'terrain', 'toiture'].includes(corps?.mode) ? corps.mode : 'photo';
   // un plan peut arriver en PDF (export magicplan, plan de géomètre) : Gemini le lit tel quel
   const mime = /^image\/(jpeg|png|webp)$/.test(String(corps?.mime)) || ((mode === 'plan' || mode === 'terrain') && corps?.mime === 'application/pdf') ? String(corps.mime) : 'image/jpeg';
   return { image: image.replace(/\s+/g, ''), mime, mode, piece: nettoyer(corps?.piece, 80) };
 }
 
 export function inviteDescription({ mode, piece }) {
+  if (mode === 'toiture') return [
+    'Voici la photo (ou le dessin de façade) de l’EXTÉRIEUR d’une maison, vue d’un ou de plusieurs côtés. Analyse seulement la toiture visible, sans rien inventer.',
+    'Réponds en JSON : {"forme":"inconnue","pans":null,"pente":null,"couverture":"inconnue","complexite":"moyenne","lucarnes":0,"velux":0,"cheminees":0,"remarques":[]}',
+    'forme : « 2 pentes », « 4 pentes », « monopente », « plat », « mixte » (plusieurs volumes de formes différentes) ou « inconnue ». pans : nombre de pans visibles ou déduits, sinon null.',
+    'pente : la pente estimée en degrés (toit plat 2, pente faible 15–25, courante 30–40, forte 45 et plus), sinon null. Une estimation à vue : ne prétends pas à la précision.',
+    'couverture : « tuile terre cuite », « tuile béton », « ardoise », « bac acier », « zinc », « membrane (toit plat) », « autre » ou « inconnue ».',
+    'complexite : « simple » (un volume, peu de pans, pas de rupture), « moyenne » (plusieurs pans, un volume annexe, quelques percements) ou « complexe » (noues, croupes multiples, lucarnes nombreuses, tourelles).',
+    'lucarnes, velux, cheminees : le nombre visibles (0 si aucun). remarques : au plus 5 remarques courtes utiles pour un chiffrage (état apparent, mousse, débords, rives, zinguerie, sous-face visible).',
+    'Si l’image n’est pas une maison vue de l’extérieur, mets "forme":"inconnue" et "couverture":"inconnue".',
+  ].join('\n');
   if (mode === 'terrain') return [
     'Voici le plan d’un terrain à bâtir : plan de géomètre, plan de bornage, extrait de lotissement, ou simple esquisse à la main avec des cotes.',
     'Relève ce qui est écrit, sans rien inventer, et réponds en JSON :',
@@ -268,6 +278,15 @@ export function descriptionReponse(json, mode) {
   const r = jsonReponse(json);
   if ('erreur' in r) return r;
   const o = r.fiche, txt = (v, max) => typeof v === 'string' ? v.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, ' ').trim().slice(0, max) : '';
+  if (mode === 'toiture') {
+    const n = (v, min, max) => { const x = typeof v === 'number' ? v : parseFloat(String(v ?? '').replace(',', '.')); return isFinite(x) && x >= min && x <= max ? Math.round(x * 10) / 10 : null; };
+    const dans = (v, liste, defaut) => liste.includes(v) ? v : defaut;
+    const r = { forme: dans(o.forme, ['2 pentes', '4 pentes', 'monopente', 'plat', 'mixte'], 'inconnue'), pans: n(o.pans, 1, 40), pente: n(o.pente, 0, 70),
+      couverture: dans(o.couverture, ['tuile terre cuite', 'tuile béton', 'ardoise', 'bac acier', 'zinc', 'membrane (toit plat)', 'autre'], 'inconnue'),
+      complexite: dans(o.complexite, ['simple', 'moyenne', 'complexe'], 'moyenne'), lucarnes: n(o.lucarnes, 0, 30) ?? 0, velux: n(o.velux, 0, 30) ?? 0, cheminees: n(o.cheminees, 0, 10) ?? 0,
+      remarques: (Array.isArray(o.remarques) ? o.remarques : []).map(x => txt(x, 160).replace(/\s+/g, ' ')).filter(Boolean).slice(0, 5) };
+    return r.forme !== 'inconnue' || r.couverture !== 'inconnue' || r.pente != null ? r : { erreur: 'rien_lu' };
+  }
   if (mode === 'note') {
     const texte = txt(o.texte, NOTE_MAX);
     return texte ? { texte } : { erreur: 'rien_lu' };

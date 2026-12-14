@@ -72,6 +72,21 @@ let b;
   chk(/plus de 25 %/.test(await p.textContent('#chiffragePrecis')),'écart de taille avec le gabarit signalé (16 m² contre 100 m²)');
   await p.selectOption('#gabaritChiffrage','ga');   // la suite du parcours chiffre sur un dossier précis
   await p.waitForFunction(()=>document.getElementById('gabaritChiffrage').value==='ga');
+
+  /* toiture lue sur une photo extérieure : lecture, surface d'après l'emprise du plan, reprise dans le budget */
+  {await p.evaluate(()=>{window.__etat.fonctions={imaginer:{corps:{forme:'2 pentes',pans:2,pente:35,couverture:'tuile béton',complexite:'simple',lucarnes:0,velux:2,cheminees:1,remarques:['Mousse en rive']}}}});
+   await p.waitForSelector('#toitureAnalyse');await p.tap('#toitureAnalyse > summary');
+   const [ct]=await Promise.all([p.waitForEvent('filechooser'),p.tap('#analyserToiture')]);await ct.setFiles(PHOTO);
+   await p.waitForSelector('#toitureLue');
+   const ap=await p.evaluate(()=>window.__etat.appels.filter(a=>a.nom==='imaginer').slice(-1)[0]);
+   chk(ap.body.action==='decrire'&&ap.body.mode==='toiture'&&ap.body.image.length>1000,'toiture : la photo part à la fonction (décrire, mode toiture)');
+   const tl=plat(await p.textContent('#toitureLue'));
+   chk(/2 pentes/.test(tl)&&/tuile béton/.test(tl)&&/m² de toiture/.test(tl)&&/2 fenêtre\(s\) de toit/.test(tl),'toiture : forme, couverture, surface et éléments à compter affichés : '+tl.slice(0,160));
+   chk(await p.locator('#appliquerToiture').count()===1,'rénovation : « Reprendre dans le budget » est proposé');
+   await p.tap('#appliquerToiture');
+   await p.waitForSelector('.tuile.on[data-ouvrage="toiture"]');
+   chk(true,'toiture reprise dans le budget : la tuile « Réfection de couverture » est cochée');}
+
   chk(await p.locator('#bilanChiffrage').count()===0,'rien n’est chiffré avant « Générer »');
   chk(await p.locator('#questionsChiffrage select').count()===2&&await p.inputValue('select[name="question-fond"]')==='ref','les questions d’affinage sont posées avant de générer (2 questions, « comme la référence »)');
 
@@ -163,6 +178,7 @@ let b;
   chk(!JSON.stringify(bud.estimation||{}).includes('marge')&&!('chiffrage' in (bud.estimation||{})),'l’estimation du budget (celle du dossier client) ne porte ni chiffrage ni marge');
   await p.tap('#suivant');
   chk(true,'la visite se poursuit normalement après le chiffrage');
+
 
   /* hors ligne : le catalogue copié sur l'appareil sert encore */
   const copie=await p.evaluate(()=>{try{return JSON.parse(localStorage.getItem('cp-releve-chiffrage')).gabarits.length}catch(e){return -1}});

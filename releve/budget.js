@@ -265,6 +265,24 @@ export function surfaceAuto(o, piecesPlan, projet) {
   return { valeur: o.defaut, source: 'defaut' };
 }
 
+/* L'emprise au sol d'après le plan : le rez-de-chaussée (garage compris, il est sous le même toit) */
+export const empriseDuPlan = piecesPlan => Math.round((Array.isArray(piecesPlan) ? piecesPlan : []).filter(p => !p.etage).reduce((t, p) => t + (nb(p.sol) || 0), 0) * 10) / 10;
+
+/* La toiture lue sur une photo extérieure (fonction imaginer, mode « toiture ») → surface à couvrir et gamme de prix.
+   Surface = emprise ÷ cos(pente), plus 6 % de débords et de rives (à 35° : 1,29 × l'emprise, comme la règle par défaut de 1,3).
+   Gamme : la complexité (simple → éco, moyenne → standard, complexe → haut de gamme), relevée d'un cran pour l'ardoise et le zinc.
+   Lucarnes, velux et cheminées ne sont pas chiffrés ici : ils sont comptés, à ajouter à la main. Une estimation à vue, jamais un métré. */
+export const PENTE_PAR_FORME = { 'plat': 2, 'monopente': 15, '2 pentes': 35, '4 pentes': 35, 'mixte': 35 };
+export function toitureDepuisLecture(l, emprise) {
+  const E = nb(emprise); if (!(E > 0) || !l) return null;
+  const pente = nb(l.pente) != null ? Math.min(70, Math.max(0, nb(l.pente))) : (PENTE_PAR_FORME[l.forme] ?? 35);
+  const surface = Math.round(E / Math.cos(pente * Math.PI / 180) * 1.06);
+  const ordre = ['eco', 'standard', 'haut'];
+  let i = { simple: 0, moyenne: 1, complexe: 2 }[l.complexite] ?? 1;
+  if (/ardoise|zinc/.test(l.couverture || '')) i = Math.min(2, i + 1);
+  return { surface, niveau: ordre[i], pente, emprise: E, aCompter: { lucarnes: nb(l.lucarnes) || 0, velux: nb(l.velux) || 0, cheminees: nb(l.cheminees) || 0 } };
+}
+
 /* Les travaux que l'on chiffre pièce par pièce : au m² de sol de la pièce (cuisine, salle de bains, finitions, réseaux intérieurs).
    Les autres (façade, toiture, isolation, fenêtres, pompe à chaleur…) concernent la maison entière. */
 export const OUVRAGES_PIECE = ['cuisine', 'sdb', 'rafraichissement', 'peinture', 'sols', 'electricite', 'plomberie'];
