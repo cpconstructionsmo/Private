@@ -38,5 +38,13 @@ const {chk,fin}=verif();
   chk(!cu.note,'une pièce sans écart n’a aucune note ajoutée');
   chk(deg.longueur===1.9&&deg.largeur===8.66,'les cotes lues ne sont PAS corrigées d’office : c’est à l’utilisateur de décider');
   chk(DR.dessinDepuisLecture([{nom:'Salon',longueur:4.3,largeur:5.5}],i=>'p'+(i+1)).ecarts.length===0,'une lecture sans surface (ancienne fonction) : aucun écart, rien ne change');
+  /* la surface écrite sur le plan est gardée avec la pièce et lue par le budget tant qu'elle n'est pas redessinée */
+  {const L=DR.dessinDepuisLecture([{nom:'Garage',longueur:11.77,largeur:3.79,x:0,y:0,surface:31.71},{nom:'Cuisine',longueur:4,largeur:3,x:12,y:0}]);
+   const g=L.pieces.find(p=>p.nom==='Garage'),c=L.pieces.find(p=>p.nom==='Cuisine');
+   const geo=p=>p.longueur*p.largeur;
+   chk(g.surfaceEcrite===31.71&&Math.abs(g.surfaceLue-44.6)<0.01,'garage : surface écrite 31,71 gardée, surface des cotes lues (44,6) notée');
+   chk(DR.surfaceRetenue(g,geo(g))===31.71,'budget : la surface écrite l\'emporte sur les cotes lues (44,6 → 31,71)');
+   chk(c.surfaceEcrite===undefined&&DR.surfaceRetenue(c,geo(c))===12,'sans surface écrite : la géométrie');
+   chk(DR.surfaceRetenue(g,3.8*4)===15.2,'pièce redessinée depuis : la géométrie reprend la main');}
   fin();
 })();
