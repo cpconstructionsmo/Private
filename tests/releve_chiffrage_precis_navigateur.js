@@ -51,6 +51,34 @@ let b;
     return {ctx,p};
   }
 
+  /* 0. import du catalogue depuis l'accueil (sans console Supabase) : réglages posés conservés */
+  {const ctx=await b.newContext({serviceWorkers:'block',viewport:{width:390,height:844},hasTouch:true,isMobile:true});
+   await ctx.addInitScript(()=>{window.__etat=window.__etat||{};window.__etat.reglages={chiffrage:{id:'chiffrage',donnees:{v:1,coef:1.15,tva:10,lots:{},articles:[],gabarits:[]},version:3}}});
+   await ctx.route('**/*',async r=>{const u=r.request().url();
+     if(/supabase-js/.test(u))return r.fulfill({body:BIBLIO,contentType:'text/javascript'});
+     const m=u.match(/^https:\/\/app\.local\/([^?#]*)/);
+     if(m){let f=path.join(R,decodeURIComponent(m[1]));if(fs.existsSync(f)&&fs.statSync(f).isDirectory())f=path.join(f,'index.html');
+       if(fs.existsSync(f)&&fs.statSync(f).isFile())return r.fulfill({path:f,contentType:/\.js$/.test(f)?'text/javascript':/\.html$/.test(f)?'text/html':undefined});
+       return r.fulfill({status:404,body:''})}
+     return r.fulfill({status:204,body:''});});
+   const p=await ctx.newPage();p.erreurs=[];p.on('pageerror',e=>p.erreurs.push(String(e)));p.on('dialog',d=>d.accept());
+   await p.goto('https://app.local/releve/');await p.waitForSelector('#nouvelleVisite');
+   await p.evaluate(()=>{document.getElementById('reglagesPatron').open=true});
+   const [fc]=await Promise.all([p.waitForEvent('filechooser'),p.tap('#importerCatalogue')]);
+   await fc.setFiles({name:'x.json',mimeType:'application/json',buffer:Buffer.from('{"pas":"un catalogue"}')});
+   await p.waitForTimeout(400);
+   chk(/pas un catalogue de chiffrage valide/.test(await p.textContent('body')),'import : un fichier qui n’est pas un catalogue est refusé, rien n’est écrit');
+   await p.evaluate(()=>{document.getElementById('reglagesPatron').open=true});
+   const [fc2]=await Promise.all([p.waitForEvent('filechooser'),p.tap('#importerCatalogue')]);
+   await fc2.setFiles({name:'catalogue.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(CATALOGUE))});
+   await attendre(p,()=>window.__etat.reglages.chiffrage.version===4);
+   const L=await p.evaluate(()=>window.__etat.reglages.chiffrage);
+   chk(L.version===4&&L.donnees.articles.length===CATALOGUE.articles.length,'import : le catalogue est écrit (version 3 → 4)');
+   chk(L.donnees.coef===1.15&&L.donnees.tva===10,'import : le coef de vente et la TVA déjà posés sont conservés');
+   chk(/Catalogue de chiffrage installé/.test(await p.textContent('body')),'import : message de confirmation');
+   chk(p.erreurs.length===0,'import : aucune erreur de page : '+p.erreurs.join(' | '));
+   await ctx.close();}
+
   /* 1. sans catalogue installé : rien ne change */
   {const {ctx,p}=await ouvrir(false);
    await p.waitForTimeout(500);
