@@ -409,6 +409,13 @@ export const tailleSurface = (texte, largeur, tailleNom) => Math.min(tailleNom *
    Sans surface écrite sur le plan, aucune alerte. Une pièce non rectangulaire (lue comme son rectangle) dépasse
    forcément : l'alerte le dit. */
 export const SEUIL_ECART_SURFACE = 0.03;
+/* la surface d'une pièce pour le budget : celle ÉCRITE sur le plan si la lecture l'a gardée et que la pièce n'a pas
+   été redessinée depuis (sa surface géométrique est restée celle de la lecture, à 0,05 m² près) ; sinon la géométrie.
+   Les cotes lues se trompent parfois (cote totale prise pour une cote de pièce), la surface imprimée rarement. */
+export function surfaceRetenue(p, surfaceGeometrique) {
+  const ecr = nb(p && p.surfaceEcrite), lue = nb(p && p.surfaceLue);
+  return ecr > 0 && lue != null && Math.abs((nb(surfaceGeometrique) || 0) - lue) <= 0.05 ? ecr : (nb(surfaceGeometrique) || 0);
+}
 const frm = x => String(Math.round(x * 100) / 100).replace('.', ',');
 export function ecartsSurface(lues) {
   return (lues || []).map(q => {
@@ -439,6 +446,9 @@ export function dessinDepuisLecture(lues, nouvelId = i => 'p' + (i + 1)) {
       ec ? 'Surface à vérifier : ' + frm(ec.lue) + ' m² d’après les cotes lues, ' + frm(ec.ecrite) + ' m² écrits sur le plan.' : '']
       .map(t => String(t || '').trim()).filter(Boolean).join(' · ');
     if (note) p.note = note.slice(0, 600);
+    // la surface écrite sur le plan (« SA : 31,71 m² ») est gardée avec la pièce : c'est elle que lisent le budget
+    // et le chiffrage tant que la pièce n'est pas redessinée (voir surfaceRetenue) ; le dessin garde ses cotes
+    const ecr = nb(q.surface); if (ecr > 0) { p.surfaceEcrite = Math.round(ecr * 100) / 100; p.surfaceLue = Math.round((nb(q.longueur) || 0) * (nb(q.largeur) || 0) * 100) / 100; }
     (Array.isArray(q.ouvertures) ? q.ouvertures : []).forEach(o => {
       const ty = TYPES_OUVERTURE.find(t => t[0] === o.type), cote = ['haut', 'droite', 'bas', 'gauche'].includes(o.cote) ? o.cote : null; if (!ty || !cote) return;
       const long = cote === 'haut' || cote === 'bas' ? p.longueur : p.largeur; if (!(long >= 0.6)) return;

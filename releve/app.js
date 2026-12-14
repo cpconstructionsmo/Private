@@ -3829,7 +3829,7 @@ function piecesBudget(v) {
   const plan = B.piecesDuPlan(M.valeur(v, 'plan'));
   if (plan.length) return plan;
   const d = dessinGardeDe(v, 'dessin');
-  return d ? d.pieces.map(p => ({ id: p.id, nom: p.nom, sol: Math.round(surfacePiece(p) * 100) / 100, etage: p.etage || 0 })) : [];
+  return d ? d.pieces.map(p => ({ id: p.id, nom: p.nom, sol: Math.round(DR.surfaceRetenue(p, surfacePiece(p)) * 100) / 100, etage: p.etage || 0 })) : [];
 }
 function etapeBudget(v) {
   const budget = M.valeur(v, 'budget') || {};
