@@ -69,6 +69,13 @@ const {chk,fin}=verif();
   chk(B.surfaceAuto(cu,plan).valeur===12.5&&B.surfaceAuto(cu,plan).source==='plan','cuisine : la surface de la cuisine du plan');
   chk(B.surfaceAuto(cu,[]).valeur===10&&B.surfaceAuto(cu,[]).source==='defaut','sans plan : valeur courante (10 m²)');
   chk(B.surfaceAuto(B.OUVRAGES.find(o=>o.id==='electricite'),plan).valeur===48.5,'électricité : surface habitable du plan');
+  // construction neuve : le plan fait foi, le garage se lit à part
+  {const pl=[{nom:'Séjour',sol:40},{nom:'Chambre 1',sol:12},{nom:'Garage',sol:44.6},{nom:'Cuisine',sol:15}];
+   const mn=B.OUVRAGES.find(o=>o.id==='maison-neuve'),gn=B.OUVRAGES.find(o=>o.id==='garage-neuf');
+   chk(B.surfaceAuto(mn,pl,{construction:200}).valeur===67&&B.surfaceAuto(mn,pl,{construction:200}).source==='plan','maison neuve : 67 m² habitables lus dans le plan, garage exclu (même si 200 m² sont dits)');
+   chk(B.surfaceAuto(gn,pl).valeur===44.6&&B.surfaceAuto(gn,pl).source==='plan','garage : la surface du garage du plan');
+   chk(B.surfaceAuto(mn,[],{construction:160}).valeur===160&&B.surfaceAuto(mn,[],{construction:160}).source==='projet','sans plan : la surface dite à l\'étape Projet');
+   chk(B.surfaceAuto(gn,[{nom:'Séjour',sol:30}]).valeur===20&&B.surfaceAuto(gn,[{nom:'Séjour',sol:30}]).source==='defaut','plan sans garage : valeur courante (20 m²)');}
   chk(B.surfaceAuto(B.OUVRAGES.find(o=>o.id==='fenetres'),plan).valeur===5,'fenêtres : comptées sur le plan');
   chk(B.surfaceAuto(B.OUVRAGES.find(o=>o.id==='toiture'),plan).valeur===Math.round(37.5*1.3),'toiture : 1,3 × l’emprise du rez-de-chaussée');
   const r1=B.calculerOuvrage({id:'c',ouvrageId:'cuisine',surface:null,niveau:'haut'},B.OUVRAGES,plan);
