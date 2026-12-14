@@ -126,5 +126,13 @@ const {chk,fin}=verif();
    const dd=R.descriptionReponse(rep(JSON.stringify({parties:[{nom:'RDC',doutes:['Cuisine : largeur raturée',' ','x'.repeat(400)],pieces:[{nom:'A',longueur:3,largeur:3}]}]})),'plan');
    chk(dd.parties[0].doutes.length===2&&dd.parties[0].doutes[1].length===160,'doutes de la lecture : gardés, nettoyés, bornés');
    chk(/doutes/.test(R.inviteDescription?R.inviteDescription({mode:'plan'}):JSON.stringify(R.requeteDescription({mode:'plan',image:'x',mime:'image/jpeg'}))),'la consigne de lecture demande les doutes (cotes raturées, contradictoires)');}
+  /* la toiture lue sur une photo extérieure */
+  {const t=R.descriptionReponse(rep(JSON.stringify({forme:'2 pentes',pans:'2',pente:'38',couverture:'ardoise',complexite:'moyenne',lucarnes:2,velux:'3',cheminees:1,remarques:['Mousse en rive',' ','x'.repeat(400)]})),'toiture');
+   chk(t.forme==='2 pentes'&&t.pans===2&&t.pente===38&&t.couverture==='ardoise'&&t.velux===3&&t.remarques.length===2&&t.remarques[1].length===160,'toiture : forme, pente, couverture et comptes lus ; remarques nettoyées et bornées');
+   const t2=R.descriptionReponse(rep(JSON.stringify({forme:'dôme géodésique',pente:999,couverture:'chaume',complexite:'énorme'})),'toiture');
+   chk(t2.erreur==='rien_lu','toiture : valeurs hors liste ou hors bornes : rien d\'inventé, erreur nommée');
+   const t3=R.descriptionReponse(rep(JSON.stringify({forme:'plat',pente:-5,couverture:'inconnue'})),'toiture');
+   chk(t3.forme==='plat'&&t3.pente===null&&t3.complexite==='moyenne','toiture : pente négative écartée, complexité par défaut « moyenne »');
+   chk(R.lireDescription({image:'QUJD',mime:'image/png',mode:'toiture'}).mode==='toiture'&&/EXTÉRIEUR/.test(R.inviteDescription({mode:'toiture'})),'le mode « toiture » est accepté et sa consigne demande la toiture vue de l\'extérieur');}
   fin();
 })();

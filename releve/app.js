@@ -3890,6 +3890,7 @@ function etapeBudget(v) {
     blocCalendrier(budget, (budget.ouvrages || []).map(c => c.ouvrageId), majBudgetChamp),
     blocMensualites(budget, calc.total, majBudgetChamp),
     blocMemo((budget.ouvrages || []).map(c => c.ouvrageId), M.valeur(v, 'projet.souhaits')),
+    blocToiture(v, budget, pieces, nature, T, majBudget, majBudgetChamp),
     blocApprofondir(v, budget, calc, pieces, F_, majBudget),
     blocChiffragePrecis(v, budget, pieces, SP, majBudget),
   ];
@@ -4156,6 +4157,53 @@ function estimationPrecise(nature, budget, pieces, SP) {
   const r = CH.chiffrer(D, lignes, c ? { coef: c.coef, tva: c.tva, retro: c.retro } : {});
   const ttc = Math.round(r.venteTTC / 100) * 100;
   return ttc > 0 ? { ttc, ecart: CH.ECART_HABITUEL, min: Math.round(ttc * (1 - CH.ECART_HABITUEL) / 100) * 100, max: Math.round(ttc * (1 + CH.ECART_HABITUEL) / 100) * 100, retouche: !!c, aChiffrer: r.aChiffrer } : null;
+}
+/* ---------- la toiture lue sur une photo extérieure (fonction imaginer, mode « toiture ») ----------
+   Photo de la maison vue de l'extérieur (ou dessin de façade) : forme, pente, couverture, complexité. Avec l'emprise du plan,
+   le budget (budget.js, toitureDepuisLecture) en tire la surface à couvrir et la gamme de prix. Indicatif, à vérifier : la pente
+   est estimée à vue. En construction neuve la couverture est comprise dans le prix de la maison : on l'estime à titre d'information. */
+function blocToiture(v, budget, pieces, nature, T, majBudget, majBudgetChamp) {
+  const l = budget.toiture || null, st = S.toitureLecture || {}, emprise = B.empriseDuPlan(pieces);
+  const t = l ? B.toitureDepuisLecture(l, emprise) : null;
+  const ouvrage = (T || []).find(o => o.id === 'toiture');
+  const estim = t && ouvrage ? B.calculerOuvrage({ id: 'x', ouvrageId: 'toiture', surface: t.surface, niveau: t.niveau }, T, pieces, {}) : null;
+  const dispo = B.ouvragesDe(T, nature).some(o => o.id === 'toiture');
+  const lire = async f => {
+    const dire = (txt, type) => { S.toitureLecture = { message: txt, type: type || 'err' }; redessiner(); };
+    if (!f || !pretPourIA(dire, 'La lecture de la toiture')) return;
+    S.toitureLecture = { encours: true }; redessiner();
+    try {
+      const blob = await reduirePhoto(f, 1600);
+      const r = await appelerFonction({ action: 'decrire', mode: 'toiture', image: await enBase64(blob), mime: 'image/jpeg' }) || {};
+      if (r.forme === undefined) throw { code: r.legende !== undefined || r.constats ? 'consigne_absente' : 'rien_lu' };
+      const lu = { forme: r.forme, pans: r.pans ?? null, pente: r.pente ?? null, couverture: r.couverture, complexite: r.complexite, lucarnes: r.lucarnes || 0, velux: r.velux || 0,
+        cheminees: r.cheminees || 0, remarques: r.remarques || [], fichier: String(f.name || '').slice(0, 120), le: new Date().toISOString() };
+      await majBudgetChamp(b => { b.toiture = lu; return b; });
+      S.toitureLecture = null; vibrer(); redessiner();
+    } catch (e) { dire(((e && e.code) === 'rien_lu') ? 'Aucune toiture lisible : reprenez la photo de plus loin, la maison entière visible.' : messageDecrire(e, 'toiture')); }
+  };
+  const det = h('details', { class: 'approfondir', id: 'toitureAnalyse', open: !!l || !!st.message || !!st.encours },
+    h('summary', {}, '🏠 Toiture : analyser une photo extérieure'));
+  det.appendChild(h('p', { class: 'mut petit' }, 'Photo de la maison vue de l’extérieur (ou dessin de façade) : forme, pente et couverture sont lues, puis la surface à couvrir se calcule d’après l’emprise du plan. Lecture indicative : la pente est estimée à vue.'));
+  const entree = h('input', { type: 'file', accept: 'image/*', id: 'photoToiture', style: 'display:none', onchange: e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; lire(f); } });
+  det.appendChild(entree);
+  det.appendChild(h('button', { class: 'gros sec', id: 'analyserToiture', type: 'button', disabled: !!st.encours, onclick: () => entree.click() }, st.encours ? 'Lecture en cours…' : l ? '📷 Relire avec une autre photo' : '📷 Choisir la photo extérieure'));
+  if (st.message) det.appendChild(h('div', { class: 'message ' + (st.type || 'err'), style: 'margin-top:8px' }, st.message));
+  if (l) {
+    const chaine = [l.forme !== 'inconnue' ? l.forme : null, l.pans ? l.pans + ' pans' : null, l.couverture !== 'inconnue' ? l.couverture : null, 'complexité ' + l.complexite].filter(Boolean).join(' · ');
+    det.appendChild(h('div', { class: 'carte', id: 'toitureLue', style: 'margin-top:8px' },
+      h('b', {}, chaine),
+      t ? h('div', { class: 'mut petit', style: 'margin-top:4px' }, 'Pente retenue ' + t.pente + ' °' + (l.pente == null ? ' (courante pour cette forme : la photo ne la donne pas)' : ' (estimée sur la photo)') + ' · emprise du plan ' + String(t.emprise).replace('.', ',') + ' m² → environ ' + t.surface + ' m² de toiture, gamme ' + (B.NIVEAUX.find(n => n.id === t.niveau) || {}).nom)
+        : h('div', { class: 'mut petit', style: 'margin-top:4px' }, 'Pas d’emprise : faites le plan (étape Plan) pour calculer la surface de toiture.'),
+      t && (t.aCompter.lucarnes || t.aCompter.velux || t.aCompter.cheminees) ? h('div', { class: 'mut petit' }, 'À compter en plus : ' + [t.aCompter.lucarnes ? t.aCompter.lucarnes + ' lucarne(s)' : '', t.aCompter.velux ? t.aCompter.velux + ' fenêtre(s) de toit' : '', t.aCompter.cheminees ? t.aCompter.cheminees + ' cheminée(s)' : ''].filter(Boolean).join(', ') + ' (non chiffrés ici).') : null,
+      (l.remarques || []).length ? h('ul', { class: 'mut petit' }, l.remarques.map(r => h('li', {}, r))) : null,
+      estim && !estim.manque ? h('div', { class: 'montant petit', id: 'coutToiture', style: 'margin-top:6px' }, B.formatPlage({ min: estim.min, max: estim.max }) + ' pour la couverture seule') : null,
+      dispo && t ? h('button', { class: 'gros', id: 'appliquerToiture', type: 'button', style: 'margin-top:8px',
+        onclick: () => majBudget(b => { const i = b.ouvrages.findIndex(c => c.ouvrageId === 'toiture' && !c.piece), c = { id: i >= 0 ? b.ouvrages[i].id : M.nouvelId(), ouvrageId: 'toiture', surface: t.surface, niveau: t.niveau };
+          if (i >= 0) b.ouvrages[i] = c; else b.ouvrages.push(c); return b; }) }, 'Reprendre dans le budget (réfection de couverture)')
+        : t ? h('div', { class: 'mut petit', style: 'margin-top:6px' }, 'Construction neuve : la couverture est comprise dans le prix de la maison, ce montant est donné à titre d’information.') : null));
+  }
+  return det;
 }
 function blocChiffragePrecis(v, budget, pieces, SP, majBudget) {
   if (!CH.catalogueValide(PC.donnees)) return null;

@@ -138,3 +138,8 @@ En cas de souci :
 ```sh
 npx supabase functions logs imaginer --project-ref gxfrughmwkvdepvkhufv
 ```
+
+
+## Mode « toiture » (action `decrire`)
+
+Photo de la maison vue de l'extérieur → forme, pente estimée, couverture, complexité, lucarnes, velux, cheminées (releve/budget.js, `toitureDepuisLecture`). Après la mise à jour du code, **redéployer la fonction** (`supabase functions deploy imaginer`) : tant qu'elle n'est pas à jour, l'écran dit « la fonction du serveur n'est pas à jour ».
