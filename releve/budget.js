@@ -234,8 +234,18 @@ const UNITES_O = { m2: 'm²', u: 'u', forfait: 'forfait' };
 export const uniteOuvrage = o => UNITES_O[o.unite] || '';
 
 /* la surface (ou le nombre) proposée par le plan, ou la valeur courante */
+/* une pièce d'annexe n'est pas de la surface habitable (même règle que releve/chiffrage.js) */
+const EST_ANNEXE = /garage|carport|abri\b|remise|atelier|bûcher|bucher/i;
 export function surfaceAuto(o, piecesPlan, projet) {
   const P = Array.isArray(piecesPlan) ? piecesPlan : [];
+  // construction neuve : le plan dessiné ou scanné fait foi (surface habitable, garage à part) ;
+  // la surface dite à l'étape Projet ne sert qu'en l'absence de plan
+  if (P.length && (o.id === 'maison-neuve' || o.id === 'hors-eau' || o.id === 'garage-neuf')) {
+    const annexe = o.id === 'garage-neuf';
+    const q = P.filter(p => EST_ANNEXE.test(p.nom || '') === annexe && nb(p.sol) > 0);
+    const v = Math.round(q.reduce((t, p) => t + nb(p.sol), 0) * 10) / 10;
+    if (v > 0) return { valeur: v, source: 'plan', detail: annexe ? q.map(p => p.nom).join(', ') : 'surface habitable du plan (garage et annexes à part)' };
+  }
   // construction et agrandissement : la surface dite à l'étape Projet
   if (o.projet && projet && nb(projet[o.projet]) > 0) return { valeur: nb(projet[o.projet]), source: 'projet', detail: o.projet === 'construction' ? 'surface habitable souhaitée' : 'surface de l’agrandissement' };
   const somme = k => Math.round(P.reduce((t, p) => t + (nb(p[k]) || 0), 0) * 10) / 10;

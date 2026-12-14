@@ -3861,13 +3861,18 @@ function etapeBudget(v) {
   const nouveau = o => ({ id: M.nouvelId(), ouvrageId: o.id, surface: null, niveau: 'standard' });
   const basculer = o => majBudget(b => { const i = b.ouvrages.findIndex(c => c.ouvrageId === o.id && !c.piece); if (i >= 0) b.ouvrages.splice(i, 1); else b.ouvrages.push(nouveau(o)); return b; });
   const couleur = { dans: 'ok', limite: 'att', hors: 'err' };
+  const precis = estimationPrecise(nature, budget, pieces, SP);
+  const fmt = n => new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }).format(n);
   let montant;
   const vue = [
     h('h1', {}, 'Budget'),
     h('p', { class: 'mut' }, 'Touchez les travaux : la fourchette se calcule tout de suite. Indicatif, non contractuel : le chiffrage précis se fait au bureau.'),
     h('div', { class: 'carte totalBudget', id: 'totalBudget' },
-      montant = h('div', { class: 'montant', id: 'montantBudget' }, calc.vide ? 'Touchez les travaux' : B.formatPlage(calc.total)),
-      h('div', { class: 'mut petit' }, calc.vide ? 'Estimation TTC, indicative.' : 'Indicatif, non contractuel' + (calc.majoration ? ' · ajustements compris : +' + Math.round(calc.majoration * 100) + ' %' : '')),
+      montant = h('div', { class: 'montant', id: 'montantBudget' }, precis ? 'environ ' + fmt(precis.ttc) + ' € TTC' : calc.vide ? 'Touchez les travaux' : B.formatPlage(calc.total)),
+      precis ? h('div', { class: 'mut petit', id: 'precisionBudget' }, 'Chiffré d’après les dossiers de CP les plus proches · écart habituel ± ' + Math.round(precis.ecart * 100) + ' % (de ' + fmt(precis.min) + ' à ' + fmt(precis.max) + ' €)'
+        + (precis.retouche ? ' · chiffrage retouché' : '') + (precis.aChiffrer ? ' · ' + precis.aChiffrer + ' ligne(s) à chiffrer' : '')) : null,
+      precis && !calc.vide ? h('div', { class: 'mut petit', style: 'margin-top:4px' }, 'Fourchette au m² des travaux choisis (indicative) : ' + B.formatPlage(calc.total)) : null,
+      precis ? null : h('div', { class: 'mut petit' }, calc.vide ? 'Estimation TTC, indicative.' : 'Indicatif, non contractuel' + (calc.majoration ? ' · ajustements compris : +' + Math.round(calc.majoration * 100) + ' %' : '')),
       jaugeEnveloppe(calc.total, env),
       env != null ? h('div', { class: 'message ' + (verdict ? couleur[verdict.niveau] : 'att'), style: 'margin:10px 0 0', id: 'verdictBudget' },
         'Enveloppe du client : ' + M.formatEuros(env) + (verdict ? ' · ' + verdict.texte : '')) : h('div', { class: 'mut petit', style: 'margin-top:6px' }, 'Enveloppe du client non renseignée (étape Projet).'),
@@ -3888,7 +3893,8 @@ function etapeBudget(v) {
     blocApprofondir(v, budget, calc, pieces, F_, majBudget),
     blocChiffragePrecis(v, budget, pieces, SP, majBudget),
   ];
-  compteur(montant, S.totalAvant, calc.total); S.totalAvant = null;
+  if (!precis) compteur(montant, S.totalAvant, calc.total);
+  S.totalAvant = null;
   return vue;
 }
 
@@ -4133,6 +4139,24 @@ async function chargerChiffrage() {
 const nombre = t => { const n = parseFloat(String(t).replace(/\s/g, '').replace(',', '.')); return isNaN(n) ? null : n; };
 const virgule = n => n == null ? '' : String(n).replace('.', ',');
 const euros2 = n => (Math.round(n * 100) / 100).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+/* construction neuve avec un plan (ou une surface dite) : le chiffrage sur la
+   moyenne des dossiers de CP donne un chiffre unique, avec son écart habituel,
+   à la place de la fourchette au m². Sans catalogue, sans surface ou hors
+   construction neuve (le catalogue ne décrit que des maisons entières), null :
+   l'écran garde la fourchette. Reprend le chiffrage généré (et retouché) s'il existe. */
+function estimationPrecise(nature, budget, pieces, SP) {
+  if (nature !== 'construction' || !CH.catalogueValide(PC.donnees)) return null;
+  const D = PC.donnees, dePlan = CH.pilotesDepuisPlan(pieces), dite = SP && SP.construction ? +SP.construction || 0 : 0;
+  const c = budget.chiffrage || null;
+  const pil = c ? c.pilotes : dePlan || (dite > 0 ? { S: dite, Sg: 0, P: CH.perimetreEstime(dite) } : null);
+  if (!pil || !(pil.S > 0)) return null;
+  let n = 0; const id = () => 'e' + (++n);
+  const lignes = c ? c.lignes : CH.genererLignes(D, CH.MOYENNE, pil, id, {});
+  if (!lignes.length) return null;
+  const r = CH.chiffrer(D, lignes, c ? { coef: c.coef, tva: c.tva, retro: c.retro } : {});
+  const ttc = Math.round(r.venteTTC / 100) * 100;
+  return ttc > 0 ? { ttc, ecart: CH.ECART_HABITUEL, min: Math.round(ttc * (1 - CH.ECART_HABITUEL) / 100) * 100, max: Math.round(ttc * (1 + CH.ECART_HABITUEL) / 100) * 100, retouche: !!c, aChiffrer: r.aChiffrer } : null;
+}
 function blocChiffragePrecis(v, budget, pieces, SP, majBudget) {
   if (!CH.catalogueValide(PC.donnees)) return null;
   const D = PC.donnees, c = budget.chiffrage || null;
