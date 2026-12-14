@@ -1534,13 +1534,35 @@ function etapeVerifierPieces(v, avant) {
       h('div', { class: 'rang', style: 'justify-content:space-between;align-items:baseline;gap:8px' },
         h('input', { class: 'in', type: 'text', value: p.nom || '', 'data-piece-nom': p.id, 'aria-label': 'Nom de la pièce', style: 'flex:1 1 auto;font-weight:700',
           onchange: e => { const nom = e.target.value.trim(); if (nom) maj(p.id, q => { q.nom = nom; }); else redessiner(); } }),
-        h('b', { 'data-surface-piece': p.id }, String(Math.round(surfacePiece(p) * 10) / 10).replace('.', ',') + ' m²')),
+        h('b', { 'data-surface-piece': p.id }, libSurface(p))),
       p.poly ? h('p', { class: 'mut petit', style: 'margin:4px 0 0' }, 'Contour tracé à main levée : seul le nom se change ici.')
         : h('div', { class: 'rang', style: 'gap:8px;margin-top:6px' }, champNb(p, 'longueur', 'Longueur (m)'), champNb(p, 'largeur', 'Largeur (m)')),
+      champSurfaceSaisie(p),
+      p.surfaceEcrite > 0 && Math.abs(surfacePiece(p) - (p.surfaceLue || 0)) <= 0.05 && Math.abs(surfacePiece(p) - p.surfaceEcrite) / p.surfaceEcrite > 0.03
+        ? h('p', { class: 'mut petit', style: 'margin:4px 0 0' }, 'Les cotes lues donnent ' + String(Math.round(surfacePiece(p) * 100) / 100).replace('.', ',') + ' m² : la surface écrite ' + String(p.surfaceEcrite).replace('.', ',') + ' m² est retenue pour le budget.') : null,
       p.note ? h('p', { class: 'mut petit', style: 'margin:4px 0 0' }, '📝 ' + p.note) : null,
       h('button', { class: 'puce', type: 'button', 'data-supprimer-piece': p.id, style: 'margin-top:6px', onclick: () => supprimer(p) }, '🗑 Supprimer cette pièce')))),
     erreurs.length ? h('div', { class: 'message att', id: 'erreursPlan' }, 'À vérifier : ' + erreurs.join(' ') + ' Les surfaces ci-dessus restent celles lues sur le plan.') : null,
     h('button', { class: 'gros plein', type: 'button', id: 'toutEstBon', onclick: fin }, S.express === v.id ? '✔ Tout est bon, retour à la visite express' : '✔ Tout est bon, passer au budget')];
+}
+/* la surface d'une pièce saisie à la main quand le plan est mal lu (le garage lu 44,6 m² alors que le plan écrit 31,71) : c'est elle que lisent
+   le budget et le chiffrage (dessin.js, surfaceRetenue) ; vide = celle des cotes. Elle tient tant que la pièce n'est pas redimensionnée. */
+/* « 21,1 m² » d'après les cotes ; « 31,71 m² » (deux décimales) quand c'est la surface écrite sur le plan qui est retenue */
+function libSurface(p) {
+  const geo = surfacePiece(p), r = DR.surfaceRetenue(p, geo), ecrite = Math.abs(r - geo) > 1e-9 || (p.surfaceEcrite > 0 && Math.abs(geo - (p.surfaceLue || 0)) <= 0.05);
+  return String(Math.round(r * (ecrite ? 100 : 10)) / (ecrite ? 100 : 10)).replace('.', ',') + ' m²';
+}
+function champSurfaceSaisie(p) {
+  const geo = surfacePiece(p), valide = p.surfaceEcrite > 0 && Math.abs(geo - (p.surfaceLue || 0)) <= 0.05;
+  return h('label', { class: 'mut petit', style: 'display:block;margin-top:6px' }, 'Surface de la pièce (m²), si elle est écrite sur le plan',
+    h('input', { class: 'in', type: 'text', inputMode: 'decimal', 'data-surface-saisie': p.id, 'aria-label': 'Surface de ' + (p.nom || 'la pièce'), style: 'margin-top:2px;max-width:200px',
+      value: valide ? String(p.surfaceEcrite).replace('.', ',') : '', placeholder: String(Math.round(geo * 100) / 100).replace('.', ',') + ' (d’après les cotes)',
+      onchange: async e => { const vide = String(e.target.value).trim() === '', x = DRnb(e.target.value);
+        if (!vide && !(x >= 0.5 && x <= 2000)) { S.message = { type: 'att', texte: 'Surface : entre 0,5 et 2 000 m².' }; return redessiner(); }
+        await changer(w => { const d = JSON.parse(JSON.stringify(M.valeur(w, 'dessin') || {})); const q = (d.pieces || []).find(y => y.id === p.id);
+          if (q) { if (vide) { delete q.surfaceEcrite; delete q.surfaceLue; } else { q.surfaceEcrite = Math.round(x * 100) / 100; q.surfaceLue = Math.round(surfacePiece(q) * 100) / 100; } }
+          return M.modifier(w, 'dessin', d); });
+        redessiner(); } }));
 }
 function guidePlan(v) {
   const avant = dessinGardeDe(v, 'dessin'), apresD = dessinGardeDe(v, 'dessinApres');
@@ -1567,7 +1589,7 @@ function guidePlan(v) {
       h('div', { class: 'piecesPlan' }, avant.pieces.map(p => {
         const pb = erreurs.filter(t => t.includes('« ' + p.nom + ' »'));
         return h('div', { class: 'piecePlan', 'data-piece-plan': p.id },
-          h('div', {}, h('b', {}, p.nom), h('br'), h('span', { class: 'mut' }, String(Math.round(surfacePiece(p) * 10) / 10).replace('.', ',') + ' m²' + (p.note ? ' · 📝 ' + p.note : ''))),
+          h('div', {}, h('b', {}, p.nom), h('br'), h('span', { class: 'mut', 'data-surface-piece': p.id }, libSurface(p) + (p.note ? ' · 📝 ' + p.note : '')), champSurfaceSaisie(p)),
           pb.length ? h('span', { class: 'badge att' }, '⚠ À vérifier') : h('span', { class: 'badge' }, '✓ Correct'),
           h('button', { class: 'puce', type: 'button', onclick: () => ouvrirDessinPlan(false, { sel: p.id }) }, '✏ Corriger'));
       })),

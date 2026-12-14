@@ -45,6 +45,14 @@ let b;
   chk(await p.locator('[data-piece-plan]').count()===2&&/Cuisine/.test(await p.textContent('#guidePlan'))&&/21,1 m²/.test(await p.textContent('#guidePlan')),'après la photo, on arrive à « Vérifier les pièces » : Cuisine 21,1 m² et Séjour, chacun avec « ✓ Correct »');
   chk(await p.locator('#guidePlan [data-etape-plan="2"]').getAttribute('aria-current')==='true','le menu montre l’étape 2');
   /* 2 → 3 */
+  /* plan mal lu : la surface de la pièce se saisit directement (celle écrite sur le plan) et remplace celle des cotes */
+  {const sp=p.locator('[data-piece-plan] [data-surface-saisie]').first();
+   await sp.fill('18,5');await sp.dispatchEvent('change');
+   await p.waitForFunction(()=>/18,5 m²/.test(document.querySelector('#guidePlan').textContent));
+   chk(/18,5 m²/.test(await p.textContent('#guidePlan')),'surface saisie à la main : la pièce affiche 18,5 m² au lieu de celle des cotes');
+   await sp.fill('');await sp.dispatchEvent('change');
+   await p.waitForFunction(()=>!/18,5 m²/.test(document.querySelector('#guidePlan').textContent));
+   chk(true,'surface effacée : la surface des cotes revient');}
   await p.tap('#toutEstBon');
   await p.waitForSelector('#dupliquerApres');
   chk(await p.locator('.centreGuide svg.apercuDessin').count()===1&&/Avant travaux/.test(await p.textContent('.centreGuide h2')),'étape 3 « Avant travaux » : le plan de l’existant au centre');
