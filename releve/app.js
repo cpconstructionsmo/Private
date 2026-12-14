@@ -312,7 +312,10 @@ function ecranAccueil() {
         : h('div', { class: 'vide' }, h('div', { style: 'font-size:46px' }, '🏠'), 'Aucune visite pour l’instant.', h('br'), 'Touchez « Nouvelle visite » chez le client.'),
       h('details', { class: 'interne reglagesPatron', id: 'reglagesPatron', style: 'text-align:center;margin-top:8px' }, h('summary', { class: 'mut petit' }, '⚙ Réglages des prix'), h('button', { class: 'lienRetour', id: 'reglerOuvrages', onclick: () => { S.retour = 'accueil'; S.ecran = 'ouvrages'; S.brouillonO = null; S.message = null; dessiner(); } }, '⚙ Prix au m²'), ' · ',
         h('button', { class: 'lienRetour', id: 'outilsDessinBascule', onclick: () => { try { localStorage.setItem('releve:outilsDessin', outilsDessin() ? '0' : '1'); } catch (e) { /* réglage non gardé */ } dessiner(); } }, outilsDessin() ? '✏ Cacher les outils de dessin' : '✏ Afficher les outils de dessin (avancé)'),
-        h('button', { class: 'lienRetour', id: 'reglerFourchettes', onclick: () => { S.retour = 'accueil'; S.ecran = 'fourchettes'; S.brouillonF = null; S.message = null; dessiner(); } }, '⚙ Postes détaillés'))),
+        h('button', { class: 'lienRetour', id: 'reglerFourchettes', onclick: () => { S.retour = 'accueil'; S.ecran = 'fourchettes'; S.brouillonF = null; S.message = null; dessiner(); } }, '⚙ Postes détaillés'), ' · ',
+        h('input', { type: 'file', id: 'fichierCatalogue', accept: '.json,application/json', style: 'display:none',
+          onchange: async e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) importerCatalogue(await f.text()); } }),
+        h('button', { class: 'lienRetour', id: 'importerCatalogue', onclick: () => document.getElementById('fichierCatalogue').click() }, '📥 Importer le catalogue de chiffrage'))),
     h('div', { class: 'barreBas' }, h('div', { class: 'in' },
       h('button', { class: 'gros sec', id: 'lancerDemo', onclick: () => { S.ecran = 'demo'; S.demoEtape = 0; S.message = null; dessiner(); window.scrollTo(0, 0); } }, '▶ Démo'),
       h('button', { class: 'gros sec', id: 'visiteExpress', onclick: nouvelleVisiteExpress }, '⚡ Visite express'),
@@ -4153,6 +4156,31 @@ async function chargerChiffrage() {
       try { localStorage.setItem(CLE_CHIFFRAGE, JSON.stringify(data.donnees)); } catch (e) { /* stockage plein */ }
     }
   } catch (e) { PC.etat = 'local'; }
+}
+
+/* Importer le catalogue de chiffrage depuis un fichier (réglages ▸ « Catalogue de chiffrage »), sans passer par la console Supabase :
+   le compte connecté à l'application a le droit d'écrire dans releve_reglages. Les réglages déjà posés (coef de vente, TVA,
+   rétrocessions) sont CONSERVÉS ; la ligne n'est jamais écrasée sans contrôle de version. Le fichier reste privé (jamais dans le dépôt). */
+async function importerCatalogue(texte) {
+  let n = null;
+  try { n = JSON.parse(texte); } catch (e) { /* fichier illisible */ }
+  if (!n || !CH.catalogueValide(n)) { S.message = { type: 'err', texte: 'Ce fichier n\'est pas un catalogue de chiffrage valide : rien n\'a été changé.' }; return dessiner(); }
+  try {
+    const { data, error } = await supa.from('releve_reglages').select('donnees,version').eq('id', 'chiffrage').maybeSingle();
+    if (error) throw error;
+    if (data && data.donnees) for (const k of ['coef', 'tva', 'retro']) if (data.donnees[k] != null) n[k] = data.donnees[k];
+    const quand = new Date().toISOString();
+    const r = data ? await supa.from('releve_reglages').update({ donnees: n, version: data.version + 1, maj_le: quand }).eq('id', 'chiffrage').eq('version', data.version).select('id')
+      : await supa.from('releve_reglages').insert({ id: 'chiffrage', donnees: n, version: 1, maj_le: quand }).select('id');
+    if (r.error) throw r.error;
+    if (!r.data || !r.data.length) { S.message = { type: 'att', texte: 'Le catalogue a été modifié ailleurs entre-temps : réessayez l\'import.' }; return dessiner(); }
+    PC.donnees = n; PC.etat = 'serveur';
+    try { localStorage.setItem(CLE_CHIFFRAGE, JSON.stringify(n)); } catch (e) { /* stockage plein */ }
+    S.message = { type: 'ok', texte: 'Catalogue de chiffrage installé : ' + n.articles.length + ' articles, ' + n.gabarits.length + ' dossiers de référence' + (n.questions ? ', ' + n.questions.length + ' questions' : '') + '.' };
+  } catch (e) {
+    S.message = { type: 'err', texte: 'Import impossible (' + (e && e.message ? e.message : 'réseau ou droits') + '). Rien n\'a été changé.' };
+  }
+  dessiner();
 }
 
 /* Détail estimatif par lots, avec les prix de CP et les quantités tirées du
