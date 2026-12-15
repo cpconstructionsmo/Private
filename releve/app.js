@@ -4271,13 +4271,20 @@ function blocQuestionsNeuf(v, budget, pieces, SP, majBudget) {
     h('p', { class: 'mut petit' }, 'Répondez : le montant ci-dessus se recalcule. Sans réponse, c’est la moyenne de vos dossiers les plus proches.'));
   for (const q of questions) {
     const ch = CH.choixDe(q, opts);
+    // une réponse (ou la valeur saisie « <question>:n ») se garde avec la visite et, si le chiffrage est détaillé, le regénère
+    const repondre = (cle, val) => majBudget(b => { b.reponses = { ...(b.reponses || {}), [cle]: val };
+      if (b.chiffrage) { b.chiffrage.options = { ...(b.chiffrage.options || {}), [cle]: val };
+        b.chiffrage.lignes = CH.rebaser(D, b.chiffrage.lignes, b.chiffrage.gabarit, b.chiffrage.pilotes, nid, b.chiffrage.options); }
+      return b; });
     carte.appendChild(h('label', { class: 'champ', style: 'margin-top:10px' }, q.nom.toUpperCase(),
-      h('select', { class: 'in', name: 'question-' + q.id, onchange: e => { const val = e.target.value;
-        majBudget(b => { b.reponses = { ...(b.reponses || {}), [q.id]: val };
-          if (b.chiffrage) { b.chiffrage.options = { ...(b.chiffrage.options || {}), [q.id]: val };
-            b.chiffrage.lignes = CH.rebaser(D, b.chiffrage.lignes, b.chiffrage.gabarit, b.chiffrage.pilotes, nid, b.chiffrage.options); }
-          return b; }); } },
+      h('select', { class: 'in', name: 'question-' + q.id, onchange: e => repondre(q.id, e.target.value) },
         q.choix.map(o => h('option', { value: o.id, selected: o.id === ch.id }, o.nom)))));
+    if (ch.saisie) {
+      const n = CH.valeurSaisie(q, ch, opts), s = ch.saisie;
+      carte.appendChild(h('label', { class: 'champ', style: 'margin-top:6px' }, s.nom.toUpperCase() + ' (' + s.unite + ')',
+        h('input', { class: 'in', name: 'saisie-' + q.id, inputMode: 'decimal', value: virgule(n), 'data-saisie': q.id,
+          onchange: e => { const x = nombre(e.target.value); repondre(q.id + ':n', x == null ? 0 : x); } })));
+    }
     if (q.aide) carte.appendChild(h('div', { class: 'mut petit' }, q.aide));
   }
   // suppléments : ce que les dossiers de référence ne permettent pas de chiffrer (toiture complexe, pompe de relevage…), au montant saisi

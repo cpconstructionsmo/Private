@@ -79,7 +79,7 @@ const D=JSON.parse(fs.readFileSync(path.join(__dirname,'fixtures','chiffrage_fic
   /* catalogue lu dans la table */
   /* les questions d'affinage */
   const sans={...D,questions:undefined};
-  chk(C.questionsDe(D).length===2&&C.questionsDe(sans).length===0&&C.questionsDe({questions:[{id:'x',choix:[{id:'a'}]},null,{choix:[]}]}).length===0,'questions : lues si valides, ignorées si absentes ou mal formées (au moins 2 choix)');
+  chk(C.questionsDe(D).length===3&&C.questionsDe(sans).length===0&&C.questionsDe({questions:[{id:'x',choix:[{id:'a'}]},null,{choix:[]}]}).length===0,'questions : lues si valides, ignorées si absentes ou mal formées (au moins 2 choix)');
   chk(C.nbReponses(D,{})===0&&C.nbReponses(D,{fond:'radier',cloisons:'zzz'})===1,'une réponse inconnue vaut « comme la référence »');
   let k=0;const idk=()=>'k'+(++k);
   const base=C.genererLignes(D,'ga',{S:100,Sg:0,P:66},idk), memes=C.genererLignes(D,'ga',{S:100,Sg:0,P:66},idk,{fond:'ref'});

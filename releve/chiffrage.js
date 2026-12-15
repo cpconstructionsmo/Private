@@ -55,6 +55,13 @@ export function pilotesDepuisPlan(pieces) {
    (CONST : la quantité elle-même). */
 export const questionsDe = d => (d && Array.isArray(d.questions) ? d.questions : [])
   .filter(q => q && q.id && Array.isArray(q.choix) && q.choix.length > 1 && q.choix[0] && q.choix.every(c => c && c.id));
+/* un choix peut demander une valeur (distance en ml, quantité, surface, supplément en € TTC) : `saisie: { nom, unite, defaut, type: 'qte' | 'ttc' }`.
+   Elle se garde dans les réponses sous « <question>:n » ; les lignes du choix s'y réfèrent par le pilote « N ». */
+export const valeurSaisie = (q, ch, options) => {
+  if (!ch || !ch.saisie) return null;
+  const v = (options || {})[q.id + ':n'];
+  return v != null && isFinite(+v) ? +v : (+ch.saisie.defaut || 0);
+};
 export const choixDe = (q, options) => q.choix.find(c => c.id === (options || {})[q.id]) || q.choix[0];
 export const nbReponses = (d, options) => questionsDe(d).filter(q => choixDe(q, options) !== q.choix[0]).length;
 
@@ -168,19 +175,35 @@ export function genererLignes(donnees, gabaritId, pilotes, nouvelId, options) {
       }
     }
     // un écart sur une ligne qui existe déjà (ex. +2 rangs de vide sanitaire = +0,2 m × 2 × le périmètre d'agglos) : [code, pilote, rapport]
+    const N = valeurSaisie(qu, ch, options) || 0;
+    const qte = (drv, r) => drv === 'CONST' ? +r : drv === 'N' ? r * N : cible[drv] ? r * cible[drv] : +r;
     for (const [code, drv, rapport] of ch.delta || []) {
       const l = sortie.find(x => x.code === code), a = donnees.articles[code];
       if (!l || !a) continue;
-      const dq = drv === 'CONST' || !cible[drv] ? +rapport : rapport * cible[drv];
+      const dq = qte(drv, rapport);
       l.qte = Math.max(0, arr2(l.qte + dq)); l.qte0 = l.qte;
     }
     for (const [code, drv, rapport] of ch.lignes || []) {
       const a = donnees.articles[code];
       if (!a || sortie.some(l => l.code === code)) continue;
-      let q = drv === 'CONST' || !cible[drv] ? +rapport : rapport * cible[drv];
-      q = a.u === 'U' ? Math.max(1, Math.round(q)) : arr2(q);
+      let q = qte(drv, rapport);
+      q = a.u === 'U' ? (drv === 'N' ? Math.round(q) : Math.max(1, Math.round(q))) : arr2(q);
       if (q > 0) sortie.push({ id: nouvelId(), code, qte: q, qte0: q });
     }
+    // ajouter à ce qui existe déjà (prises, spots) : la quantité s'ajoute à la ligne, ou la crée
+    for (const [code, drv, rapport] of ch.ajoute || []) {
+      const a = donnees.articles[code]; if (!a) continue;
+      let q = qte(drv, rapport); q = a.u === 'U' ? Math.round(q) : arr2(q);
+      const l = sortie.find(x => x.code === code);
+      if (l) { l.qte = arr2(l.qte + q); l.qte0 = l.qte; } else if (q > 0) sortie.push({ id: nouvelId(), code, qte: q, qte0: q });
+    }
+  }
+  // pente de toiture : la surface à charpenter et à couvrir varie en 1 / cos(pente) ; référence = la pente des fermettes des dossiers (35°)
+  for (const qu of questionsDe(donnees)) {
+    const ch = choixDe(qu, options);
+    if (!(ch.pente > 0)) continue;
+    const f = Math.cos((donnees.penteRef || 35) * Math.PI / 180) / Math.cos(ch.pente * Math.PI / 180);
+    for (const l of sortie) { const a = donnees.articles[l.code]; if (a && (a.lot === '054' || a.lot === '057') && a.u !== 'U') { l.qte = arr2(l.qte * f); l.qte0 = l.qte; } }
   }
   return sortie.filter(l => l.qte > 0);
 }
@@ -270,7 +293,9 @@ export function etatNeuf(donnees, budget, pieces, surfaceDite) {
   if (!lignes.length) return null;
   const cfg = c ? { coef: c.coef, tva: c.tva, retro: c.retro } : {};
   const R = chiffrer(donnees, lignes, cfg);
-  const supplements = ((budget && budget.supplements) || []).filter(x => x && String(x.libelle || '').trim() && +x.ttc);
+  const saisis = questionsDe(donnees).map(q => ({ q, ch: choixDe(q, options) })).filter(x => x.ch.saisie && x.ch.saisie.type === 'ttc')
+    .map(x => ({ id: 'q-' + x.q.id, libelle: x.ch.nom, ttc: valeurSaisie(x.q, x.ch, options) })).filter(x => x.ttc);
+  const supplements = [...saisis, ...((budget && budget.supplements) || []).filter(x => x && String(x.libelle || '').trim() && +x.ttc)];
   const base = Math.round(R.venteTTC / 100) * 100, supTTC = sommeSupplements(supplements);
   return { pilotes, options, reponses: reponsesLisibles(donnees, options), lignes, cfg, R, supplements, base, supTTC, ttc: base + Math.round(supTTC), retouche: !!c,
     min: Math.round(R.venteTTC * (1 - ECART_HABITUEL) / 100) * 100 + Math.round(supTTC), max: Math.round(R.venteTTC * (1 + ECART_HABITUEL) / 100) * 100 + Math.round(supTTC) };
@@ -278,7 +303,9 @@ export function etatNeuf(donnees, budget, pieces, surfaceDite) {
 
 /* les réponses données au questionnaire (hors « comme la moyenne »), en clair */
 export function reponsesLisibles(donnees, options) {
-  return questionsDe(donnees).map(q => ({ q, ch: choixDe(q, options) })).filter(x => x.ch !== x.q.choix[0]).map(x => ({ question: x.q.nom, reponse: x.ch.nom }));
+  return questionsDe(donnees).map(q => ({ q, ch: choixDe(q, options) })).filter(x => x.ch !== x.q.choix[0])
+    .map(x => { const n = valeurSaisie(x.q, x.ch, options), s = x.ch.saisie;
+      return { question: x.q.nom, reponse: x.ch.nom + (s && s.type !== 'ttc' ? ' : ' + String(n).replace('.', ',') + ' ' + (s.unite || '') : '') }; });
 }
 
 /* le rendu commercial : un montant par lot (TTC, marge comprise, arrondi à 10 €), jamais le prix des artisans ni la marge */

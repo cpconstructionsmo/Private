@@ -219,6 +219,34 @@
      ]
     }
    ]
+  },
+  {
+   "id": "compteurs",
+   "nom": "Distance aux compteurs",
+   "aide": "Au mètre linéaire",
+   "choix": [
+    {
+     "id": "ref",
+     "nom": "Comme mes dossiers"
+    },
+    {
+     "id": "ml",
+     "nom": "Oui, distance en mètres",
+     "ajoute": [
+      [
+       "T_AGGLO",
+       "N",
+       1
+      ]
+     ],
+     "saisie": {
+      "nom": "Distance",
+      "unite": "ml",
+      "defaut": 10,
+      "type": "qte"
+     }
+    }
+   ]
   }
  ]
 }
