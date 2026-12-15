@@ -16,6 +16,7 @@ import { reduirePhoto } from './photo.js';
 import * as B from './budget.js';
 import * as AV from './aide-vente.js';
 import * as CH from './chiffrage.js';
+import * as TB from './tableur.js';
 import { dossierClient, OPTIONS_DEFAUT } from './dossier.js';
 import * as A from './assistant.js';
 import * as IA from './import_analyse.js';
@@ -3713,8 +3714,8 @@ const photosNonEnvoyees = d => [d.garde, d.planImage, d.vue3d, d.planRendu, d.pl
 
 async function dossierAPartager() {
   const o = optionsDossier();
-  let d = dossierClient(visite(), { ...o, table: tableOuv(), fourchettes: fourchettes() });
-  if (photosNonEnvoyees(d)) { await sync.synchroniser(); d = dossierClient(visite(), { ...o, table: tableOuv(), fourchettes: fourchettes() }); }
+  let d = dossierClient(visite(), { ...o, table: tableOuv(), fourchettes: fourchettes(), rendu: renduNeuf(visite()) });
+  if (photosNonEnvoyees(d)) { await sync.synchroniser(); d = dossierClient(visite(), { ...o, table: tableOuv(), fourchettes: fourchettes(), rendu: renduNeuf(visite()) }); }
   return d;
 }
 async function partagerDossier(action, btn, info) {
@@ -3785,7 +3786,7 @@ function ecranDossier() {
   const v = visite();
   if (!v) { S.ecran = 'accueil'; return ecranAccueil(); }
   const o = optionsDossier();
-  const d = dossierClient(v, { ...o, table: tableOuv(), fourchettes: fourchettes() });
+  const d = dossierClient(v, { ...o, table: tableOuv(), fourchettes: fourchettes(), rendu: renduNeuf(v) });
   const retour = () => { S.ecran = S.express === v.id ? 'express' : 'visite'; dessiner(); window.scrollTo(0, 0); };
   const basculer = k => { o[k] = !o[k]; try { localStorage.setItem(CLE_OPT_DOSSIER, JSON.stringify(o)); } catch (e) { /* option non gardée */ } redessiner(); };
   const imprimer = async e => {
@@ -3866,6 +3867,8 @@ function etapeBudget(v) {
     const b = f(JSON.parse(JSON.stringify({ lignes: [], ouvrages: [], ajust: {}, ...budget, ouvrages: budget.ouvrages || [] })));
     const c = B.calculerEstimation(b, tableOuv(), pieces, fourchettes(), SP);
     b.estimation = { min: c.total.min, max: c.total.max, complet: !c.vide && !c.manques, le: new Date().toISOString() };
+    // construction neuve chiffrée d'après les dossiers : c'est cette fourchette qui part avec la visite
+    { const p = estimationPrecise(nature, b, pieces, SP); if (p) b.estimation = { min: p.min, max: p.max, complet: !p.aChiffrer, le: new Date().toISOString() }; }
     S.totalAvant = calc.total;
     await poser('budget', b); vibrer(); redessiner();
   };
@@ -4198,19 +4201,16 @@ const euros2 = n => (Math.round(n * 100) / 100).toLocaleString('fr-FR', { minimu
    à la place de la fourchette au m². Sans catalogue, sans surface ou hors
    construction neuve (le catalogue ne décrit que des maisons entières), null :
    l'écran garde la fourchette. Reprend le chiffrage généré (et retouché) s'il existe. */
+/* le chiffrage commercial d'une construction neuve (un montant par lot, les réponses, les suppléments), pour le dossier du client */
+function renduNeuf(v) {
+  if (M.natureDe(v) !== 'construction' || !CH.catalogueValide(PC.donnees)) return null;
+  const SP = M.surfacesProjet(v), e = CH.etatNeuf(PC.donnees, M.valeur(v, 'budget') || {}, piecesBudget(v), SP && SP.construction ? +SP.construction || 0 : 0);
+  return e ? CH.rendu(PC.donnees, e) : null;
+}
 function estimationPrecise(nature, budget, pieces, SP, vid) {
   if (nature !== 'construction' || !CH.catalogueValide(PC.donnees)) return null;
-  const D = PC.donnees, dePlan = CH.pilotesDepuisPlan(pieces), dite = SP && SP.construction ? +SP.construction || 0 : 0;
-  const c = budget.chiffrage || null;
-  const pil = c ? c.pilotes : dePlan || (dite > 0 ? { S: dite, Sg: 0, P: CH.perimetreEstime(dite) } : null);
-  if (!pil || !(pil.S > 0)) return null;
-  let n = 0; const id = () => 'e' + (++n);
-  const br = S.chiffrageBr && S.chiffrageBr.v === vid ? S.chiffrageBr : null;
-  const lignes = c ? c.lignes : CH.genererLignes(D, CH.MOYENNE, pil, id, (br && br.options) || {});
-  if (!lignes.length) return null;
-  const r = CH.chiffrer(D, lignes, c ? { coef: c.coef, tva: c.tva, retro: c.retro } : {});
-  const ttc = Math.round(r.venteTTC / 100) * 100;
-  return ttc > 0 ? { ttc, ecart: CH.ECART_HABITUEL, min: Math.round(ttc * (1 - CH.ECART_HABITUEL) / 100) * 100, max: Math.round(ttc * (1 + CH.ECART_HABITUEL) / 100) * 100, retouche: !!c, aChiffrer: r.aChiffrer } : null;
+  const e = CH.etatNeuf(PC.donnees, budget, pieces, SP && SP.construction ? +SP.construction || 0 : 0);
+  return e && e.ttc > 0 ? { ttc: e.ttc, ecart: CH.ECART_HABITUEL, min: e.min, max: e.max, retouche: e.retouche, aChiffrer: e.R.aChiffrer, supTTC: e.supTTC, etat: e } : null;
 }
 /* ---------- la toiture lue sur une photo extérieure (fonction imaginer, mode « toiture ») ----------
    Photo de la maison vue de l'extérieur (ou dessin de façade) : forme, pente, couverture, complexité. Avec l'emprise du plan,
@@ -4265,7 +4265,7 @@ function blocQuestionsNeuf(v, budget, pieces, SP, majBudget) {
   const D = PC.donnees, c = budget.chiffrage || null, questions = CH.questionsDe(D);
   if (!questions.length) return null;
   const br = S.chiffrageBr && S.chiffrageBr.v === v.id ? S.chiffrageBr : null;
-  const opts = c ? (c.options || {}) : ((br && br.options) || {});
+  const opts = c ? (c.options || {}) : (budget.reponses || {});
   const nid = () => M.nouvelId();
   const carte = h('div', { class: 'carte', id: 'questionsNeuf' }, h('div', { class: 'champ' }, 'VOTRE PROJET EN QUELQUES QUESTIONS'),
     h('p', { class: 'mut petit' }, 'Répondez : le montant ci-dessus se recalcule. Sans réponse, c’est la moyenne de vos dossiers les plus proches.'));
@@ -4273,12 +4273,38 @@ function blocQuestionsNeuf(v, budget, pieces, SP, majBudget) {
     const ch = CH.choixDe(q, opts);
     carte.appendChild(h('label', { class: 'champ', style: 'margin-top:10px' }, q.nom.toUpperCase(),
       h('select', { class: 'in', name: 'question-' + q.id, onchange: e => { const val = e.target.value;
-        if (c) majBudget(b => { b.chiffrage.options = { ...(b.chiffrage.options || {}), [q.id]: val };
-          b.chiffrage.lignes = CH.rebaser(D, b.chiffrage.lignes, b.chiffrage.gabarit, b.chiffrage.pilotes, nid, b.chiffrage.options); return b; });
-        else { S.chiffrageBr = { ...(br || {}), v: v.id, options: { ...opts, [q.id]: val } }; redessiner(); } } },
+        majBudget(b => { b.reponses = { ...(b.reponses || {}), [q.id]: val };
+          if (b.chiffrage) { b.chiffrage.options = { ...(b.chiffrage.options || {}), [q.id]: val };
+            b.chiffrage.lignes = CH.rebaser(D, b.chiffrage.lignes, b.chiffrage.gabarit, b.chiffrage.pilotes, nid, b.chiffrage.options); }
+          return b; }); } },
         q.choix.map(o => h('option', { value: o.id, selected: o.id === ch.id }, o.nom)))));
     if (q.aide) carte.appendChild(h('div', { class: 'mut petit' }, q.aide));
   }
+  // suppléments : ce que les dossiers de référence ne permettent pas de chiffrer (toiture complexe, pompe de relevage…), au montant saisi
+  const sup = budget.supplements || [];
+  const majSup = f => majBudget(b => { b.supplements = f((b.supplements || []).map(x => ({ ...x }))); return b; });
+  const sc = h('div', { id: 'supplementsNeuf', style: 'margin-top:14px' }, h('div', { class: 'champ' }, 'SUPPLÉMENTS'),
+    h('p', { class: 'mut petit' }, 'Pour ce que le questionnaire ne couvre pas : un libellé et un montant TTC, ajoutés tels quels au total.'));
+  sup.forEach((x, i) => sc.appendChild(h('div', { class: 'rang', style: 'gap:8px;align-items:center;margin-top:6px', 'data-supplement': String(i) },
+    h('input', { class: 'in', name: 'supplement-libelle-' + i, value: x.libelle || '', placeholder: 'Libellé', style: 'flex:2;min-width:0',
+      onchange: e => majSup(l => { l[i].libelle = e.target.value; return l; }) }),
+    h('input', { class: 'in', name: 'supplement-ttc-' + i, inputMode: 'decimal', value: x.ttc ? virgule(x.ttc) : '', placeholder: '€ TTC', style: 'flex:1;min-width:0',
+      onchange: e => { const n = nombre(e.target.value); majSup(l => { l[i].ttc = n == null ? 0 : n; return l; }); } }),
+    h('button', { class: 'sec', type: 'button', 'aria-label': 'Retirer ce supplément', onclick: () => majSup(l => l.filter((_, k) => k !== i)) }, '✕'))));
+  const deja = new Set(sup.map(x => (x.libelle || '').trim().toLowerCase()));
+  sc.appendChild(h('div', { class: 'puces', style: 'margin-top:8px' }, CH.SUPPLEMENTS_SUGGERES.filter(s => !deja.has(s.toLowerCase())).map(s =>
+    h('button', { class: 'puce', type: 'button', 'data-suggere': s, onclick: () => majSup(l => [...l, { id: M.nouvelId(), libelle: s, ttc: 0 }]) }, '＋ ' + s))
+    .concat([h('button', { class: 'puce', type: 'button', id: 'autreSupplement', onclick: () => majSup(l => [...l, { id: M.nouvelId(), libelle: '', ttc: 0 }]) }, '＋ Autre')])));
+  carte.appendChild(sc);
+  // le tableur de chiffrage (interne : prix des artisans)
+  carte.appendChild(h('div', { class: 'interne', style: 'margin-top:14px' },
+    h('button', { class: 'gros sec', type: 'button', id: 'tableurNeuf', onclick: () => {
+      const e = CH.etatNeuf(D, budget, pieces, SP && SP.construction ? +SP.construction || 0 : 0); if (!e) return;
+      const octets = TB.tableurChiffrage(e, { client: M.intitule(v), adresse: [M.valeur(v, 'terrain.adresse'), M.valeur(v, 'terrain.ville')].filter(Boolean).join(' ') });
+      const url = URL.createObjectURL(new Blob([octets], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      const lien = h('a', { href: url, download: 'Chiffrage ' + (M.intitule(v) || 'projet').replace(/[^\p{L}\p{N} ._-]/gu, '') + '.xlsx' }); document.body.appendChild(lien); lien.click(); lien.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000); } }, '📊 Tableur de chiffrage (Excel, interne)'),
+    h('div', { class: 'mut petit' }, 'Un bloc par lot avec quantités et prix, au format de vos DQE. Contient les prix des artisans : ne pas envoyer au client.')));
   return carte;
 }
 function blocChiffragePrecis(v, budget, pieces, SP, majBudget, sansQuestions) {
@@ -4320,7 +4346,7 @@ function blocChiffragePrecis(v, budget, pieces, SP, majBudget, sansQuestions) {
 
   // les questions d'affinage : vide sanitaire, chauffage, couverture…
   const questions = CH.questionsDe(D);
-  const opts = c ? (c.options || {}) : ((br && br.options) || {});
+  const opts = c ? (c.options || {}) : ((br && br.options) || budget.reponses || {});
   if (questions.length && !sansQuestions) {
     const nRep = CH.nbReponses(D, opts);
     const bq = h('details', { class: 'questionsChiffrage', id: 'questionsChiffrage', open: S.chiffrageQuestions != null ? S.chiffrageQuestions : !c, ontoggle: e => { S.chiffrageQuestions = e.target.open; } },

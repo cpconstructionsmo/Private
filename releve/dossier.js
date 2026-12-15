@@ -66,7 +66,9 @@ export function dossierClient(v, opt = {}) {
 
   /* la fourchette : recalculée depuis la visite (la même que l'étape Budget) */
   let estimation = null;
-  if (o.estimation && o.table) {
+  // construction neuve chiffrée d'après les dossiers de CP : le chiffrage commercial remplace la fourchette au m²
+  const chiffrage = o.estimation && o.rendu && o.rendu.total > 0 ? o.rendu : null;
+  if (o.estimation && o.table && !chiffrage) {
     const piecesPlan = B.piecesDuPlan(plan), c = B.calculerEstimation(val('budget') || {}, o.table, piecesPlan, o.fourchettes || [], M.surfacesProjet(v));
     // un travail chiffré pour une pièce porte le nom de cette pièce (« Cuisine — Séjour »), jamais la marge
     const nomPiece = cle => { const x = B.piecesAvecCle(piecesPlan).find(q => q.cle === cle); return x ? x.nom : ''; };
@@ -144,7 +146,7 @@ export function dossierClient(v, opt = {}) {
     pieces,
     plan: resume && Array.isArray(resume.detail) && resume.detail.length
       ? resume.detail.map(p => ({ nom: p.nom, etage: p.etage || 0, surface: p.sol, hauteur: p.hauteur })) : [],
-    estimation,
+    estimation, chiffrage,
     // les plans ajoutés à côté (RDC, étages…) : l'option « Les plans côte à côte », décochée d'office
     plansCote: (() => {
       const aj = plansAjoutesDe(v); if (!o.plansCote || !aj.length) return null;
