@@ -116,7 +116,7 @@ let b;
    chk(true,'toiture reprise dans le budget : la tuile « Réfection de couverture » est cochée');}
 
   chk(await p.locator('#bilanChiffrage').count()===0,'rien n’est chiffré avant « Générer »');
-  chk(await p.locator('#questionsChiffrage select').count()===2&&await p.inputValue('select[name="question-fond"]')==='ref','les questions d’affinage sont posées avant de générer (2 questions, « comme la référence »)');
+  chk(await p.locator('#questionsChiffrage select').count()===3&&await p.inputValue('select[name="question-fond"]')==='ref','les questions d’affinage sont posées avant de générer (3 questions, « comme la référence »)');
 
   /* surface corrigée à la main, puis génération */
   await p.fill('input[name="chiffrage-S"]','100');await p.dispatchEvent('input[name="chiffrage-S"]','change');
@@ -235,14 +235,24 @@ let b;
    const aff=plat(await q.textContent('#totalBudget'));
    chk(/environ [\d\s\u202f\u00a0]+ € TTC/.test(aff)&&await q.locator('#precisionBudget').count()===1,'construction neuve : un chiffre unique « environ … € TTC » : '+aff.slice(0,80));
    chk(/± 8 %/.test(await q.textContent('#precisionBudget')),'son écart habituel (± 8 %) est dit');
-   chk(await q.locator('#questionsNeuf select').count()===2,'construction neuve : le questionnaire est affiché d’emblée sous le montant (2 questions)');
+   chk(await q.locator('#questionsNeuf select').count()===3,'construction neuve : le questionnaire est affiché d’emblée sous le montant (3 questions)');
    chk(await q.locator('.tuile').count()===0&&await q.locator('text=Pièce par pièce').count()===0&&await q.locator('#chiffragePrecis #questionsChiffrage').count()===0,'construction neuve : ni tuiles de rénovation, ni « Pièce par pièce », pas de questionnaire en double');
    const m0=plat(await q.textContent('#montantBudget'));
    await q.selectOption('select[name="question-fond"]','radier');
    await q.waitForTimeout(600);
+   const num0=t=>+(t.match(/[\d\s\u202f\u00a0]+(?= €)/)[0].replace(/[\s\u202f\u00a0]/g,''));
    const m1=plat(await q.textContent('#montantBudget'));
    chk(m1!==m0,'répondre au questionnaire recalcule le montant avant tout « Générer » : '+m0+' → '+m1);
    chk(await q.inputValue('select[name="question-fond"]')==='radier','la réponse reste affichée après le recalcul');
+   // une réponse qui demande une valeur : le champ apparaît, et le montant suit la quantité saisie
+   chk(await q.locator('input[name="saisie-compteurs"]').count()===0,'pas de champ de saisie tant que la réponse n’en demande pas');
+   await q.selectOption('select[name="question-compteurs"]','ml');await q.waitForTimeout(600);
+   chk(await q.inputValue('input[name="saisie-compteurs"]')==='10','la distance proposée par défaut est affichée (10 ml)');
+   const s0=num0(plat(await q.textContent('#montantBudget')));
+   await q.fill('input[name="saisie-compteurs"]','200');await q.press('input[name="saisie-compteurs"]','Tab');await q.waitForTimeout(600);
+   const s1=num0(plat(await q.textContent('#montantBudget')));
+   chk(s1>s0&&await q.inputValue('input[name="saisie-compteurs"]')==='200','la distance saisie (200 ml) augmente le montant : '+s0+' → '+s1);
+   await q.selectOption('select[name="question-compteurs"]','ref');await q.waitForTimeout(600);
    // le montant lit budget.reponses (gardé avec la visite) : il suit donc bien la réponse, sans passer par l'état d'écran
    await q.tap('[data-suggere="Toiture complexe"]');
    await q.fill('input[name="supplement-ttc-0"]','3500');await q.press('input[name="supplement-ttc-0"]','Tab');await q.waitForTimeout(600);
