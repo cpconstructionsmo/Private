@@ -110,6 +110,33 @@ function qteGabarit(donnees, g, code, qte, cible, ref) {
   return { a, d, q };
 }
 
+/* somme des quantités d'un groupe de dossiers, remises à l'échelle des pilotes ; `lots` limite aux lots listés (variante de lot) */
+function accumuler(donnees, groupe, cible, lots) {
+  const somme = new Map();
+  for (const g of groupe) {
+    const ref = pilotesDe(g);
+    for (const [code, qte] of g.lignes) {
+      const r = qteGabarit(donnees, g, code, qte, cible, ref);
+      if (!r || (lots && !lots.has(r.a.lot))) continue;
+      const prev = somme.get(code) || { a: r.a, d: r.d, q: 0, unitaire: false };
+      prev.q += r.q; prev.n = (prev.n || 0) + (r.q > 0 ? 1 : 0); prev.unitaire = prev.unitaire || qte >= 1; somme.set(code, prev);
+    }
+  }
+  return somme;
+}
+/* de la somme à des lignes : moyenne du groupe ; des pièces entières pour les articles comptés à l'unité (une porte, un regard) ;
+   en moyenne, un article à l'unité présent dans moins de la moitié des dossiers n'est pas posé */
+function lignesDeSomme(somme, nbGroupe, nouvelId) {
+  const moy = nbGroupe > 1, sortie = [];
+  for (const [code, x] of somme) {
+    let q = x.q / nbGroupe;
+    if (x.a.u === 'U' && (x.d !== 'CONST' || moy) && x.unitaire) q = moy ? (x.n * 2 >= nbGroupe ? Math.max(1, Math.round(q)) : Math.round(q)) : Math.max(1, Math.round(q));
+    else q = arr2(q);
+    if (q > 0) sortie.push({ id: nouvelId(), code, qte: q, qte0: q });
+  }
+  return sortie;
+}
+
 /* les lignes d'un gabarit, remises à l'échelle des pilotes. `nouvelId` est
    fourni par l'appelant (identifiants stables, modele.js). `gabaritId` vaut
    MOYENNE : la moyenne des dossiers proches (un article absent d'un dossier
@@ -119,50 +146,33 @@ export function genererLignes(donnees, gabaritId, pilotes, nouvelId, options) {
   const moy = gabaritId === MOYENNE;
   const groupe = moy ? gabaritsProches(donnees, pilotes) : tous.filter(x => x.id === gabaritId);
   if (!groupe.length) return [];
-  const cible = pilotesDe(pilotes), sortie = [];
-  const somme = new Map();
-  for (const g of groupe) {
-    const ref = pilotesDe(g);
-    for (const [code, qte] of g.lignes) {
-      const r = qteGabarit(donnees, g, code, qte, cible, ref);
-      if (!r) continue;
-      const prev = somme.get(code) || { a: r.a, d: r.d, q: 0, unitaire: false };
-      prev.q += r.q; prev.n = (prev.n || 0) + (r.q > 0 ? 1 : 0); prev.unitaire = prev.unitaire || qte >= 1; somme.set(code, prev);
-    }
-  }
-  for (const [code, x] of somme) {
-    let q = x.q / groupe.length;
-    // des pièces entières pour les articles comptés à l'unité (une porte, un regard) ;
-    // en moyenne, un article à l'unité présent dans moins de la moitié des dossiers n'est pas posé
-    if (x.a.u === 'U' && (x.d !== 'CONST' || moy) && x.unitaire) q = moy ? (x.n * 2 >= groupe.length ? Math.max(1, Math.round(q)) : Math.round(q)) : Math.max(1, Math.round(q));
-    else q = arr2(q);
-    if (q > 0) sortie.push({ id: nouvelId(), code, qte: q, qte0: q });
-  }
+  const cible = pilotesDe(pilotes);
+  const sortie = lignesDeSomme(accumuler(donnees, groupe, cible, null), moy ? groupe.length : 1, nouvelId);
   // les réponses aux questions, dans l'ordre du catalogue
   for (const qu of questionsDe(donnees)) {
     const ch = choixDe(qu, options);
     if (ch === qu.choix[0]) continue;
-    const retire = new Set(qu.retire || []);
+    const retire = new Set([...(qu.retire || []), ...(ch.retire || [])]);
     for (let i = sortie.length - 1; i >= 0; i--) if (retire.has(sortie[i].code)) sortie.splice(i, 1);
-    // variante de lot : le choix reprend les lots listés d'un AUTRE dossier de
-    // référence (ex. terrassement du dossier sur terrain en pente), remis à
-    // l'échelle comme le reste. Mesuré sur les dossiers de CP : choisir ainsi
+    // variante de lot : le choix reprend les lots listés d'UN ou de PLUSIEURS autres dossiers de
+    // référence (ex. menuiseries blanches : celles de Pasquier et Pelouin), remis à l'échelle comme
+    // le reste ; plusieurs dossiers = leur moyenne. Mesuré sur les dossiers de CP : choisir ainsi
     // la bonne variante lot par lot ramène l'écart moyen de ~7 % à ~5 %.
-    if (ch.depuis && Array.isArray(ch.lots) && ch.lots.length) {
-      const src = ((donnees && donnees.gabarits) || []).find(x => x.id === ch.depuis);
-      if (src) {
+    const sources = [].concat(ch.depuis || []);
+    if (sources.length && Array.isArray(ch.lots) && ch.lots.length) {
+      const src = ((donnees && donnees.gabarits) || []).filter(x => sources.includes(x.id));
+      if (src.length) {
         const lotsRem = new Set(ch.lots);
         for (let i = sortie.length - 1; i >= 0; i--) { const a = donnees.articles[sortie[i].code]; if (a && lotsRem.has(a.lot)) sortie.splice(i, 1); }
-        const ref2 = pilotesDe(src);
-        for (const [code, qte] of src.lignes) {
-          const a = donnees.articles[code];
-          if (!a || !lotsRem.has(a.lot) || sortie.some(l => l.code === code)) continue;
-          const d = a.d || 'CONST'; let q = qte;
-          if (d !== 'CONST') q = ref2[d] > 0 ? qte * cible[d] / ref2[d] : 0;
-          q = a.u === 'U' && d !== 'CONST' && qte >= 1 ? Math.max(1, Math.round(q)) : arr2(q);
-          if (q > 0) sortie.push({ id: nouvelId(), code, qte: q, qte0: q });
-        }
+        for (const l of lignesDeSomme(accumuler(donnees, src, cible, lotsRem), src.length, nouvelId)) if (!sortie.some(x => x.code === l.code) && !retire.has(l.code)) sortie.push(l);
       }
+    }
+    // un écart sur une ligne qui existe déjà (ex. +2 rangs de vide sanitaire = +0,2 m × 2 × le périmètre d'agglos) : [code, pilote, rapport]
+    for (const [code, drv, rapport] of ch.delta || []) {
+      const l = sortie.find(x => x.code === code), a = donnees.articles[code];
+      if (!l || !a) continue;
+      const dq = drv === 'CONST' || !cible[drv] ? +rapport : rapport * cible[drv];
+      l.qte = Math.max(0, arr2(l.qte + dq)); l.qte0 = l.qte;
     }
     for (const [code, drv, rapport] of ch.lignes || []) {
       const a = donnees.articles[code];
@@ -172,7 +182,7 @@ export function genererLignes(donnees, gabaritId, pilotes, nouvelId, options) {
       if (q > 0) sortie.push({ id: nouvelId(), code, qte: q, qte0: q });
     }
   }
-  return sortie;
+  return sortie.filter(l => l.qte > 0);
 }
 
 /* le prix d'une ligne : celui qu'on a tapé, sinon le prix du catalogue, avec
