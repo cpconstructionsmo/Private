@@ -243,6 +243,15 @@ let b;
    const m1=plat(await q.textContent('#montantBudget'));
    chk(m1!==m0,'répondre au questionnaire recalcule le montant avant tout « Générer » : '+m0+' → '+m1);
    chk(await q.inputValue('select[name="question-fond"]')==='radier','la réponse reste affichée après le recalcul');
+   // le montant lit budget.reponses (gardé avec la visite) : il suit donc bien la réponse, sans passer par l'état d'écran
+   await q.tap('[data-suggere="Toiture complexe"]');
+   await q.fill('input[name="supplement-ttc-0"]','3500');await q.press('input[name="supplement-ttc-0"]','Tab');await q.waitForTimeout(600);
+   const m2=plat(await q.textContent('#montantBudget'));
+   const num=t=>+(t.match(/[\d\s\u202f\u00a0]+(?= €)/)[0].replace(/[\s\u202f\u00a0]/g,''));
+   chk(num(m2)-num(m1)===3500,'un supplément « Toiture complexe » de 3 500 € s’ajoute au montant : '+m1+' → '+m2);
+   chk(await q.locator('#tableurNeuf').count()===1,'le tableur de chiffrage est proposé');
+   const [tel]=await Promise.all([q.waitForEvent('download'),q.click('#tableurNeuf')]);
+   chk(/\.xlsx$/.test(tel.suggestedFilename()),'le tableur se télécharge en .xlsx : '+tel.suggestedFilename());
    chk(q.erreurs.length===0,'aucune erreur de page (construction) : '+q.erreurs.join(' | '));
    await ctx.close();}
 

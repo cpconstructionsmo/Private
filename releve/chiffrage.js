@@ -251,3 +251,47 @@ export function rebaser(donnees, lignes, gabaritId, pilotes, nouvelId, options) 
 /* le catalogue lu dans la table est-il utilisable ? (ligne absente, vide ou
    d'une autre version : le bloc reste caché, rien ne casse) */
 export const catalogueValide = d => !!(d && d.v === 1 && d.articles && typeof d.articles === 'object' && Array.isArray(d.gabarits) && d.gabarits.length);
+
+/* ---------- construction neuve : l'état du chiffrage d'une visite, les suppléments, le rendu commercial ----------
+   Une seule fonction donne le chiffrage d'une visite (écran Budget, dossier client, tableur) : le chiffrage « Généré » s'il existe,
+   sinon celui du gabarit moyen avec les réponses au questionnaire (budget.reponses), jamais une valeur gardée ailleurs. Les
+   suppléments (budget.supplements : libellé et montant TTC saisis, ex. « toiture complexe ») s'ajoutent tels quels, hors écart. */
+export const sommeSupplements = sup => Math.round((sup || []).reduce((t, x) => t + (+x.ttc || 0), 0) * 100) / 100;
+
+export function etatNeuf(donnees, budget, pieces, surfaceDite) {
+  if (!catalogueValide(donnees)) return null;
+  const c = (budget && budget.chiffrage) || null;
+  const dePlan = pilotesDepuisPlan(pieces), dite = +surfaceDite > 0 ? +surfaceDite : 0;
+  const pilotes = c ? c.pilotes : dePlan || (dite > 0 ? { S: dite, Sg: 0, P: perimetreEstime(dite) } : null);
+  if (!pilotes || !(pilotes.S > 0)) return null;
+  const options = c ? (c.options || {}) : ((budget && budget.reponses) || {});
+  let n = 0; const id = () => 'e' + (++n);
+  const lignes = c ? c.lignes : genererLignes(donnees, MOYENNE, pilotes, id, options);
+  if (!lignes.length) return null;
+  const cfg = c ? { coef: c.coef, tva: c.tva, retro: c.retro } : {};
+  const R = chiffrer(donnees, lignes, cfg);
+  const supplements = ((budget && budget.supplements) || []).filter(x => x && String(x.libelle || '').trim() && +x.ttc);
+  const base = Math.round(R.venteTTC / 100) * 100, supTTC = sommeSupplements(supplements);
+  return { pilotes, options, reponses: reponsesLisibles(donnees, options), lignes, cfg, R, supplements, base, supTTC, ttc: base + Math.round(supTTC), retouche: !!c,
+    min: Math.round(R.venteTTC * (1 - ECART_HABITUEL) / 100) * 100 + Math.round(supTTC), max: Math.round(R.venteTTC * (1 + ECART_HABITUEL) / 100) * 100 + Math.round(supTTC) };
+}
+
+/* les réponses données au questionnaire (hors « comme la moyenne »), en clair */
+export function reponsesLisibles(donnees, options) {
+  return questionsDe(donnees).map(q => ({ q, ch: choixDe(q, options) })).filter(x => x.ch !== x.q.choix[0]).map(x => ({ question: x.q.nom, reponse: x.ch.nom }));
+}
+
+/* le rendu commercial : un montant par lot (TTC, marge comprise, arrondi à 10 €), jamais le prix des artisans ni la marge */
+export function rendu(donnees, etat) {
+  const k = (etat.R.coef || 1) * (1 + (etat.R.tva || 0) / 100);
+  return {
+    total: etat.ttc, min: etat.min, max: etat.max, ecart: ECART_HABITUEL,
+    lots: etat.R.lots.filter(l => l.total > 0).map(l => ({ lot: l.lot, nom: l.nom, ttc: Math.round(l.total * k / 10) * 10 })),
+    reponses: reponsesLisibles(donnees, etat.options),
+    supplements: etat.supplements.map(x => ({ libelle: String(x.libelle).trim(), ttc: Math.round(+x.ttc) })),
+    aChiffrer: etat.R.aChiffrer,
+  };
+}
+
+/* suppléments proposés d'un toucher : le libellé seul, le montant se saisit (aucun prix n'est inventé) */
+export const SUPPLEMENTS_SUGGERES = ['Toiture complexe', 'Terrain en pente', 'Pompe de relevage', 'Toit terrasse', 'Conduit de cheminée', 'Escalier béton', 'Porte de garage basculante', 'Menuiseries plaxées', 'Terrasse', 'Aménagement du chemin d’accès'];
