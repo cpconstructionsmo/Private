@@ -235,6 +235,14 @@ let b;
    const aff=plat(await q.textContent('#totalBudget'));
    chk(/environ [\d\s\u202f\u00a0]+ € TTC/.test(aff)&&await q.locator('#precisionBudget').count()===1,'construction neuve : un chiffre unique « environ … € TTC » : '+aff.slice(0,80));
    chk(/± 8 %/.test(await q.textContent('#precisionBudget')),'son écart habituel (± 8 %) est dit');
+   chk(await q.locator('#questionsNeuf select').count()===2,'construction neuve : le questionnaire est affiché d’emblée sous le montant (2 questions)');
+   chk(await q.locator('.tuile').count()===0&&await q.locator('text=Pièce par pièce').count()===0&&await q.locator('#chiffragePrecis #questionsChiffrage').count()===0,'construction neuve : ni tuiles de rénovation, ni « Pièce par pièce », pas de questionnaire en double');
+   const m0=plat(await q.textContent('#montantBudget'));
+   await q.selectOption('select[name="question-fond"]','radier');
+   await q.waitForTimeout(600);
+   const m1=plat(await q.textContent('#montantBudget'));
+   chk(m1!==m0,'répondre au questionnaire recalcule le montant avant tout « Générer » : '+m0+' → '+m1);
+   chk(await q.inputValue('select[name="question-fond"]')==='radier','la réponse reste affichée après le recalcul');
    chk(q.erreurs.length===0,'aucune erreur de page (construction) : '+q.erreurs.join(' | '));
    await ctx.close();}
 

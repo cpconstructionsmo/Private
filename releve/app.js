@@ -3886,12 +3886,14 @@ function etapeBudget(v) {
   const nouveau = o => ({ id: M.nouvelId(), ouvrageId: o.id, surface: null, niveau: 'standard' });
   const basculer = o => majBudget(b => { const i = b.ouvrages.findIndex(c => c.ouvrageId === o.id && !c.piece); if (i >= 0) b.ouvrages.splice(i, 1); else b.ouvrages.push(nouveau(o)); return b; });
   const couleur = { dans: 'ok', limite: 'att', hors: 'err' };
-  const precis = estimationPrecise(nature, budget, pieces, SP);
+  const precis = estimationPrecise(nature, budget, pieces, SP, v.id);
+  // construction neuve chiffrée d'après les dossiers : ni pièces à rénover ni tuiles de travaux, mais le questionnaire
+  const qNeuf = !!precis && nature === 'construction';
   const fmt = n => new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }).format(n);
   let montant;
   const vue = [
     h('h1', {}, 'Budget'),
-    h('p', { class: 'mut' }, 'Touchez les travaux : la fourchette se calcule tout de suite. Indicatif, non contractuel : le chiffrage précis se fait au bureau.'),
+    h('p', { class: 'mut' }, qNeuf ? 'Répondez aux questions : le montant se recalcule tout de suite. Indicatif, non contractuel : le chiffrage précis se fait au bureau.' : 'Touchez les travaux : la fourchette se calcule tout de suite. Indicatif, non contractuel : le chiffrage précis se fait au bureau.'),
     h('div', { class: 'carte totalBudget', id: 'totalBudget' },
       montant = h('div', { class: 'montant', id: 'montantBudget' }, precis ? 'environ ' + fmt(precis.ttc) + ' € TTC' : calc.vide ? 'Touchez les travaux' : B.formatPlage(calc.total)),
       precis ? h('div', { class: 'mut petit', id: 'precisionBudget' }, 'Chiffré d’après les dossiers de CP les plus proches · écart habituel ± ' + Math.round(precis.ecart * 100) + ' % (de ' + fmt(precis.min) + ' à ' + fmt(precis.max) + ' €)'
@@ -3902,22 +3904,23 @@ function etapeBudget(v) {
       env != null ? h('div', { class: 'message ' + (verdict ? couleur[verdict.niveau] : 'att'), style: 'margin:10px 0 0', id: 'verdictBudget' },
         'Enveloppe du client : ' + M.formatEuros(env) + (verdict ? ' · ' + verdict.texte : '')) : h('div', { class: 'mut petit', style: 'margin-top:6px' }, 'Enveloppe du client non renseignée (étape Projet).'),
       calc.manques ? h('div', { class: 'manque', style: 'margin-top:10px' }, calc.manques + ' poste' + (calc.manques > 1 ? 's' : '') + ' sans prix : voir « Approfondir ».') : null),
-    calc.vide && sugg.length ? h('button', { class: 'gros', id: 'estimerSuggeres', style: 'margin-bottom:12px',
+    qNeuf ? blocQuestionsNeuf(v, budget, pieces, SP, majBudget) : null,
+    !qNeuf && calc.vide && sugg.length ? h('button', { class: 'gros', id: 'estimerSuggeres', style: 'margin-bottom:12px',
       onclick: () => majBudget(b => { sugg.forEach(o => b.ouvrages.push(nouveau(o))); return b; }) },
       '✨ Estimer les travaux choisis (' + sugg.length + ')') : null,
-    blocParPiece(budget, T, pieces, calc, majBudget),
-    calc.ouvrages.filter(r => !(budget.ouvrages || []).some(c => c.id === r.id && c.piece)).map(r => carteOuvrage(r, majBudget)),
-    h('div', { class: 'champ' }, calc.ouvrages.length ? 'AJOUTER DES TRAVAUX' : 'LES TRAVAUX'),
-    h('div', { class: 'tuiles' }, B.ouvragesDe(T, nature).map(o => h('button', { class: 'tuile' + (pris.has(o.id) ? ' on' : '') + (proposes.has(o.id) ? ' propose' : ''), type: 'button',
+    qNeuf ? null : blocParPiece(budget, T, pieces, calc, majBudget),
+    qNeuf ? null : calc.ouvrages.filter(r => !(budget.ouvrages || []).some(c => c.id === r.id && c.piece)).map(r => carteOuvrage(r, majBudget)),
+    qNeuf ? null : h('div', { class: 'champ' }, calc.ouvrages.length ? 'AJOUTER DES TRAVAUX' : 'LES TRAVAUX'),
+    qNeuf ? null : h('div', { class: 'tuiles' }, B.ouvragesDe(T, nature).map(o => h('button', { class: 'tuile' + (pris.has(o.id) ? ' on' : '') + (proposes.has(o.id) ? ' propose' : ''), type: 'button',
       'data-ouvrage': o.id, 'aria-pressed': String(pris.has(o.id)), onclick: () => basculer(o) },
       h('span', { class: 'ico' }, o.icone), h('span', {}, o.nom)))),
-    blocPistes(budget, env, T, pieces, F_, SP, majBudget),
+    qNeuf ? null : blocPistes(budget, env, T, pieces, F_, SP, majBudget),
     blocCalendrier(budget, (budget.ouvrages || []).map(c => c.ouvrageId), majBudgetChamp),
     blocMensualites(budget, calc.total, majBudgetChamp),
     blocMemo((budget.ouvrages || []).map(c => c.ouvrageId), M.valeur(v, 'projet.souhaits')),
     blocToiture(v, budget, pieces, nature, T, majBudget, majBudgetChamp),
-    blocApprofondir(v, budget, calc, pieces, F_, majBudget),
-    blocChiffragePrecis(v, budget, pieces, SP, majBudget),
+    qNeuf ? null : blocApprofondir(v, budget, calc, pieces, F_, majBudget),
+    blocChiffragePrecis(v, budget, pieces, SP, majBudget, qNeuf),
   ];
   if (!precis) compteur(montant, S.totalAvant, calc.total);
   S.totalAvant = null;
@@ -4195,14 +4198,15 @@ const euros2 = n => (Math.round(n * 100) / 100).toLocaleString('fr-FR', { minimu
    à la place de la fourchette au m². Sans catalogue, sans surface ou hors
    construction neuve (le catalogue ne décrit que des maisons entières), null :
    l'écran garde la fourchette. Reprend le chiffrage généré (et retouché) s'il existe. */
-function estimationPrecise(nature, budget, pieces, SP) {
+function estimationPrecise(nature, budget, pieces, SP, vid) {
   if (nature !== 'construction' || !CH.catalogueValide(PC.donnees)) return null;
   const D = PC.donnees, dePlan = CH.pilotesDepuisPlan(pieces), dite = SP && SP.construction ? +SP.construction || 0 : 0;
   const c = budget.chiffrage || null;
   const pil = c ? c.pilotes : dePlan || (dite > 0 ? { S: dite, Sg: 0, P: CH.perimetreEstime(dite) } : null);
   if (!pil || !(pil.S > 0)) return null;
   let n = 0; const id = () => 'e' + (++n);
-  const lignes = c ? c.lignes : CH.genererLignes(D, CH.MOYENNE, pil, id, {});
+  const br = S.chiffrageBr && S.chiffrageBr.v === vid ? S.chiffrageBr : null;
+  const lignes = c ? c.lignes : CH.genererLignes(D, CH.MOYENNE, pil, id, (br && br.options) || {});
   if (!lignes.length) return null;
   const r = CH.chiffrer(D, lignes, c ? { coef: c.coef, tva: c.tva, retro: c.retro } : {});
   const ttc = Math.round(r.venteTTC / 100) * 100;
@@ -4255,7 +4259,29 @@ function blocToiture(v, budget, pieces, nature, T, majBudget, majBudgetChamp) {
   }
   return det;
 }
-function blocChiffragePrecis(v, budget, pieces, SP, majBudget) {
+/* Construction neuve : le questionnaire simple, directement sous le montant. Chaque réponse recalcule l'estimation (les
+   articles et les quantités suivent, voir chiffrage.js) ; avant « Générer », les réponses restent rattachées à CETTE visite. */
+function blocQuestionsNeuf(v, budget, pieces, SP, majBudget) {
+  const D = PC.donnees, c = budget.chiffrage || null, questions = CH.questionsDe(D);
+  if (!questions.length) return null;
+  const br = S.chiffrageBr && S.chiffrageBr.v === v.id ? S.chiffrageBr : null;
+  const opts = c ? (c.options || {}) : ((br && br.options) || {});
+  const nid = () => M.nouvelId();
+  const carte = h('div', { class: 'carte', id: 'questionsNeuf' }, h('div', { class: 'champ' }, 'VOTRE PROJET EN QUELQUES QUESTIONS'),
+    h('p', { class: 'mut petit' }, 'Répondez : le montant ci-dessus se recalcule. Sans réponse, c’est la moyenne de vos dossiers les plus proches.'));
+  for (const q of questions) {
+    const ch = CH.choixDe(q, opts);
+    carte.appendChild(h('label', { class: 'champ', style: 'margin-top:10px' }, q.nom.toUpperCase(),
+      h('select', { class: 'in', name: 'question-' + q.id, onchange: e => { const val = e.target.value;
+        if (c) majBudget(b => { b.chiffrage.options = { ...(b.chiffrage.options || {}), [q.id]: val };
+          b.chiffrage.lignes = CH.rebaser(D, b.chiffrage.lignes, b.chiffrage.gabarit, b.chiffrage.pilotes, nid, b.chiffrage.options); return b; });
+        else { S.chiffrageBr = { ...(br || {}), v: v.id, options: { ...opts, [q.id]: val } }; redessiner(); } } },
+        q.choix.map(o => h('option', { value: o.id, selected: o.id === ch.id }, o.nom)))));
+    if (q.aide) carte.appendChild(h('div', { class: 'mut petit' }, q.aide));
+  }
+  return carte;
+}
+function blocChiffragePrecis(v, budget, pieces, SP, majBudget, sansQuestions) {
   if (!CH.catalogueValide(PC.donnees)) return null;
   const D = PC.donnees, c = budget.chiffrage || null;
   const dePlan = CH.pilotesDepuisPlan(pieces);
@@ -4295,7 +4321,7 @@ function blocChiffragePrecis(v, budget, pieces, SP, majBudget) {
   // les questions d'affinage : vide sanitaire, chauffage, couverture…
   const questions = CH.questionsDe(D);
   const opts = c ? (c.options || {}) : ((br && br.options) || {});
-  if (questions.length) {
+  if (questions.length && !sansQuestions) {
     const nRep = CH.nbReponses(D, opts);
     const bq = h('details', { class: 'questionsChiffrage', id: 'questionsChiffrage', open: S.chiffrageQuestions != null ? S.chiffrageQuestions : !c, ontoggle: e => { S.chiffrageQuestions = e.target.open; } },
       h('summary', {}, 'Précisions sur le projet' + (nRep ? ' · ' + nRep + ' réponse' + (nRep > 1 ? 's' : '') + ' modifiée' + (nRep > 1 ? 's' : '') : '')));
