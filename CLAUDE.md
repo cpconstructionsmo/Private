@@ -647,8 +647,16 @@ npm run test:navigateur   # + vérifications dans Chromium (*_navigateur.js)
 - **Relevé seulement** : `npm run test:releve` (les `t_releve_*.js` et `releve_*_navigateur.js`, environ 8 minutes). En CI, une
   pull request qui ne touche que `releve/`, `tests/releve*.js`, `tests/t_releve*.js` ou `CLAUDE.md` ne rejoue que ceux-là
   (`.github/workflows/tests.yml`, étape « Que touche cette pull request ? ») ; tout autre fichier modifié (`index.html`,
-  `designer/`, le workflow, `tests/lancer.js`…) rejoue tout (environ 30 minutes). Aucun test hors relevé ne lit `releve/` :
+  `designer/`, le workflow, `tests/lancer.js`…) rejoue tout (en 4 groupes parallèles, voir plus bas). Aucun test hors relevé ne lit `releve/` :
   si cela change, retirer cette règle.
+- **En CI, 4 groupes en même temps** (`.github/workflows/tests.yml`,
+  travail `crm` en matrice, `lancer.js --groupe=k/4`) : chaque sorte de test
+  (unitaires, parcours du relevé, autres parcours Chromium) est distribuée à
+  tour de rôle, les groupes réunis redonnent la liste entière
+  (`t_lancer_groupes.js`) ; une dizaine de minutes au lieu d'une demi-heure.
+  La vérification « CRM (tests unitaires et Chromium) » reste, en bilan des
+  4 groupes (`crm-bilan`). `lancer.js` donne la durée de chaque fichier,
+  pour rééquilibrer si un groupe traîne.
 - `harness.js` charge le script de `index.html` dans Node et sert les vrais
   fichiers `assets/`.
 - Les tests `*_navigateur.js` ouvrent l'application dans Chromium avec un

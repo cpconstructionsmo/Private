@@ -39,9 +39,16 @@ jobs:
           sudo mkdir -p /opt/pw-browsers && sudo ln -sf "$CHROME" /opt/pw-browsers/chromium
       - run: npm run test:navigateur          # compile, puis dessine une maison dans Chromium
 
+  # Les tests du CRM tournent en 4 groupes, en même temps, chacun sur sa machine (tests/lancer.js --groupe=k/4) : une demi-heure
+  # de tests passe à une dizaine de minutes. Chaque groupe va au bout même si un autre échoue (fail-fast: false), pour voir
+  # tous les échecs d'un coup. Le bilan « CRM (tests unitaires et Chromium) », plus bas, garde le nom de la vérification d'avant.
   crm:
-    name: CRM (tests unitaires et Chromium)
+    name: CRM (groupe ${{ matrix.groupe }}/4)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        groupe: [1, 2, 3, 4]
     defaults:
       run:
         working-directory: tests
@@ -84,10 +91,22 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y -q poppler-utils
       - name: Tests du relevé seulement
         if: steps.portee.outputs.releve_seul == 'true'
-        run: npm run test:releve
+        run: npm run test:releve -- --groupe=${{ matrix.groupe }}/4
       - name: Tous les tests
         if: steps.portee.outputs.releve_seul != 'true'
-        run: npm run test:navigateur
+        run: npm run test:navigateur -- --groupe=${{ matrix.groupe }}/4
+
+  # Une seule vérification pour les 4 groupes, sous le nom qu'elle a toujours porté : verte seulement si les 4 le sont.
+  crm-bilan:
+    name: CRM (tests unitaires et Chromium)
+    runs-on: ubuntu-latest
+    needs: crm
+    if: always()
+    steps:
+      - name: Les 4 groupes
+        run: |
+          echo "Groupes du CRM : ${{ needs.crm.result }}"
+          test "${{ needs.crm.result }}" = "success"
 
   atelier:
     name: Atelier de conception (Python)
