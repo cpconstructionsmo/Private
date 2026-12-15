@@ -283,7 +283,7 @@ const GOOGLE_CLIENT_ID='587680123573-hcqogjqntf39rflu3bmme0oqvj91scmi.apps.googl
 /* Affiché dans l'onglet Données. À monter à chaque changement visible, pour
    qu'on puisse dire « vous devez voir tel numéro » au lieu de deviner si la
    page servie est à jour ou sortie du cache du navigateur. */
-const VERSION='2026-12-12 · Marchés : envoyer les marchés signés aux artisans en une fois, avec les plans d’exécution';
+const VERSION='2026-12-15 · Prospects : un deuxième chiffrage pour le même client';
 /* les corps d'état s'écrivent en majuscules partout — sur les marchés comme
    sur les documents imprimés — à la façon des bordereaux fournisseurs
    (« 033 FACADES », « 058 GOUTTIERES ALU »…) : .toUpperCase() plutôt que de
@@ -641,6 +641,36 @@ const prospectLibelle=p=>prospectArchive(p)&&p.archive.motif==='concurrence'
 const prospectArchiver=(p,oui,quand)=>oui
   ?{statut:'perdu',archive:{motif:'concurrence',le:quand,concurrent:'',statutAvant:p.statut==='perdu'?'attente':p.statut}}
   :{statut:(p.archive&&p.archive.statutAvant)||'attente',archive:null};
+/* Un deuxième chiffrage pour le même client (une autre version de la maison,
+   d'autres options, un autre projet) : une nouvelle fiche naît de celle-ci,
+   sans toucher au chiffrage déjà remis. Elle reprend le client, la
+   découverte, la demande, le terrain, les pièces déposées et les visites (le
+   plan sert encore aux quantités du quantitatif) ; le chiffrage s'y recopie
+   (postes, options, marge, TVA, rétrocessions) ou repart de zéro. Ce qui
+   appartient à la première fiche reste sur elle : statut, réponse, dates de
+   remise, d'envoi, de validation et des documents sortis, PDF remis, notes
+   et rappels, archive, chantier, montants saisis pour son contrat. Les
+   fiches d'un même client se retrouvent par chiffrageRacine (l'id de la
+   première, qui, elle, n'est jamais réécrite). */
+const CHIFFRAGE_NON_REPRIS=['id','statut','reponse','chiffrages','archive','chantierId','notesDossier',
+  'contratTravauxTTC','contratTravauxHT','contratDoCout','chiffrageInterneLien','chiffrageInterneNom','chiffrageDe'];
+const chiffrageRacine=p=>(p&&(p.chiffrageRacine||p.id))||'';
+const chiffragesDuClient=(data,p)=>((data&&data.prospects)||[]).filter(x=>chiffrageRacine(x)===chiffrageRacine(p));
+const nomSansNumeroChiffrage=nom=>String(nom||'').replace(/\s+—\s+chiffrage\s+\d+\s*$/i,'').trim();
+function nomNouveauChiffrage(data,p){
+  const F=chiffragesDuClient(data,p), racine=F.find(x=>x.id===chiffrageRacine(p))||p;
+  return (nomSansNumeroChiffrage(racine.nom)||'Prospect')+' — chiffrage '+(Math.max(F.length,1)+1);
+}
+function nouveauChiffrageClient(p,{nom,repartir,le}){
+  const q=JSON.parse(JSON.stringify(p||{}));
+  /* les dates d'action (remis, validé, envoyé, sorti le…) sont celles de la première fiche */
+  Object.keys(q).forEach(k=>{if(/Le$/.test(k)&&k!=='demandeLe')delete q[k]});
+  CHIFFRAGE_NON_REPRIS.forEach(k=>{delete q[k]});
+  if(!repartir)Object.assign(q,{postes:[],optionsChiffrage:[],coutHT:'',margeMontant:'',retroMontant:'',dossierDetailPostes:false});
+  return {...q,id:uid(),nom:String(nom||'').trim()||nomSansNumeroChiffrage(p&&p.nom)||'Prospect',
+    statut:'demande',demandeLe:le,remisLe:'',reponse:'',chiffrages:[],notesDossier:[],
+    chiffrageRacine:chiffrageRacine(p),chiffrageDe:{id:p.id,nom:p.nom||'',le,repris:!!repartir}};
+}
 const TERRAINS=['Lotissement viabilisé','Terrain diffus viabilisé','Terrain diffus non viabilisé','Terrain en pente','Division parcellaire','Terrain avec démolition préalable'];
 const PRESTATIONS=['Clé en main','Hors d’eau hors d’air','Gros œuvre seul','Second œuvre seul','Extension','Surélévation','Rénovation lourde'];
 const CHAUFFAGES=['Pompe à chaleur air/eau','Pompe à chaleur air/air','Trineo — T One','Plancher chauffant hydraulique','Poêle à granulés','Poêle à bois','Chaudière gaz condensation','Radiateurs électriques','Solaire thermique en appoint'];
@@ -28613,7 +28643,7 @@ function Prospects({data,save,cible}){
      s'ouvrir par-dessus, qu'on parte de la liste ou de la fiche. */
   const ouvert=ouv?P.find(x=>x.id===ouv):null;
   if(!f&&ouvert)return <FicheProspect p={ouvert} data={data} save={save} maj={v=>maj(ouvert.id,v)}
-    back={()=>setOuv('')}
+    back={()=>setOuv('')} ouvrir={id=>setOuv(id)}
     onModifier={n=>{setCaseModif(n);setF(avecTaxesAuto({...neuf(),...ouvert},data))}}
     onTransformer={()=>transformer(ouvert)}/>;
   return <div>
@@ -29042,7 +29072,55 @@ function NotesDossier({notes,onChange}){
    pour l'instant celui de l'ancien détail déplié — sa réorganisation en
    plusieurs cases (fiche client, demande de chiffrage, votre chiffrage)
    vient dans un lot séparé. */
-function FicheProspect({p,data,save,maj,back,onModifier,onTransformer}){
+/* sous le nom de la fiche : les chiffrages de ce client, et de quoi en
+   faire un autre (nouveauChiffrageClient) — aperçu d'abord, rien avant le clic */
+function ChiffragesClient({p,data,save,ouvrir}){
+  const [form,setForm]=useState(null);
+  const F=chiffragesDuClient(data,p);
+  const autres=F.filter(x=>x.id!==p.id);
+  const qui=[p.client,p.client2].filter(x=>String(x||'').trim()).join(' et ')||'ce client';
+  const creer=()=>{
+    const q=nouveauChiffrageClient(p,{nom:form.nom,repartir:form.repartir,le:today()});
+    save({...data,prospects:[...(data.prospects||[]),q]});
+    setForm(null);ouvrir(q.id);
+  };
+  const ouvrirForm=()=>setForm({nom:nomNouveauChiffrage(data,p),repartir:true});
+  return <div style={{marginBottom:12}}>
+    {autres.length>0&&<div className="card" style={{padding:'10px 12px',marginBottom:8}}>
+      <div className="xs b" style={{color:NAVY,marginBottom:6}}>CHIFFRAGES DE CE CLIENT ({F.length})</div>
+      {F.map(x=>{const st=prospectLibelle(x), px=prospectPrixTTC(x,data.majorationsCorps);
+        return <div key={x.id} className="row xs" style={{gap:8,alignItems:'center',flexWrap:'wrap',padding:'4px 0',borderTop:'1px solid '+RULE}}>
+          <span className={x.id===p.id?'b':''} style={{flex:'1 1 200px',minWidth:0}}>{x.nom||'Sans nom'}</span>
+          <span className="pill" style={{background:st.c+'1A',color:st.c}}>{st.label}</span>
+          <span className="mut" style={{minWidth:90,textAlign:'right'}}>{px?eur(px)+' TTC':'non chiffré'}</span>
+          {x.id===p.id?<span className="mut" style={{minWidth:70,textAlign:'right'}}>fiche ouverte</span>
+            :<button className="xs" style={{color:TERRA,background:'none',border:'none',padding:0,minWidth:70,textAlign:'right'}}
+              onClick={()=>ouvrir(x.id)}>Ouvrir ›</button>}
+        </div>})}
+    </div>}
+    {!form&&<button className="btn gh s" onClick={ouvrirForm}>＋ Nouveau chiffrage pour ce client</button>}
+    {form&&<div className="card" style={{borderLeft:'3px solid '+TERRA,padding:'10px 12px'}}>
+      <div className="xs b" style={{color:NAVY,marginBottom:6}}>NOUVEAU CHIFFRAGE POUR {qui.toUpperCase()}</div>
+      <Fld label="NOM DE LA NOUVELLE FICHE"><input className="in" aria-label="Nom de la nouvelle fiche" value={form.nom}
+        onChange={e=>{const nom=e.target.value;setForm(f=>({...f,nom}))}}/></Fld>
+      {[[true,'Repartir de ce chiffrage','postes, options, marge, TVA'+(voitRetro(data)?' et rétrocessions':'')+' recopiés, à modifier sans toucher à celui-ci'],
+        [false,'Chiffrage vierge','client, découverte et terrain repris ; les postes à saisir']].map(([v,l,d])=>
+        <label key={l} className="row xs" style={{gap:8,alignItems:'flex-start',lineHeight:1.5,marginBottom:4,cursor:'pointer'}}>
+          <input type="radio" name={'chiffrage2-'+p.id} checked={form.repartir===v} onChange={()=>setForm(f=>({...f,repartir:v}))}/>
+          <span><b>{l}</b> — {d}</span></label>)}
+      <div className="xs mut" style={{marginTop:6,lineHeight:1.6}}>
+        Repris : le client{p.client2?' et le 2e acheteur':''}, la découverte, la demande et le terrain, les pièces déposées, les visites et leur plan.
+        <br/>Non repris : le statut (la nouvelle fiche part en « Chiffrage demandé »), la réponse, le PDF remis, les dates de remise,
+        d’envoi et de validation, les notes et rappels, le programme technique. Cette fiche-ci ne change pas.</div>
+      <div className="row" style={{gap:8,marginTop:10,flexWrap:'wrap'}}>
+        <button className="btn acc s" disabled={!String(form.nom||'').trim()} onClick={creer}>Créer le chiffrage</button>
+        <button className="btn gh s" onClick={()=>setForm(null)}>Annuler</button>
+      </div>
+    </div>}
+  </div>;
+}
+
+function FicheProspect({p,data,save,maj,back,onModifier,onTransformer,ouvrir}){
   const st=prospectLibelle(p), prix=prospectPrixTTC(p,data.majorationsCorps), r=ratioM2(prix,p);
   /* le programme technique s'ouvre en plein écran, à la place de la fiche */
   const [ptr,setPtr]=useState(()=>positionReprise().view==='prospects'&&!positionReprise().open
@@ -29063,6 +29141,9 @@ function FicheProspect({p,data,save,maj,back,onModifier,onTransformer}){
       {[p.client,p.commune].filter(Boolean).join(' — ')}
       {prix?' · '+eur(prix)+' TTC'+(r?' · '+eurM2(r):''):''}
     </div>
+    {p.chiffrageDe&&<div className="xs mut" style={{marginTop:-6,marginBottom:10,lineHeight:1.5}}>
+      Nouveau chiffrage créé le {fd(p.chiffrageDe.le)} depuis « {p.chiffrageDe.nom} »{p.chiffrageDe.repris?' (chiffrage recopié)':' (chiffrage vierge)'}.</div>}
+    {save&&ouvrir&&<ChiffragesClient p={p} data={data} save={save} ouvrir={ouvrir}/>}
     <NotesDossier notes={p.notesDossier} onChange={L=>maj({notesDossier:L})}/>
     <VisitesProspect p={p}/>
     <DetailProspect p={p} maj={maj} data={data} onModifier={onModifier} onPtr={save?()=>setPtr(true):null}/>
