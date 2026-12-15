@@ -287,6 +287,21 @@ qu'on ait à les redire.
   `STATUTS_ANCIENS`) restent lisibles et proposés dans la liste du lot qui
   les porte, jamais réécrits ; `marcheSigne` compte toujours « En cours » et
   « Réceptionné » comme signés. Tests : `t_statuts_marche.js`.
+- **Deuxième chiffrage pour le même client** (fiche prospect, sous le nom :
+  « ＋ Nouveau chiffrage pour ce client », `ChiffragesClient`) : aperçu
+  d'abord (nom proposé `nomNouveauChiffrage` : « … — chiffrage 2 »,
+  modifiable), puis une nouvelle fiche prospect (`nouveauChiffrageClient`)
+  qui reprend le client et le 2e acheteur, la découverte, la demande, le
+  terrain, les pièces, les produits et les visites (leur plan sert encore
+  aux quantités) ; le chiffrage s'y recopie (« Repartir de ce chiffrage » :
+  postes, options, marge, TVA, rétrocessions) ou repart de zéro
+  (« Chiffrage vierge »). Non repris (`CHIFFRAGE_NON_REPRIS`, dates en
+  `…Le`) : statut (« Chiffrage demandé »), réponse, PDF remis, dates de
+  remise, validation, envoi et documents sortis, notes et rappels, archive,
+  chantier, montants saisis du contrat ; le programme technique reste sur la
+  première fiche, qui n'est jamais réécrite. Les chiffrages d'un client se
+  listent sur chacune (`chiffrageRacine`, `chiffragesDuClient` ; trace
+  `chiffrageDe`). Tests : `t_prospect_chiffrage2.js`.
 - **Chiffrage vendu repris en lots** (Marchés › « Reprendre le chiffrage en
   lots de marché », `ChiffrageVersLots`) : chaque poste du prospect du
   chantier (`ch.prospectId`, sinon prospect choisi) devient un lot ordinaire,
