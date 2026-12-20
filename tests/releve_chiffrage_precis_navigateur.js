@@ -77,6 +77,12 @@ let b;
    chk(L.donnees.coef===1.15&&L.donnees.tva===10,'import : le coef de vente et la TVA déjà posés sont conservés');
    chk(/Catalogue de chiffrage installé/.test(await p.textContent('body')),'import : message de confirmation');
    chk(p.erreurs.length===0,'import : aucune erreur de page : '+p.erreurs.join(' | '));
+   /* export : le catalogue installé ressort en fichier, identique */
+   await p.evaluate(()=>{document.getElementById('reglagesPatron').open=true});
+   const [dl]=await Promise.all([p.waitForEvent('download'),p.tap('#exporterCatalogue')]);
+   const fich=await dl.path(),X=JSON.parse(fs.readFileSync(fich,'utf8'));
+   chk(/^catalogue-chiffrage-\d{4}-\d{2}-\d{2}\.json$/.test(dl.suggestedFilename())&&X.articles.length===CATALOGUE.articles.length&&X.gabarits.length===CATALOGUE.gabarits.length,'export : le catalogue se télécharge en fichier .json complet ('+dl.suggestedFilename()+')');
+   chk(/Catalogue exporté/.test(await p.textContent('body'))&&p.erreurs.length===0,'export : message de confirmation, aucune erreur');
    await ctx.close();}
 
   /* 1. sans catalogue installé : rien ne change */
