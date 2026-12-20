@@ -316,7 +316,8 @@ function ecranAccueil() {
         h('button', { class: 'lienRetour', id: 'reglerFourchettes', onclick: () => { S.retour = 'accueil'; S.ecran = 'fourchettes'; S.brouillonF = null; S.message = null; dessiner(); } }, '⚙ Postes détaillés'), ' · ',
         h('input', { type: 'file', id: 'fichierCatalogue', accept: '.json,application/json', style: 'display:none',
           onchange: async e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) importerCatalogue(await f.text()); } }),
-        h('button', { class: 'lienRetour', id: 'importerCatalogue', onclick: () => document.getElementById('fichierCatalogue').click() }, '📥 Importer le catalogue de chiffrage'))),
+        h('button', { class: 'lienRetour', id: 'importerCatalogue', onclick: () => document.getElementById('fichierCatalogue').click() }, '📥 Importer le catalogue de chiffrage'), ' · ',
+        h('button', { class: 'lienRetour', id: 'exporterCatalogue', onclick: exporterCatalogue }, '📤 Exporter le catalogue de chiffrage'))),
     h('div', { class: 'barreBas' }, h('div', { class: 'in' },
       h('button', { class: 'gros sec', id: 'lancerDemo', onclick: () => { S.ecran = 'demo'; S.demoEtape = 0; S.message = null; dessiner(); window.scrollTo(0, 0); } }, '▶ Démo'),
       h('button', { class: 'gros sec', id: 'visiteExpress', onclick: nouvelleVisiteExpress }, '⚡ Visite express'),
@@ -4164,6 +4165,20 @@ async function chargerChiffrage() {
       try { localStorage.setItem(CLE_CHIFFRAGE, JSON.stringify(data.donnees)); } catch (e) { /* stockage plein */ }
     }
   } catch (e) { PC.etat = 'local'; }
+}
+
+/* Exporter le catalogue de chiffrage en fichier (même réglage) : la copie de ce que l'application utilise, pour la sauvegarder ou
+   la faire étudier hors de l'application. Contient les prix de CP : le fichier reste privé (jamais dans le dépôt, jamais au client).
+   Lu sur le serveur quand il répond, sinon la copie de l'appareil. Un vrai lien `<a download>` (Safari refuse un clic simulé en fin de calcul). */
+async function exporterCatalogue() {
+  let d = PC.donnees;
+  try { const r = await supa.from('releve_reglages').select('donnees').eq('id', 'chiffrage').maybeSingle(); if (r.data && r.data.donnees) d = r.data.donnees; } catch (e) { /* hors ligne : copie de l'appareil */ }
+  if (!CH.catalogueValide(d)) { S.message = { type: 'err', texte: 'Aucun catalogue de chiffrage à exporter sur cet appareil.' }; return dessiner(); }
+  const url = URL.createObjectURL(new Blob([JSON.stringify(d, null, 1)], { type: 'application/json' }));
+  const lien = h('a', { href: url, download: 'catalogue-chiffrage-' + new Date().toISOString().slice(0, 10) + '.json' }); document.body.appendChild(lien); lien.click(); lien.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+  S.message = { type: 'ok', texte: 'Catalogue exporté : ' + d.articles.length + ' articles, ' + d.gabarits.length + ' dossiers de référence. Fichier privé : il contient vos prix.' };
+  dessiner();
 }
 
 /* Importer le catalogue de chiffrage depuis un fichier (réglages ▸ « Catalogue de chiffrage »), sans passer par la console Supabase :
