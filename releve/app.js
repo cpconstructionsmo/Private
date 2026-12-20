@@ -3851,6 +3851,8 @@ function jaugeEnveloppe(total, env) {
 }
 
 /* les pièces dont le budget part : celles du plan coté (scan, plan créé) ; à défaut, celles du dessin (photo du plan, dessin rapide), avec leur surface */
+/* le relevé complet du plan (pièces en polygones, ouvertures) : il donne au chiffrage les grandeurs mesurées (metrage.js) */
+const releveDuPlan = v => { const p = M.valeur(v, 'plan'); return p && p.releve ? p.releve : null; };
 function piecesBudget(v) {
   const plan = B.piecesDuPlan(M.valeur(v, 'plan'));
   if (plan.length) return plan;
@@ -3868,7 +3870,7 @@ function etapeBudget(v) {
     const c = B.calculerEstimation(b, tableOuv(), pieces, fourchettes(), SP);
     b.estimation = { min: c.total.min, max: c.total.max, complet: !c.vide && !c.manques, le: new Date().toISOString() };
     // construction neuve chiffrée d'après les dossiers : c'est cette fourchette qui part avec la visite
-    { const p = estimationPrecise(nature, b, pieces, SP); if (p) b.estimation = { min: p.min, max: p.max, complet: !p.aChiffrer, le: new Date().toISOString() }; }
+    { const p = estimationPrecise(nature, b, pieces, SP, v.id, releveDuPlan(v)); if (p) b.estimation = { min: p.min, max: p.max, complet: !p.aChiffrer, le: new Date().toISOString() }; }
     S.totalAvant = calc.total;
     await poser('budget', b); vibrer(); redessiner();
   };
@@ -3889,7 +3891,7 @@ function etapeBudget(v) {
   const nouveau = o => ({ id: M.nouvelId(), ouvrageId: o.id, surface: null, niveau: 'standard' });
   const basculer = o => majBudget(b => { const i = b.ouvrages.findIndex(c => c.ouvrageId === o.id && !c.piece); if (i >= 0) b.ouvrages.splice(i, 1); else b.ouvrages.push(nouveau(o)); return b; });
   const couleur = { dans: 'ok', limite: 'att', hors: 'err' };
-  const precis = estimationPrecise(nature, budget, pieces, SP, v.id);
+  const precis = estimationPrecise(nature, budget, pieces, SP, v.id, releveDuPlan(v));
   // construction neuve chiffrée d'après les dossiers : ni pièces à rénover ni tuiles de travaux, mais le questionnaire
   const qNeuf = !!precis && nature === 'construction';
   const fmt = n => new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }).format(n);
@@ -4204,12 +4206,12 @@ const euros2 = n => (Math.round(n * 100) / 100).toLocaleString('fr-FR', { minimu
 /* le chiffrage commercial d'une construction neuve (un montant par lot, les réponses, les suppléments), pour le dossier du client */
 function renduNeuf(v) {
   if (M.natureDe(v) !== 'construction' || !CH.catalogueValide(PC.donnees)) return null;
-  const SP = M.surfacesProjet(v), e = CH.etatNeuf(PC.donnees, M.valeur(v, 'budget') || {}, piecesBudget(v), SP && SP.construction ? +SP.construction || 0 : 0);
+  const SP = M.surfacesProjet(v), e = CH.etatNeuf(PC.donnees, M.valeur(v, 'budget') || {}, piecesBudget(v), SP && SP.construction ? +SP.construction || 0 : 0, releveDuPlan(v));
   return e ? CH.rendu(PC.donnees, e) : null;
 }
-function estimationPrecise(nature, budget, pieces, SP, vid) {
+function estimationPrecise(nature, budget, pieces, SP, vid, releve) {
   if (nature !== 'construction' || !CH.catalogueValide(PC.donnees)) return null;
-  const e = CH.etatNeuf(PC.donnees, budget, pieces, SP && SP.construction ? +SP.construction || 0 : 0);
+  const e = CH.etatNeuf(PC.donnees, budget, pieces, SP && SP.construction ? +SP.construction || 0 : 0, releve);
   return e && e.ttc > 0 ? { ttc: e.ttc, ecart: CH.ECART_HABITUEL, min: e.min, max: e.max, retouche: e.retouche, aChiffrer: e.R.aChiffrer, supTTC: e.supTTC, etat: e } : null;
 }
 /* ---------- la toiture lue sur une photo extérieure (fonction imaginer, mode « toiture ») ----------
@@ -4306,7 +4308,7 @@ function blocQuestionsNeuf(v, budget, pieces, SP, majBudget) {
   // le tableur de chiffrage (interne : prix des artisans)
   carte.appendChild(h('div', { class: 'interne', style: 'margin-top:14px' },
     h('button', { class: 'gros sec', type: 'button', id: 'tableurNeuf', onclick: () => {
-      const e = CH.etatNeuf(D, budget, pieces, SP && SP.construction ? +SP.construction || 0 : 0); if (!e) return;
+      const e = CH.etatNeuf(D, budget, pieces, SP && SP.construction ? +SP.construction || 0 : 0, releveDuPlan(v)); if (!e) return;
       const octets = TB.tableurChiffrage(e, { client: M.intitule(v), adresse: [M.valeur(v, 'terrain.adresse'), M.valeur(v, 'terrain.ville')].filter(Boolean).join(' ') });
       const url = URL.createObjectURL(new Blob([octets], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
       const lien = h('a', { href: url, download: 'Chiffrage ' + (M.intitule(v) || 'projet').replace(/[^\p{L}\p{N} ._-]/gu, '') + '.xlsx' }); document.body.appendChild(lien); lien.click(); lien.remove();
@@ -4317,7 +4319,7 @@ function blocQuestionsNeuf(v, budget, pieces, SP, majBudget) {
 function blocChiffragePrecis(v, budget, pieces, SP, majBudget, sansQuestions) {
   if (!CH.catalogueValide(PC.donnees)) return null;
   const D = PC.donnees, c = budget.chiffrage || null;
-  const dePlan = CH.pilotesDepuisPlan(pieces);
+  const dePlan = CH.pilotesDepuisPlan(pieces, releveDuPlan(v));
   // sans plan, la surface dite à l'étape Projet (construction, agrandissement) sert de point de départ
   const dite = SP && (SP.construction || SP.agrandissement) ? { S: +(SP.construction || SP.agrandissement) || 0, Sg: 0 } : null;
   const depart = dePlan || (dite && dite.S > 0 ? { ...dite, P: CH.perimetreEstime(dite.S), source: 'projet' } : { S: 0, Sg: 0, P: 0, source: null });

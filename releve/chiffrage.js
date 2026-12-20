@@ -18,6 +18,8 @@
    (`CONST` : forfaits, équipements). C'est une estimation d'avant-projet,
    toujours corrigeable ligne à ligne ; jamais un métré. */
 
+import { grandeursDepuisReleve, pilotesMesures } from './metrage.js';
+
 /* les grandeurs du relevé qui pilotent les quantités */
 export const PILOTES = [
   ['S', 'Surface habitable (m²)'],
@@ -35,16 +37,33 @@ const EST_ANNEXE = /garage|carport|abri\b|remise|atelier|bûcher|bucher/i;
 export const RAPPORT_PERIMETRE = 0.667;
 export const perimetreEstime = S => Math.round((+S || 0) * RAPPORT_PERIMETRE * 10) / 10;
 
+/* grandeurs MESURÉES sur le plan (metrage.js), en plus de S, Sg et P : un article du catalogue peut les prendre pour pilote
+   (`d: 'Me'`…) une fois que les dossiers de référence portent la même grandeur, mesurée de la même façon. Tant que le
+   plan ou le dossier de référence ne la porte pas, l'article suit son pilote de repli : rien ne change pour le catalogue actuel. */
+export const PILOTES_MESURES = {
+  Pe: ['P', 'Périmètre extérieur mesuré (m)'],
+  Me: ['P', 'Murs extérieurs bruts mesurés (m²)'],
+  Cl: ['S', 'Cloisons (ml)'],
+  Nf: ['S', 'Fenêtres et portes-fenêtres (nombre)'],
+  Np: ['S', 'Portes intérieures (nombre)'],
+  Nw: ['CONST', 'Pièces d’eau (nombre)'],
+};
+
 const arr1 = x => Math.round(x * 10) / 10, arr2 = x => Math.round(x * 100) / 100;
 
 /* les pilotes lus dans les pièces du plan (budget.js, piecesDuPlan) ; null
    sans plan : on ne fabrique jamais de surface */
-export function pilotesDepuisPlan(pieces) {
+export function pilotesDepuisPlan(pieces, releve) {
   const L = (pieces || []).filter(p => p && p.sol > 0);
   if (!L.length) return null;
   let S = 0, Sg = 0;
   for (const p of L) { if (EST_ANNEXE.test(p.nom || '')) Sg += p.sol; else S += p.sol; }
-  return { S: arr2(S), Sg: arr2(Sg), P: perimetreEstime(S), source: 'plan' };
+  const res = { S: arr2(S), Sg: arr2(Sg), P: perimetreEstime(S), source: 'plan' };
+  /* le relevé complet (pièces en polygones, ouvertures) donne en plus les grandeurs mesurées ; sans lui ou s'il est illisible, rien de plus */
+  let m = null;
+  try { m = releve && Array.isArray(releve.pieces) ? pilotesMesures(grandeursDepuisReleve(releve)) : null; } catch (e) { m = null; }
+  if (m) for (const k of Object.keys(PILOTES_MESURES)) if (isFinite(m[k]) && m[k] > 0) res[k] = arr2(m[k]);
+  return res;
 }
 
 /* les questions d'affinage (vide sanitaire, chauffage, couverture…) : une
@@ -65,7 +84,11 @@ export const valeurSaisie = (q, ch, options) => {
 export const choixDe = (q, options) => q.choix.find(c => c.id === (options || {})[q.id]) || q.choix[0];
 export const nbReponses = (d, options) => questionsDe(d).filter(q => choixDe(q, options) !== q.choix[0]).length;
 
-const pilotesDe = p => { const S = +p.S || 0, Sg = +p.Sg || 0; return { S, Sg, P: +p.P || perimetreEstime(S), T: S + Sg, CONST: 1 }; };
+const pilotesDe = p => {
+  const S = +p.S || 0, Sg = +p.Sg || 0, r = { S, Sg, P: +p.P || perimetreEstime(S), T: S + Sg, CONST: 1 };
+  for (const k of Object.keys(PILOTES_MESURES)) if (+p[k] > 0) r[k] = +p[k];
+  return r;
+};
 
 /* le gabarit le plus proche en surface totale ; un gabarit avec garage ne
    sert pas un projet sans garage, et inversement (les lignes de garage ne
@@ -111,10 +134,13 @@ export function gabaritsProches(donnees, pilotes, k = NB_MOYENNE) {
 function qteGabarit(donnees, g, code, qte, cible, ref) {
   const a = donnees.articles[code];
   if (!a) return null;                                  // article retiré du catalogue depuis
-  const d = a.d || 'CONST';
+  let d = a.d || 'CONST';
+  /* pilote mesuré : seulement si le plan ET le dossier de référence le portent, sinon le pilote de repli (comportement d'avant) */
+  const mesure = PILOTES_MESURES[d];
+  const pilote = mesure && ref[d] > 0 && cible[d] > 0 ? d : mesure ? mesure[0] : d;
   let q = qte;
-  if (d !== 'CONST') q = ref[d] > 0 ? qte * cible[d] / ref[d] : 0;   // gabarit sans garage : pas de ligne de garage
-  return { a, d, q };
+  if (pilote !== 'CONST') q = ref[pilote] > 0 ? qte * cible[pilote] / ref[pilote] : 0;   // gabarit sans garage : pas de ligne de garage
+  return { a, d: pilote === 'CONST' ? 'CONST' : d, q };
 }
 
 /* somme des quantités d'un groupe de dossiers, remises à l'échelle des pilotes ; `lots` limite aux lots listés (variante de lot) */
@@ -176,7 +202,7 @@ export function genererLignes(donnees, gabaritId, pilotes, nouvelId, options) {
     }
     // un écart sur une ligne qui existe déjà (ex. +2 rangs de vide sanitaire = +0,2 m × 2 × le périmètre d'agglos) : [code, pilote, rapport]
     const N = valeurSaisie(qu, ch, options) || 0;
-    const qte = (drv, r) => drv === 'CONST' ? +r : drv === 'N' ? r * N : cible[drv] ? r * cible[drv] : +r;
+    const qte = (drv, r) => { if (PILOTES_MESURES[drv] && !cible[drv]) drv = PILOTES_MESURES[drv][0]; return drv === 'CONST' ? +r : drv === 'N' ? r * N : cible[drv] ? r * cible[drv] : +r; };
     for (const [code, drv, rapport] of ch.delta || []) {
       const l = sortie.find(x => x.code === code), a = donnees.articles[code];
       if (!l || !a) continue;
@@ -281,10 +307,10 @@ export const catalogueValide = d => !!(d && d.v === 1 && d.articles && typeof d.
    suppléments (budget.supplements : libellé et montant TTC saisis, ex. « toiture complexe ») s'ajoutent tels quels, hors écart. */
 export const sommeSupplements = sup => Math.round((sup || []).reduce((t, x) => t + (+x.ttc || 0), 0) * 100) / 100;
 
-export function etatNeuf(donnees, budget, pieces, surfaceDite) {
+export function etatNeuf(donnees, budget, pieces, surfaceDite, releve) {
   if (!catalogueValide(donnees)) return null;
   const c = (budget && budget.chiffrage) || null;
-  const dePlan = pilotesDepuisPlan(pieces), dite = +surfaceDite > 0 ? +surfaceDite : 0;
+  const dePlan = pilotesDepuisPlan(pieces, releve), dite = +surfaceDite > 0 ? +surfaceDite : 0;
   const pilotes = c ? c.pilotes : dePlan || (dite > 0 ? { S: dite, Sg: 0, P: perimetreEstime(dite) } : null);
   if (!pilotes || !(pilotes.S > 0)) return null;
   const options = c ? (c.options || {}) : ((budget && budget.reponses) || {});
