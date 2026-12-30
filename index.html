@@ -2328,29 +2328,46 @@ const lignePT=l=>Math.round(ligneQt(l)*lignePU(l)*100)/100;
    intertitre sans la marque (ceux d'avant, et celui d'un second corps d'état)
    s'imprime comme avant. */
 const estTitrePiece=l=>ligneType(l)==='titre'&&!!(l&&l.piece);
-/* un intertitre nomme-t-il une pièce (ou le logement : « Autres », « Généralités ») ?
-   « Étage », « Rez-de-chaussée », « Îlot central » n'en nomment pas : ils
-   chapeautent des pièces, ou découpent une pièce en zones */
-const titreNommePiece=l=>{const r=elecTitreDQE(l&&l.libelle);
-  return !!(r.type||r.general)||/mezzanine/.test(deaccent(String((l&&l.libelle)||'')).toLowerCase())};
+/* les pièces que nomme un intertitre — toutes, pas seulement la première :
+   « Cuisine ouverte sur séjour » nomme la cuisine et le séjour ; « general »
+   pour le logement (« Autres », « Généralités ») ; aucune pour « Étage »,
+   « Rez-de-chaussée », « Îlot central », « Options » ou un titre de lot */
+function typesTitre(lib){
+  const r=elecTitreDQE(lib);
+  if(r.general)return ['general'];
+  if(r.vide||r.lot)return [];
+  const t=deaccent(String(lib||'')).toLowerCase();
+  const T=ELEC_DQE_PIECES.filter(([re])=>re.test(t)).map(x=>x[1]);
+  if(/mezzanine/.test(t))T.push('Mezzanine');
+  return T;
+}
+/* deux intertitres qui nomment des pièces différentes (« Entrée » et
+   « Dégagement ») : le premier, posé juste au-dessus du second, est vide */
+const piecesDistinctes=(a,b)=>{const A=typesTitre(a&&a.libelle),B=typesTitre(b&&b.libelle);
+  return A.length>0&&B.length>0&&!A.some(x=>B.indexOf(x)>=0)};
 /* Un intertitre de pièce qui n'annonce rien : aucun article servi (ni, à
    l'impression, aucune précision — elle se lirait sinon sous la pièce d'avant)
-   dans ce qu'il couvre. Une pièce couvre ses lignes et ses zones (« Îlot
-   central ») jusqu'à la pièce suivante ; un intertitre qui ne nomme pas de
-   pièce, posé juste au-dessus d'une pièce (« Étage » puis « Chambre 1 »), les
-   chapeaute jusqu'au prochain intertitre du même genre. Un intertitre sans la
-   marque de pièce (lot, corps d'état, d'avant) clôt toujours. */
+   dans ce qu'il couvre. Il couvre ses lignes jusqu'à l'intertitre suivant ;
+   posé juste au-dessus d'autres intertitres (« Étage » puis « Chambre 1 »,
+   « Cuisine » puis « Îlot central »), il les chapeaute et couvre aussi ce qui
+   suit, jusqu'au prochain intertitre lui-même posé au-dessus d'un autre — sauf
+   deux pièces distinctes à la suite (« Entrée » vidée au-dessus de
+   « Dégagement ») : la première est vide. Dans le doute, l'intertitre reste
+   imprimé : mieux vaut un titre de trop qu'un titre saisi qui disparaît. Un
+   intertitre sans la marque de pièce (lot, corps d'état, d'avant) clôt toujours. */
 const titreVide=(L,i,notesComptent)=>{
-  const piece=titreNommePiece(L[i]);
-  const chapeau=!piece&&i+1<L.length&&ligneType(L[i+1])==='titre';
-  for(let j=i+1;j<L.length;j++){const l=L[j],t=ligneType(l);
-    if(t==='titre'){
-      if(!estTitrePiece(l))return true;
-      const sous=titreNommePiece(l);
-      if(piece?!sous:(chapeau&&sous))continue;
-      return true;
-    }
-    if((t==='note'&&notesComptent)||ligneQt(l)!==0)return false}
+  const estT=l=>ligneType(l)==='titre';
+  const plein=l=>(ligneType(l)==='note'&&notesComptent)||ligneQt(l)!==0;
+  let j=i+1;
+  if(j<L.length&&estT(L[j])){
+    if(!estTitrePiece(L[j])||piecesDistinctes(L[i],L[j]))return true;
+    while(j<L.length&&estT(L[j])&&estTitrePiece(L[j]))j++;
+    for(;j<L.length;j++){const l=L[j];
+      if(estT(l)){if(!estTitrePiece(l)||(j+1<L.length&&estT(L[j+1])))return true;continue}
+      if(plein(l))return false}
+    return true;
+  }
+  for(;j<L.length&&!estT(L[j]);j++)if(plein(L[j]))return false;
   return true;
 };
 /* les lignes d'un quantitatif telles qu'elles s'impriment : les articles servis,
@@ -2412,11 +2429,10 @@ function titresPiecesProposes(L,nomsLot){
      au-dessus. Jamais un intertitre général (« Autres », « Généralités ») ni
      celui d'une autre pièce. Sous un intertitre adopté, un article hors pièce
      reste dessous (sousTitre) : c'est le rangement choisi par l'utilisateur. */
-  const typeDe=nom=>{const r=elecTitreDQE(nom);return r.type||''};
   const adopte=(at,p)=>{
-    if(at.general)return false;
-    if(at.type)return at.type===typeDe(p.nom);
-    return at.lib.indexOf(deaccent(p.nom).toLowerCase())>=0||at.direct;
+    if(at.types.indexOf('general')>=0)return false;
+    if(at.types.length)return at.types.some(x=>typesTitre(p.nom).indexOf(x)>=0);
+    return at.direct;
   };
   const ajouts=[], adoptees=[];let courante=null, attente=null, sousTitre=false;
   L.forEach(l=>{
@@ -2424,8 +2440,7 @@ function titresPiecesProposes(L,nomsLot){
     if(t==='titre'){
       courante=null;sousTitre=false;
       if(titreDeLot(l,nomsLot)){attente=null;return}
-      const r=elecTitreDQE(l.libelle);
-      attente={general:!!r.general,type:r.type||'',lib:deaccent(String(l.libelle||'')).toLowerCase(),direct:true};
+      attente={types:typesTitre(l.libelle),direct:true};
       sousTitre=true;return;
     }
     if(t!=='article'){if(attente)attente.direct=false;return}
@@ -12790,10 +12805,11 @@ function Quantitatif({data,f,setF,save,champ,plan}){
      servi la suit : on sait encore où se trouve chaque prise */
   const vues=servisSeuls?lignesServiesVues(lignes):lignes;
   const glisse=useGlisser(vues.length,(de,vers)=>{if(!servisSeuls)ordonner(de,vers)});
-  /* l'aperçu des pièces se referme quand il n'a plus rien à proposer (pièces
+  /* l'aperçu des pièces se referme quand il n'a plus de pièce à proposer (« Autres »
+     seul ne suffit pas, comme pour le bandeau ; pièces
      titrées à la main entre-temps) : il ne se rouvrira pas seul plus tard,
      avec des choix périmés */
-  useEffect(()=>{if(apercuPieces&&!piecesAProposer(q,nomsLot).length)setApercuPieces(null)});
+  useEffect(()=>{if(apercuPieces&&!piecesAProposer(q,nomsLot).some(a=>a.cle))setApercuPieces(null)});
   /* quand une rétrocession a relevé les prix de ce lot, chaque prix unitaire
      saisi ici est déjà « avec rétrocession » — le prix qui revient réellement
      à l'artisan se retrouve en appliquant le même taux à l'envers, pour que

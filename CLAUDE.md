@@ -346,9 +346,10 @@ qu'on ait à les redire.
   pièce porte `piece:true` (aussi ceux ajoutés à la main) ; imprimé, il sort
   « CUISINE : » sans répéter l'en-tête des colonnes, et pas du tout s'il
   n'annonce ni article servi ni précision (`lignesImprimees`, `titreVide` :
-  une pièce couvre ses zones jusqu'à la pièce suivante, un intertitre sans nom
-  de pièce posé sur une pièce — « Étage » — la chapeaute,
-  `titreNommePiece` ; marché et chiffrage interne) ; un intertitre sans la
+  posé juste au-dessus d'autres intertitres — « Étage », « Cuisine » sur
+  « Îlot central » — il les chapeaute, sauf deux pièces distinctes à la suite,
+  `piecesDistinctes`, `typesTitre` ; dans le doute il reste imprimé ; marché
+  et chiffrage interne) ; un intertitre sans la
   marque (d'avant, second corps d'état) s'imprime comme avant. « Servis
   seuls » garde les pièces servies (`lignesServiesVues`) ; « + Intertitre
   dessus » insère au-dessus ; liste de pièces proposée (`PIECES_PROPOSEES`).

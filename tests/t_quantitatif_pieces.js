@@ -105,6 +105,9 @@ const BASE=()=>{n=0;return [
   chk(M.titresPiecesProposes(L10).ajouts.map(a=>a.libelle).join('|')==='Cuisine|Séjour','« Séjour » au-dessus d’une prise cuisine : pas adopté par la cuisine');
   n=0;const L11=[T('Rez-de-chaussée',{piece:true}),A('D_11EXT_2ASA','a',1),A('D_13ENT_1CVV','b',1)];
   chk(M.titresPiecesProposes(L11).ajouts.map(a=>a.libelle).join('|')==='Entrée','un intertitre sans nom de pièce juste au-dessus : adopté (rien n’est doublé)');
+  /* un intertitre qui nomme deux pièces est adopté par l'une ou l'autre */
+  n=0;const L12=[A('D_11EXT_2ASA','a',1),T('Cuisine ouverte sur séjour',{piece:true}),A('D_17CUI_5P16','b',1),A('D_23SEJ_5P16','c',1)];
+  chk(M.titresPiecesProposes(L12).ajouts.map(a=>a.libelle).join('|')==='Extérieur|Séjour','« Cuisine ouverte sur séjour » adopté par la cuisine (pas de second « Cuisine »)');
   /* une pièce qui revient : dite, jamais regroupée en silence */
   n=0;const L3=[A('D_11EXT_2ASA','a',1),A('D_13ENT_1CVV','b',1),A('D_13EXT_5P16','c',1)];
   const r3=M.titresPiecesProposes(L3);
@@ -151,6 +154,15 @@ const BASE=()=>{n=0;return [
   /* une pièce découpée en zones : la pièce chapeaute sa zone */
   n=0;const Pz=[T('Cuisine',{piece:true}),T('Îlot central',{piece:true}),A('D_17CUI_5P16','Prise îlot (fictif)',1,2),T('Séjour',{piece:true}),A('D_23SEJ_5P16','Prise (fictif)',1,0)];
   chk(M.lignesImprimees(Pz).map(l=>l.libelle).join('|')==='Cuisine|Îlot central|Prise îlot (fictif)','« Cuisine » au-dessus de « Îlot central » reste imprimé, le séjour vide non');
+  /* une pièce vidée suivie d'une rubrique saisie à la main : la pièce ne s'imprime pas */
+  n=0;const Po=[T('Extérieur',{piece:true}),A('D_11EXT_2ASA','App (fictif)',1,1),T('Garage',{piece:true}),A('F_17GAR_1CVV','PL (fictif)',1,0),
+    T('Options',{piece:true}),A('','Prise USB (fictif)',1,2)];
+  chk(M.lignesImprimees(Po).map(l=>l.libelle).join('|')==='Extérieur|App (fictif)|Options|Prise USB (fictif)','le garage vide ne s’imprime pas au-dessus des options');
+  /* un niveau au-dessus d'une pièce découpée en zones, ou d'une pièce non reconnue : il reste */
+  n=0;const Pn2=[T('Rez-de-chaussée',{piece:true}),T('Cuisine',{piece:true}),T('Îlot central',{piece:true}),A('D_17CUI_5P16','Prise îlot (fictif)',1,2),
+    T('Étage',{piece:true}),T('Suite parentale',{piece:true}),A('D_25CH1_5P16','Prise (fictif)',1,0),T('Chambre 2',{piece:true}),A('D_27CH2_5P16','Prise 2 (fictif)',1,1)];
+  chk(M.lignesImprimees(Pn2).map(l=>l.libelle).join('|')==='Rez-de-chaussée|Cuisine|Îlot central|Prise îlot (fictif)|Étage|Chambre 2|Prise 2 (fictif)',
+    'niveaux gardés ; la suite parentale vide disparaît, l’étage reste pour la chambre 2 : '+M.lignesImprimees(Pn2).map(l=>l.libelle).join(', '));
 
   /* le Word du marché : « CUISINE : », un seul en-tête de colonnes */
   const xml=M.quantitatifMarche({lotDetail:'151 ELECTRICITE (fictif)',lignes:I,ht:M.quantitatifNet(I,0)});
