@@ -7727,9 +7727,11 @@ function chiffrageInterneLignes(p,majTarifs,sansRetro){
   optionsInclues(p).forEach(x=>{
     const ht=optionMontant(x,majTarifs,p), t=posteTva(x,p);
     L.push(['Option : '+(x.libelle||'option'),x.moinsValue?'moins-value':optionComposee(x)?annexeCotes(x.annexe)||'annexe':'','','','',ht,t,r2(ht*(1+t/100)),r2(optionRetro(x,majTarifs,p)),'']);
-    /* une annexe : chacun de ses corps d'état, puis son quantitatif */
-    if(optionComposee(x))x.corps.forEach(c=>{const hc=posteMontantMajore(c,majTarifs);
-      L.push(['   '+majCorps(c.libelle||'Corps d’état'),'corps de l’annexe'+(remisePct(c)?' · remise '+nb2(remisePct(c))+' %':''),'','','',hc,t,r2(hc*(1+t/100)),r2(posteRetro(c,majTarifs)),'']);
+    /* une annexe : chacun de ses corps d'état, puis son quantitatif. En sous-détail, comme les articles : seul
+       le montant HT ; TVA, TTC et rétrocession restent sur la ligne de l'annexe, pour ne pas compter deux fois */
+    if(optionComposee(x))x.corps.forEach(c=>{const rc=r2(posteRetro(c,majTarifs));
+      L.push(['   '+majCorps(c.libelle||'Corps d’état'),'corps de l’annexe'+(remisePct(c)?' · remise '+nb2(remisePct(c))+' %':'')
+        +(!sansRetro&&rc?' · rétrocession '+nb2(rc)+' €':''),'','','',posteMontantMajore(c,majTarifs),'','','','']);
       lignesQuantitatif(c);
     });
   });
@@ -7855,7 +7857,8 @@ function chiffrageInterneDocumentXml(p,px,majTarifs,sansRetro){
         eurDoc(posteMontantMajore(c,majTarifs))]))
       :table([5000,2200,1400,1800],['Corps d’état','Montant HT','Rétro %','Rétrocédé'],x.corps.map(c=>[(majCorps(c.libelle)||'(sans libellé)')+(majorationPourCorps(majTarifs,c.libelle)?' (majoré)':''),
         eurDoc(posteMontantMajore(c,majTarifs)),retroTauxAffiche(c),eurDoc(posteRetro(c,majTarifs))])),
-    x.corps.map(c=>detailQuantitatif({...c,libelle:majCorps(x.libelle||'Annexe')+' — '+majCorps(c.libelle||''),
+    /* seul le bandeau est renommé : le libellé du corps garde sa majoration de tarif dans le total */
+    x.corps.map(c=>detailQuantitatif({...c,
       quantitatif:c.quantitatif?{...c.quantitatif,nom:majCorps(x.libelle||'Annexe')+' — '+majCorps(c.libelle||(c.quantitatif.nom||''))}:c.quantitatif})).join(''),
   ].join('');
   const pOptions=options.length?[
@@ -12756,8 +12759,10 @@ function Quantitatif({data,f,setF,save,champ,plan,annexe}){
     if(l.id!==id)return l;
     const {regle,regleAnnexe,...x}=l;
     if(!r)return x;
-    const v=qteAnnexe(r,grandeursAnnexe(annexe));
-    return {...x,regleAnnexe:r,qt:v===null?l.qt:signeQt(l)*v};
+    /* le sens d'une ligne déjà réglée reste le sien ; sinon celui de la quantité saisie jusque-là */
+    const R={...r,signe:regleAnnexe?signeRegleAnnexe(l):signeQt(l)};
+    const v=qteAnnexe(R,grandeursAnnexe(annexe));
+    return {...x,regleAnnexe:R,qt:v===null?l.qt:R.signe*v};
   })));
   const suivreAnnexe=()=>setF(p=>recale(p,appliquerAnnexeLignes(p.quantitatif.lignes,grandeursAnnexe(annexe))));
   const suivrePlan=()=>setF(p=>recale(p,appliquerPlanLignes(p.quantitatif.lignes,plan)));
@@ -13077,6 +13082,9 @@ function Quantitatif({data,f,setF,save,champ,plan,annexe}){
                     onChange={e=>reglerAnnexe(l.id,e.target.value?{grandeur:e.target.value,coef:(l.regleAnnexe&&l.regleAnnexe.coef)||''}:null)}>
                     <option value="">— saisie à la main —</option>
                     {grandeursAnnexeListe(annexe).map(([k,t])=><option key={k} value={k}>{t}{gAnnexe?' : '+nb2(gAnnexe[k]):''}</option>)}
+                    {/* une grandeur sans objet depuis le changement de toit reste lisible (et se retire d'ici) */}
+                    {l.regleAnnexe&&!grandeursAnnexeListe(annexe).some(([k])=>k===l.regleAnnexe.grandeur)&&
+                      <option value={l.regleAnnexe.grandeur}>{libelleGrandeurAnnexe(l.regleAnnexe.grandeur)} — sans objet pour ce toit</option>}
                   </select>
                   {l.regleAnnexe&&<React.Fragment><span className="mut">×</span>
                     <input className="in" type="number" step="0.01" placeholder="1" style={{padding:'4px 6px',fontSize:12,width:64}}
@@ -28876,9 +28884,10 @@ function grandeursAnnexe(a){
     fondations:Math.max(0,perimetre-4*e), mursBruts, murs:Math.max(0,mursBruts-ouvertures), pignons,
     toiture:toit==='plat'?L*l:Ld*ld/c,
     egout:toit==='2pans'?2*Ld:toit==='1pan'?Ld:toit==='4pans'?2*(Ld+ld):0,
-    faitage:toit==='2pans'||toit==='1pan'?Ld:toit==='4pans'?Math.max(0,L-l):0,
+    /* 4 pans : le faîtage court sur le grand côté, les arêtiers montent du petit, quel que soit l'ordre de saisie */
+    faitage:toit==='2pans'||toit==='1pan'?Ld:toit==='4pans'?Math.abs(L-l):0,
     rives:toit==='2pans'||toit==='1pan'?2*ld/c:0,
-    aretiers:toit==='4pans'?4*(ld/2)*Math.sqrt(2+t*t):0,
+    aretiers:toit==='4pans'?4*(Math.min(Ld,ld)/2)*Math.sqrt(2+t*t):0,
     acrotere:toit==='plat'?perimetre:0, ouvertures,
     portesGarage:nb('pg'), portesService:nb('ps'), fenetres:nb('fe')};
   Object.keys(g).forEach(k=>{g[k]=r2a(g[k])});
@@ -28891,7 +28900,10 @@ function qteAnnexe(regle,g){
   const k=saisi(regle.coef)&&!isNaN(+regle.coef)?+regle.coef:1;
   return r2a(g[regle.grandeur]*k);
 }
-const regleAnnexeQt=(l,g)=>{const v=qteAnnexe(l&&l.regleAnnexe,g);return v===null?null:signeQt(l)*v};
+/* le sens de la ligne (−1 : une ligne en moins) est gardé dans la règle, posé quand elle est réglée : relu
+   dans la quantité, il s'inverserait avec un coefficient négatif, ou se perdrait quand la grandeur passe par 0 */
+const signeRegleAnnexe=l=>{const r=l&&l.regleAnnexe;return r&&+r.signe===-1?-1:r&&+r.signe===1?1:signeQt(l)};
+const regleAnnexeQt=(l,g)=>{const v=qteAnnexe(l&&l.regleAnnexe,g);return v===null?null:signeRegleAnnexe(l)*v};
 const lignesAnnexeEnRetard=(lignes,g)=>(lignes||[]).filter(l=>l.regleAnnexe&&regleAnnexeQt(l,g)!==null&&Math.abs(regleAnnexeQt(l,g)-(+l.qt||0))>0.001);
 const appliquerAnnexeLignes=(lignes,g)=>(lignes||[]).map(l=>{const v=l.regleAnnexe?regleAnnexeQt(l,g):null;return v===null?l:{...l,qt:v}});
 /* les cotes ont changé : chaque corps dont des lignes suivent l'annexe se recalcule (montant compris) */
@@ -28937,6 +28949,27 @@ function corpsDepuisBordereau(b,libelle,retroPct){
   return {id:uid(),libelle:libelle||majCorps(b&&b.corps)||'',montant:0,retroPct:r?r:'',...(r>0&&r<100?{retroPctApplique:r}:{}),
     quantitatif:{bordereauId:b.id,nom:b.nom,lignes}};
 }
+/* un corps de l'annexe repris d'un poste de la maison : ses articles tels qu'au quantitatif du poste (second
+   bordereau compris, même si le bordereau a été supprimé depuis), aux mêmes prix et au même taux de
+   rétrocession, quantités vidées ; ni les règles du plan de la maison, ni ses intertitres de pièce. Un poste
+   sans article repart de son bordereau ; sans bordereau non plus, un corps à chiffrer. */
+function corpsDepuisPoste(po,B){
+  const q=po&&po.quantitatif, L=(q&&q.lignes)||[], lib=majCorps(po&&po.libelle);
+  if(L.some(estArticle)){
+    const lignes=L.filter(l=>!(ligneType(l)==='titre'&&l.piece)).map(l=>{const {regle,regleAnnexe,...r}=l;
+      return estArticle(r)?{...r,id:uid(),qt:''}:{...r,id:uid()}});
+    const {piecesEcartees,...qq}=q;
+    return {id:uid(),libelle:lib,montant:0,retroPct:saisi(po.retroPct)?po.retroPct:'',
+      ...(+po.retroPctApplique?{retroPctApplique:+po.retroPctApplique}:{}),quantitatif:{...qq,lignes}};
+  }
+  const b=q?(B||[]).find(x=>x.id===q.bordereauId):null;
+  return b?corpsDepuisBordereau(b,lib,po.retroPct):{id:uid(),libelle:lib,montant:'',retroPct:saisi(po&&po.retroPct)?po.retroPct:''};
+}
+/* d'où repartira ce corps, dit dans l'aperçu */
+const origineCorpsPoste=(po,B)=>{const q=po&&po.quantitatif, n=((q&&q.lignes)||[]).filter(estArticle).length;
+  if(n)return 'ses '+n+' article'+(n>1?'s':'')+' du quantitatif'+(q.nom?' « '+q.nom+' »':'');
+  const b=q?(B||[]).find(x=>x.id===q.bordereauId):null;
+  return b?'bordereau « '+b.nom+' »':'sans quantitatif, à chiffrer';};
 /* les corps d'état qu'un garage demande d'habitude, reconnus dans les postes de la maison */
 const CORPS_ANNEXE_HABITUELS=/terrassement|gros oeuvre|gros œuvre|maconnerie|charpente|couverture|gouttiere|zinguerie|facade|enduit|electricite|menuiseries? ext/;
 const corpsHabituelAnnexe=lib=>CORPS_ANNEXE_HABITUELS.test(deaccent(String(lib||'')).toLowerCase().replace(/œ/g,'oe'));
@@ -29749,26 +29782,29 @@ function AnnexeOption({data,save,p,x,setPoste}){
   const setCorps=v=>setPoste(prev=>({...prev,corps:v,montant:sommeMontantsCorps(v)}));
   /* les corps de la maison : ceux qu'un garage demande d'habitude sont cochés, sauf s'ils sont déjà là */
   const postesMaison=((p&&p.postes)||[]).filter(po=>(po.libelle||'').trim());
-  const bordDuPoste=po=>po&&po.quantitatif?B.find(b=>b.id===po.quantitatif.bordereauId)||null:null;
   const dejaLa=new Set(((x.corps)||[]).map(c=>cleLot(c.libelle)));
   const ouvrirAjout=()=>setAjout(Object.fromEntries(postesMaison.map(po=>[po.id,!dejaLa.has(cleLot(po.libelle))&&corpsHabituelAnnexe(po.libelle)])));
   const ajouter=()=>{
-    const neufs=postesMaison.filter(po=>ajout[po.id]).map(po=>{
-      const b=bordDuPoste(po);
-      return b?corpsDepuisBordereau(b,majCorps(po.libelle),po.retroPct)
-        :{id:uid(),libelle:majCorps(po.libelle),montant:'',retroPct:saisi(po.retroPct)?po.retroPct:''};
-    });
+    const neufs=postesMaison.filter(po=>ajout[po.id]).map(po=>corpsDepuisPoste(po,B));
     if(!neufs.length)return;
     setPoste(prev=>{const corps=appliquerAnnexeCorps([...(prev.corps||[]),...neufs],grandeursAnnexe({...annexeNeuve(),...(prev.annexe||{})}));
       return {...prev,corps,montant:sommeMontantsCorps(corps)}});
     setAjout(null);
   };
   const annexes=annexesDesProspects(data,p&&p.id);
+  /* des cotes déjà saisies ici restent : les corps copiés s'y recalculent (lignes réglées sur les cotes) ;
+     sinon celles de l'annexe d'origine. Le nom laissé par défaut prend celui de l'annexe d'origine. */
+  const cotesSaisies=!!grandeursAnnexe(a);
   const repartir=()=>{
     const src=annexes[+source];if(!src)return;
     const c=copieAnnexe(src.x);
-    setPoste(prev=>({...prev,libelle:prev.libelle||src.x.libelle,annexe:c.annexe,corps:c.corps,montant:sommeMontantsCorps(c.corps),
-      annexeSource:{prospectId:src.p.id,nom:src.p.nom||'',libelle:src.x.libelle||''}}));
+    setPoste(prev=>{
+      const ici={...annexeNeuve(),...(prev.annexe||{})}, garder=!!grandeursAnnexe(ici);
+      const an=garder?ici:c.annexe, corps=garder?appliquerAnnexeCorps(c.corps,grandeursAnnexe(ici)):c.corps;
+      const nomParDefaut=!String(prev.libelle||'').trim()||majCorps(prev.libelle)==='GARAGE INDÉPENDANT';
+      return {...prev,libelle:nomParDefaut&&src.x.libelle?src.x.libelle:prev.libelle,annexe:an,corps,montant:sommeMontantsCorps(corps),
+        annexeSource:{prospectId:src.p.id,nom:src.p.nom||'',libelle:src.x.libelle||'',cotes:garder?'gardees':'reprises'}};
+    });
     setSource('');
   };
   const champ=(lib,k,o)=><label className="xs" style={{display:'flex',flexDirection:'column',gap:2,flex:(o&&o.flex)||'1 1 110px',minWidth:0}}>
@@ -29813,7 +29849,9 @@ function AnnexeOption({data,save,p,x,setPoste}){
     {g&&<div className="xs mut" style={{lineHeight:1.5,marginBottom:8}}>Les surfaces annexes du projet (ratio au m², taxe d’aménagement) ne changent pas d’elles-mêmes :
       reportez-y les {nb2(g.interieure)} m² intérieurs si l’annexe est retenue.</div>}
     {x.annexeSource&&<div className="xs" style={{marginBottom:6,padding:'4px 8px',borderRadius:6,background:'#FBF3E2',borderLeft:'3px solid '+AMBER,lineHeight:1.5}}>
-      Repartie de l’annexe « {x.annexeSource.libelle||'annexe'} » du dossier {x.annexeSource.nom||'—'} : quantités et prix tels qu’ils y étaient, à vérifier.</div>}
+      Repartie de l’annexe « {x.annexeSource.libelle||'annexe'} » du dossier {x.annexeSource.nom||'—'} : {x.annexeSource.cotes==='gardees'
+        ?'les cotes saisies ici sont gardées (les lignes réglées sur les cotes s’y sont recalculées), les autres quantités et les prix sont ceux d’origine'
+        :'cotes, quantités et prix tels qu’ils y étaient'}, à vérifier.</div>}
     <div className="row" style={{gap:8,alignItems:'center',flexWrap:'wrap',marginBottom:6}}>
       {postesMaison.length>0&&!ajout&&<button className="btn gh s" onClick={ouvrirAjout}>Reprendre des corps d’état de la maison</button>}
       {!(x.corps||[]).length&&annexes.length>0&&<React.Fragment>
@@ -29823,18 +29861,20 @@ function AnnexeOption({data,save,p,x,setPoste}){
           {annexes.map((s,i)=><option key={i} value={i}>{(s.p.nom||'Dossier')+' — '+(majCorps(s.x.libelle)||'annexe')
             +(annexeCotes(s.x.annexe)?' ('+annexeCotes(s.x.annexe)+')':'')+' — '+eur(posteMontantMajore(s.x,data&&data.majorationsCorps))+' HT'}</option>)}
         </select>
-        <button className="btn gh s" disabled={source===''} onClick={repartir}>Repartir de cette annexe</button></React.Fragment>}
+        <button className="btn gh s" disabled={source===''} onClick={repartir}>Repartir de cette annexe</button>
+        {source!==''&&<span className="xs mut">{cotesSaisies?'Vos cotes seront gardées.':'Ses cotes seront reprises.'}</span>}</React.Fragment>}
     </div>
     {ajout&&<div className="annexe-ajout xs" style={{marginBottom:8,padding:'8px 10px',borderRadius:6,background:'#F4F1EB',borderLeft:'3px solid '+NAVY,lineHeight:1.5}}>
       <div className="b" style={{color:NAVY,marginBottom:4}}>CORPS D’ÉTAT REPRIS DE LA MAISON</div>
-      <div className="mut" style={{marginBottom:6}}>Chaque corps coché repart du bordereau du poste de la maison (tous ses articles, quantités à saisir ou à prendre
-        dans les cotes){voitRetro(data)?' et de son taux de rétrocession':''}. Un poste sans bordereau donne un corps à chiffrer.</div>
-      {postesMaison.map(po=>{const b=bordDuPoste(po);
+      <div className="mut" style={{marginBottom:6}}>Chaque corps coché repart des articles du poste de la maison, aux mêmes prix (second bordereau compris),
+        quantités vidées : à saisir ou à prendre dans les cotes{voitRetro(data)?' ; même taux de rétrocession':''}. Un poste sans quantitatif repart de son bordereau,
+        sinon il donne un corps à chiffrer.</div>
+      {postesMaison.map(po=>{
         return <label key={po.id} className="row" style={{gap:6,alignItems:'center',padding:'2px 0',cursor:'pointer'}}>
           <input type="checkbox" checked={!!ajout[po.id]} aria-label={'Reprendre le corps d’état '+majCorps(po.libelle)}
             onChange={e=>setAjout(c=>({...c,[po.id]:e.target.checked}))}/>
           <span className="b">{majCorps(po.libelle)}</span>
-          <span className="mut">— {b?'bordereau « '+b.nom+' »':'sans bordereau, à chiffrer'}
+          <span className="mut">— {origineCorpsPoste(po,B)}
             {voitRetro(data)&&+po.retroPct>0?' · rétrocession '+nb2(po.retroPct)+' %':''}
             {dejaLa.has(cleLot(po.libelle))?' · déjà dans l’annexe':''}</span></label>})}
       <div className="row" style={{gap:8,marginTop:6}}>

@@ -300,14 +300,17 @@ qu'on ait à les redire.
   emprise, dalle, décapage, fondations à l'axe, murs ouvertures déduites,
   pignons, toiture pente comprise, égout, faîtage, rives, arêtiers,
   acrotère, ouvertures) qu'une ligne du quantitatif d'un corps peut suivre
-  (`l.regleAnnexe` : grandeur × coefficient, jamais `l.regle`) ; changer une
+  (`l.regleAnnexe` : grandeur × coefficient, sens de la ligne gardé dans
+  `signe`, jamais `l.regle`) ; changer une
   cote recalcule ces lignes seules (`appliquerAnnexeCorps`), une quantité
   tapée retire la règle ; grandeur suggérée d'après le libellé
   (`grandeurSuggeree`), jamais appliquée sans clic. Départ rapide : reprendre
-  des corps de la maison (aperçu, `corpsHabituelAnnexe`, bordereau du poste
-  et son taux de rétrocession, `corpsDepuisBordereau`) ou repartir d'une
-  annexe chiffrée dans un autre dossier (`annexesDesProspects`,
-  `copieAnnexe`, trace `annexeSource`). Les surfaces annexes du projet ne
+  des corps de la maison (aperçu, `corpsHabituelAnnexe` ; les articles du
+  quantitatif du poste, second bordereau compris, mêmes prix et taux de
+  rétrocession, quantités vidées, `corpsDepuisPoste`, à défaut son bordereau,
+  `corpsDepuisBordereau`) ou repartir d'une annexe chiffrée dans un autre
+  dossier (`annexesDesProspects`, `copieAnnexe`, trace `annexeSource` ; des
+  cotes déjà saisies sont gardées). Les surfaces annexes du projet ne
   changent pas d'elles-mêmes. Au client : cotes et corps compris
   (`annexeDesignation`), un seul prix ; le détail par corps d'état donne
   chaque corps d'une annexe incluse. Chiffrage interne (Word, Excel) : ses

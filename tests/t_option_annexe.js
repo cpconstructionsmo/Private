@@ -12,7 +12,7 @@ const {charger,texteInst,norm,verif}=require('./harness');
 const React=require('react');const TR=require('react-test-renderer');
 let confirme=true;
 const M=charger(['grandeursAnnexe','annexeNeuve','grandeursAnnexeListe','qteAnnexe','appliquerAnnexeCorps','corpsDepuisBordereau',
-  'grandeurSuggeree','annexeDesignation','annexeCotes','copieAnnexe','annexesDesProspects','optionComposee','sommeMontantsCorps',
+  'grandeurSuggeree','annexeDesignation','corpsDepuisPoste','annexeCotes','copieAnnexe','annexesDesProspects','optionComposee','sommeMontantsCorps',
   'optionMontant','optionRetro','optionPrix','optionAvecInitiale','posteMontantMajore','posteMontantVente','posteRetro','retroTauxAffiche',
   'prospectCoutHT','prospectMargeHT','prospectPrixHT','prospectPrixTTC','prospectCoutTTC','prospectVentilationTva','prospectTauxUnique',
   'prospectPostesRetro','impactOption','detailPostesClient','chiffrageInterneLignes','genererChiffrageInterneDocx','genererDossierDocx',
@@ -37,6 +37,8 @@ const proche=(a,b)=>Math.abs((+a||0)-(+b||0))<0.006;
     'monopente : mur haut et pignons montent de l × tan(pente), une seule gouttière');
   const g4=M.grandeursAnnexe({...a,toit:'4pans'});
   chk(g4.pignons===0&&g4.egout===2*6.6+2*4.1&&g4.faitage===2.5&&g4.aretiers>0&&g4.rives===0,'4 pans : pas de pignon, égout tout autour, faîtage L − l, arêtiers');
+  const g4b=M.grandeursAnnexe({...a,toit:'4pans',L:3.5,l:6});
+  chk(g4b.faitage===g4.faitage&&g4b.aretiers===g4.aretiers&&g4b.toiture===g4.toiture,'4 pans : même faîtage et mêmes arêtiers si largeur et longueur sont saisies dans l’autre ordre');
   const gp=M.grandeursAnnexe({...a,toit:'plat'});
   chk(gp.toiture===21&&gp.acrotere===19&&gp.egout===0&&gp.mursBruts===47.5,'toit plat : étanchéité sur l’emprise, acrotère sur le périmètre, pas de pente');
   chk(!M.grandeursAnnexeListe({toit:'plat'}).some(x=>x[0]==='faitage')&&M.grandeursAnnexeListe({toit:'plat'}).some(x=>x[0]==='acrotere'),
@@ -100,6 +102,16 @@ const base={id:'p1',nom:'Maison Fictive',client:'M. Fictif',margePct:10,tva:20,n
   chk(C[1]===x.corps[1],'un corps sans ligne liée aux cotes reste tel quel');
   const neg={...x.corps[0],quantitatif:{...x.corps[0].quantitatif,lignes:[{...lignesGO()[0],qt:-18.2}]}};
   chk(M.appliquerAnnexeCorps([neg],g2)[0].quantitatif.lignes[0].qt===-g2.fondations,'une ligne en moins-value garde son signe');
+  /* une déduction réglée au coefficient −1 : elle reste une déduction quand les cotes changent */
+  const ded=L=>({id:'f',libelle:'FAÇADE',quantitatif:{lignes:[{id:'d1',libelle:'Déduction ouvertures (fictif)',unite:'m²',pu:30,qt:-4.8,regleAnnexe:{grandeur:'ouvertures',coef:'-1',signe:1}}]}});
+  let c=[ded()];
+  [7,8,9].forEach(L=>{c=M.appliquerAnnexeCorps(c,M.grandeursAnnexe({...a2,L}))});
+  chk(c[0].quantitatif.lignes[0].qt===-M.grandeursAnnexe(a2).ouvertures,'coefficient −1 : la déduction reste négative (− ouvertures) quand la longueur change trois fois');
+  /* une ligne en moins dont la grandeur passe par 0 (nombre de portes effacé, puis 2) garde son sens */
+  const moins={id:'m',libelle:'MENUISERIES',quantitatif:{lignes:[{id:'p',libelle:'Porte déduite (fictif)',unite:'u',pu:100,qt:-1,regleAnnexe:{grandeur:'portesGarage',signe:-1}}]}};
+  let c2=M.appliquerAnnexeCorps([moins],M.grandeursAnnexe({...a2,pg:{nb:'',w:2.4,h:2}}));
+  c2=M.appliquerAnnexeCorps(c2,M.grandeursAnnexe({...a2,pg:{nb:2,w:2.4,h:2}}));
+  chk(c2[0].quantitatif.lignes[0].qt===-2,'la grandeur repasse par 0 : la ligne en moins revient à −2, pas +2');
 }
 
 /* ---------- 4. un corps repris d'un bordereau ---------- */
@@ -113,6 +125,23 @@ const BORD_PL={id:'b2',nom:'201 PLOMBERIE (fictif)',corps:'Plomberie',articles:[
     'prix aléas compris (100 → 102), relevés tout de suite du taux du poste de la maison (10 %)');
   const c2=M.corpsDepuisBordereau(BORD_GO,'GROS ŒUVRE','');
   chk(c2.retroPct===5&&c2.retroPctApplique===5,'sans taux sur le poste : celui du bordereau, porté sur les prix');
+}
+
+/* ---------- 4 bis. un corps repris d'un poste de la maison ---------- */
+{
+  const po={id:'ch',libelle:'Charpente',retroPct:8,retroPctApplique:8,remisePct:3,quantitatif:{bordereauId:'bX',nom:'301 CHARPENTE (fictif)',piecesEcartees:['CUI'],lignes:[
+    {id:'t0',type:'titre',libelle:'SÉJOUR',piece:true},
+    {id:'l1',ref:'x1',code:'CH1',libelle:'Fermette (fictif)',unite:'u',pu:120,qt:9,regle:{grandeur:'sol'}},
+    {id:'t1',type:'titre',libelle:'401 COUVERTURE (fictif)'},
+    {id:'l2',ref:'y1',code:'CO1',libelle:'Tuile (fictif)',unite:'m²',pu:40,qt:110}]}};
+  const c=M.corpsDepuisPoste(po,[]);
+  const L=c.quantitatif.lignes;
+  chk(L.length===3&&L.filter(l=>l.type!=='titre').every(l=>l.qt===''&&!l.regle)&&L[2].pu===40&&L[1].libelle==='401 COUVERTURE (fictif)',
+    'repris du poste : tous ses articles (second bordereau compris, bordereau supprimé ou non), mêmes prix, quantités vidées, sans règle du plan');
+  chk(!L.some(l=>l.piece)&&!c.quantitatif.piecesEcartees&&L.every(l=>!['t0','l1','t1','l2'].includes(l.id)),'sans les intertitres de pièce de la maison, nouveaux identifiants');
+  chk(c.retroPct===8&&c.retroPctApplique===8&&c.libelle==='CHARPENTE'&&!c.remisePct&&c.montant===0,'même taux de rétrocession, déjà porté sur les prix ; pas la remise négociée de la maison');
+  chk(po.quantitatif.lignes[1].qt===9,'le poste de la maison n’est pas touché');
+  chk(M.corpsDepuisPoste({id:'z',libelle:'ÉLECTRICITÉ',retroPct:''},[]).montant===''&&!M.corpsDepuisPoste({id:'z',libelle:'ÉLECTRICITÉ'},[]).quantitatif,'sans quantitatif ni bordereau : un corps à chiffrer');
 }
 
 /* ---------- 5. l'écran ---------- */
@@ -144,7 +173,7 @@ const BORD_PL={id:'b2',nom:'201 PLOMBERIE (fictif)',corps:'Plomberie',articles:[
   TR.act(()=>{btn(/^Reprendre des corps d’état de la maison$/).props.onClick()});
   const caseCorps=lib=>champ('Reprendre le corps d’état '+lib);
   chk(caseCorps('GROS ŒUVRE').props.checked===true&&caseCorps('PLOMBERIE / SANITAIRE').props.checked===false,'aperçu : le gros œuvre coché d’office, la plomberie non');
-  chk(/bordereau « 101 GROS ŒUVRE \(fictif\) »/.test(t())&&/sans bordereau, à chiffrer/.test(t()),'chaque corps dit d’où il repart');
+  chk(/bordereau « 101 GROS ŒUVRE \(fictif\) »/.test(t())&&/sans quantitatif, à chiffrer/.test(t()),'chaque corps dit d’où il repart');
   TR.act(()=>{btn(/^Ajouter 1 corps d’état$/).props.onClick()});
   const go=()=>L[0].corps[0];
   chk(L[0].corps.length===1&&go().libelle==='GROS ŒUVRE'&&go().quantitatif.bordereauId==='b1'&&go().retroPctApplique===5,'le corps repart du bordereau du poste, au même taux');
@@ -197,6 +226,31 @@ const BORD_PL={id:'b2',nom:'201 PLOMBERIE (fictif)',corps:'Plomberie',articles:[
   chk(L[0].montant===6272.5&&/Repartie de l’annexe « GARAGE INDÉPENDANT » du dossier Dossier Voisin \(fictif\)/.test(t()),'au même prix, à vérifier : c’est dit');
   chk(autre.optionsChiffrage[0].corps[0].id==='c1','l’autre dossier n’est pas touché');
   TR.act(()=>{tr.unmount()});
+  /* des cotes déjà saisies ici sont gardées ; les lignes réglées sur les cotes s'y recalculent ; le nom par défaut prend celui d'origine */
+  L=[{id:'an4',libelle:'GARAGE INDÉPENDANT',montant:0,retroPct:'',annexe:{...M.annexeNeuve(),L:9,l:6},corps:[]}];
+  const autre2={...autre,optionsChiffrage:[{...garage(),libelle:'ABRI'}]};
+  TR.act(()=>{tr=TR.create(React.createElement(Hote,{d:{...data,prospects:[autre2]}}))});
+  TR.act(()=>{champ('Annexe déjà chiffrée dans un autre dossier').props.onChange({target:{value:'0'}})});
+  chk(/Vos cotes seront gardées/.test(t()),'avant le clic : les cotes saisies seront gardées');
+  TR.act(()=>{btn(/^Repartir de cette annexe$/).props.onClick()});
+  const g96=M.grandeursAnnexe(L[0].annexe), sem=L[0].corps[0].quantitatif.lignes.find(l=>l.code==='GO1');
+  chk(+L[0].annexe.L===9&&+L[0].annexe.l===6&&sem.qt===g96.fondations&&L[0].corps[0].quantitatif.lignes.find(l=>l.code==='GO3').qt===1,
+    'cotes 9 × 6 gardées, fondations recalculées sur elles, le seuil saisi à la main tel quel');
+  chk(L[0].libelle==='ABRI'&&/les cotes saisies ici sont gardées/.test(t()),'le nom par défaut prend celui de l’annexe d’origine ; le bandeau le dit');
+  /* toit passé en plat : une ligne réglée sur les rives garde sa grandeur, dite sans objet */
+  TR.act(()=>{champ('Toiture de l’annexe').props.onChange({target:{value:'plat'}})});
+  TR.act(()=>{tr.unmount()});
+  L=[{...L[0],corps:[{...L[0].corps[0],quantitatif:{...L[0].corps[0].quantitatif,lignes:[...L[0].corps[0].quantitatif.lignes,
+    {id:'rv',ref:'a9',code:'RV',libelle:'Rive (fictif)',unite:'ml',pu:10,qt:0,regleAnnexe:{grandeur:'rives',signe:1}}]}}]}];
+  TR.act(()=>{tr=TR.create(React.createElement(Hote,{d:data}))});
+  TR.act(()=>{btn(/^Saisir les quantités$/)&&btn(/^Saisir les quantités$/).props.onClick()});
+  TR.act(()=>{plus('Rive (fictif)').props.onClick({stopPropagation(){}})});
+  const sel=champ('Quantité d’après les cotes de l’annexe — Rive (fictif)');
+  chk(sel.props.value==='rives'&&sel.findAll(n=>n.type==='option').some(n=>n.props.value==='rives'&&/sans objet pour ce toit/.test(norm(texteInst(n)))),
+    'une règle sur une grandeur sans objet pour ce toit reste choisie dans le menu, dite « sans objet »');
+  TR.act(()=>{sel.props.onChange({target:{value:''}})});
+  chk(!L[0].corps[0].quantitatif.lignes.find(l=>l.id==='rv').regleAnnexe,'et se retire en choisissant « saisie à la main »');
+  TR.act(()=>{tr.unmount()});
 }
 
 /* ---------- 6. les documents ---------- */
@@ -212,15 +266,19 @@ const BORD_PL={id:'b2',nom:'201 PLOMBERIE (fictif)',corps:'Plomberie',articles:[
   const X=M.chiffrageInterneLignes(p);
   const iOpt=X.findIndex(r=>/^Option : GARAGE INDÉPENDANT/.test(r[0]));
   chk(iOpt>0&&X[iOpt][1]==='6,00 × 3,50 m, 21 m² au sol'&&X[iOpt][5]===6272.5,'Excel : la ligne de l’annexe, ses cotes et son montant');
-  chk(X.some(r=>/^\s+GROS ŒUVRE$/.test(r[0])&&r[5]===4272.5&&r[8]===213.63)&&X.some(r=>r[1]==='Mur agglos de 20 (fictif)'&&r[9]==='cotes de l’annexe : Murs, ouvertures déduites (m²)'),
-    'puis chaque corps (montant, rétrocession) et son quantitatif, la règle des cotes dite');
-  chk(!M.chiffrageInterneLignes(p,undefined,true).some(r=>r.length!==9),'rétrocessions réservées : la colonne disparaît, corps compris');
+  chk(X.some(r=>/^\s+GROS ŒUVRE$/.test(r[0])&&r[5]===4272.5&&r[6]===''&&r[7]===''&&r[8]===''&&/rétrocession 213,63 €/.test(r[1]))&&X.some(r=>r[1]==='Mur agglos de 20 (fictif)'&&r[9]==='cotes de l’annexe : Murs, ouvertures déduites (m²)'),
+    'puis chaque corps en sous-détail (montant HT, rétrocession dite ; TVA, TTC et rétrocession restent sur la ligne de l’annexe) et son quantitatif, la règle des cotes dite');
+  const XS=M.chiffrageInterneLignes(p,undefined,true);
+  chk(!XS.some(r=>r.length!==9)&&!XS.some(r=>/rétrocession/i.test(r[1])),'rétrocessions réservées : ni la colonne, ni le détail des corps');
   const lire=async out=>{const ab=out.buffer.slice(out.byteOffset,out.byteOffset+out.byteLength);
     return norm((await M.lireDocumentLignes({name:'d.docx',type:'',arrayBuffer:async()=>ab})).txt)};
   const interne=await lire(await M.genererChiffrageInterneDocx(p));
   chk(/GARAGE INDÉPENDANT \(annexe\)/.test(interne)&&/GARAGE INDÉPENDANT — 6,00 × 3,50 m, 21 m² au sol : corps d’état/.test(interne),'Word interne : l’annexe et le tableau de ses corps');
   chk(/Par corps d’état/.test(interne)&&/GARAGE INDÉPENDANT — GO \(FICTIF\)|GARAGE INDÉPENDANT — GROS ŒUVRE/.test(interne)&&/Mur agglos de 20 \(fictif\)/.test(interne),
     'avec le quantitatif de chaque corps');
+  const interneMaj=await lire(await M.genererChiffrageInterneDocx(p,[{corps:'GROS ŒUVRE',pct:10}]));
+  const go2=interneMaj.split('GARAGE INDÉPENDANT — GROS ŒUVRE').pop();
+  chk(/TOTAL DU LOT H\.T\.\s*4\s?699,75/.test(go2.replace(/\u202f|\u00a0/g,' ')),'Word interne : le quantitatif d’un corps majoré finit sur son total majoré (4 272,50 + 10 %)');
   const client=await lire(await M.genererDossierDocx(p,{}));
   const opts=client.split('Options proposées')[1]||'';
   chk(/GARAGE INDÉPENDANT — 6,00 × 3,50 m, 21 m² au sol ; comprend : gros œuvre, charpente/.test(opts),'dossier client : les cotes et les corps compris');
