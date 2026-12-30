@@ -283,7 +283,7 @@ const GOOGLE_CLIENT_ID='587680123573-hcqogjqntf39rflu3bmme0oqvj91scmi.apps.googl
 /* Affiché dans l'onglet Données. À monter à chaque changement visible, pour
    qu'on puisse dire « vous devez voir tel numéro » au lieu de deviner si la
    page servie est à jour ou sortie du cache du navigateur. */
-const VERSION='2026-12-30 · Quantitatif : intertitres des pièces (Extérieur, Entrée, Cuisine…) proposés d’après les codes';
+const VERSION='2026-12-31 · Options : annexe en plusieurs corps d’état (garage indépendant), quantités tirées de ses dimensions';
 /* les corps d'état s'écrivent en majuscules partout — sur les marchés comme
    sur les documents imprimés — à la façon des bordereaux fournisseurs
    (« 033 FACADES », « 058 GOUTTIERES ALU »…) : .toUpperCase() plutôt que de
@@ -1800,8 +1800,24 @@ const majorationPourCorps=(majTarifs,corps)=>{
   const m=(majTarifs||[]).find(x=>deaccent(x.corps||'').toLowerCase().trim()===c);
   return m?(+m.pct||0):0;
 };
-const posteMontantMajore=(x,majTarifs)=>Math.round((+(x&&x.montant)||0)
-  *(1+majorationPourCorps(majTarifs,x&&x.libelle)/100)*100)/100;
+/* ---------- une annexe en option : un garage indépendant, un abri… ----------
+   Un ouvrage complet, pas un corps d'état : terrassement, gros œuvre,
+   charpente, couverture, menuiseries, électricité… Une option « annexe »
+   porte donc ses propres corps d'état (x.corps), chacun avec exactement la
+   forme d'un poste (montant, ou quantitatif d'un bordereau ; rétrocession,
+   prix de base, augmentation) : toutes les règles d'un poste s'y appliquent,
+   majoration de tarif par corps comprise — sur le libellé du corps, jamais
+   sur celui de l'annexe. La TVA, les honoraires et « incluse » restent ceux
+   de l'option. x.montant garde la somme des montants des corps, pour ce qui
+   lirait encore l'option d'un seul tenant. Une annexe ne remplace pas une
+   prestation (pas de prestation initiale) et n'est pas une moins-value.
+   Une option sans corps (x.corps absent) se calcule exactement comme avant.
+   Tests : t_option_annexe.js. */
+const optionComposee=x=>!!(x&&Array.isArray(x.corps));
+const sommeMontantsCorps=C=>Math.round((C||[]).reduce((t,c)=>t+(+(c&&c.montant)||0),0)*100)/100;
+const posteMontantMajore=(x,majTarifs)=>optionComposee(x)
+  ?Math.round(x.corps.reduce((t,c)=>t+posteMontantMajore(c,majTarifs),0)*100)/100
+  :Math.round((+(x&&x.montant)||0)*(1+majorationPourCorps(majTarifs,x&&x.libelle)/100)*100)/100;
 /* une moins-value retire une prestation du marché (la peinture faite par le
    client, par exemple) : son montant se saisit en positif — le prix de ce
    qu'on enlève — et se compte en négatif une fois cochée « Déduire du
@@ -1824,6 +1840,7 @@ const saisi=v=>v!==undefined&&v!==null&&v!=='';
    mêmes calculs, ligne par ligne, que le relèvement automatique */
 const posteMontantVente=x=>{
   if(!x)return 0;
+  if(optionComposee(x))return Math.round(x.corps.reduce((t,c)=>t+posteMontantVente(c),0)*100)/100;
   const r=+x.retroPct||0, lignes=x.quantitatif&&x.quantitatif.lignes, a=+x.retroPctApplique||0;
   if(lignes&&lignes.length&&a!==r){
     const pu=l=>{const b=(a>0&&a<100)?Math.round((+l.pu||0)*(1-a/100)*100)/100:(+l.pu||0);return r>0&&r<100?prixAvecRetro(b,r):b};
@@ -1832,7 +1849,7 @@ const posteMontantVente=x=>{
   if(!(lignes&&lignes.length)&&+x.prixBase>0&&r>0)return prixAvecRetro(x.prixBase,r);
   return +x.montant||0;
 };
-const optionAvecInitiale=x=>!!(x&&!x.moinsValue&&x.initiale
+const optionAvecInitiale=x=>!!(x&&!x.moinsValue&&!optionComposee(x)&&x.initiale
   &&(x.initiale.type==='poste'?!!x.initiale.posteId:saisi(x.initiale.montant)));
 /* la prestation initiale, au prix où le chiffrage la compte : un poste au montant retenu (rétrocession et
    majoration comprises) ; un montant saisi, prix d'artisan relevé de la rétrocession de l'option. Un poste
@@ -1998,10 +2015,13 @@ const eurM2=v=>v===null?'—':v.toLocaleString('fr-FR',{maximumFractionDigits:0}
    prime alors, quel que soit le pourcentage resté dans l'autre champ. */
 const posteRetro=(x,majTarifs)=>{
   if(!x)return 0;
+  /* une annexe : la rétrocession de chacun de ses corps, taux ou forfait */
+  if(optionComposee(x))return Math.round(x.corps.reduce((t,c)=>t+posteRetro(c,majTarifs),0)*100)/100;
   if(x.retroMontant!==undefined&&x.retroMontant!==null&&x.retroMontant!=='')return +x.retroMontant||0;
   return Math.round(posteMontantMajore(x,majTarifs)*(+(x.retroPct)||0))/100;
 };
-const retroTauxAffiche=x=>(x&&x.retroMontant!==undefined&&x.retroMontant!==null&&x.retroMontant!=='')
+const retroTauxAffiche=x=>optionComposee(x)?(x.corps.some(c=>+c.retroPct>0||saisi(c.retroMontant))?'Par corps d’état':'—')
+  :(x&&x.retroMontant!==undefined&&x.retroMontant!==null&&x.retroMontant!=='')
   ?'Forfait':((x&&+x.retroPct||0)?nb2(x.retroPct)+' %':'—');
 /* ---------- retrouver le prix de vente qui garde le prix de base intact ----------
    Augmenter un prix de X % puis en retirer X % ne redonne jamais le prix de
@@ -5328,7 +5348,7 @@ function dossierDocumentXml(p,px,com,majTarifs){
   /* une option qui remplace une prestation prévue se lit comme un écart ;
      son montant comprend les honoraires de maîtrise d'œuvre qui s'y rapportent */
   const avecEcart=opts.some(optionAvecInitiale), avecHono=opts.some(optionAHonoraires);
-  const designation=x=>majCorps(x.libelle)+(x.moinsValue?' (moins-value)'
+  const designation=x=>majCorps(x.libelle)+annexeDesignation(x)+(x.moinsValue?' (moins-value)'
     :optionAvecInitiale(x)?(optionPrix(x,majTarifs,p)<0?' (moins-value':' (plus-value')+' sur la prestation prévue)':'');
   const statut=x=>x.moinsValue?(x.incluse?'Déduite':'Proposée'):(x.incluse?'Incluse':'En option');
   const p3b=opts.length?[
@@ -5393,7 +5413,10 @@ function dossierDocumentXml(p,px,com,majTarifs){
    l'arrondi). Tests : t_chiffrage_xlsx.js. */
 function detailPostesClient(p,majTarifs){
   const items=[...((p&&p.postes)||[]).map(x=>({libelle:majCorps(x.libelle||'Poste'),cout:posteMontantMajore(x,majTarifs),taux:posteTva(x,p)})),
-    ...optionsInclues(p).map(x=>({libelle:majCorps(x.libelle||'Option')+(x.moinsValue?' (moins-value)':' (option)'),cout:optionMontant(x,majTarifs,p),taux:posteTva(x,p)}))]
+    /* une annexe incluse : un poste par corps d'état, à la TVA de l'annexe */
+    ...optionsInclues(p).flatMap(x=>optionComposee(x)
+      ?x.corps.map(c=>({libelle:majCorps(x.libelle||'Annexe')+' — '+majCorps(c.libelle||'corps d’état')+' (option)',cout:posteMontantMajore(c,majTarifs),taux:posteTva(x,p)}))
+      :[{libelle:majCorps(x.libelle||'Option')+(x.moinsValue?' (moins-value)':' (option)'),cout:optionMontant(x,majTarifs,p),taux:posteTva(x,p)}])]
     .filter(x=>Math.abs(x.cout)>=0.005);
   const total=prospectCoutTTC(p,majTarifs);
   if(!items.length)return {lignes:[],total,mixte:false};
@@ -7692,7 +7715,9 @@ function chiffrageInterneLignes(p,majTarifs,sansRetro){
   const lignesQuantitatif=x=>((x.quantitatif&&x.quantitatif.lignes)||[]).forEach(l=>{
     if(ligneType(l)==='titre'){L.push(['',majCorps(l.libelle||''),'','','','','','','',''])}
     else if(estArticle(l))L.push(['',l.libelle||'',l.unite||'',ligneQt(l),lignePU(l),lignePT(l),'','','',
-      l.regle&&l.regle.grandeur?(GRANDEUR_LIB[l.regle.grandeur]||l.regle.grandeur)+((l.regle.pieces||[]).length?' (pièces choisies)':' (toute la maison)'):'']);
+      l.regle&&l.regle.grandeur?(GRANDEUR_LIB[l.regle.grandeur]||l.regle.grandeur)+((l.regle.pieces||[]).length?' (pièces choisies)':' (toute la maison)')
+      :l.regleAnnexe&&l.regleAnnexe.grandeur?'cotes de l’annexe : '+libelleGrandeurAnnexe(l.regleAnnexe.grandeur)
+        +(saisi(l.regleAnnexe.coef)&&+l.regleAnnexe.coef!==1?' × '+nb2(l.regleAnnexe.coef):''):'']);
   });
   ((p&&p.postes)||[]).forEach(x=>{
     const ht=posteMontantMajore(x,majTarifs), t=posteTva(x,p);
@@ -7701,7 +7726,14 @@ function chiffrageInterneLignes(p,majTarifs,sansRetro){
   });
   optionsInclues(p).forEach(x=>{
     const ht=optionMontant(x,majTarifs,p), t=posteTva(x,p);
-    L.push(['Option : '+(x.libelle||'option'),x.moinsValue?'moins-value':'','','','',ht,t,r2(ht*(1+t/100)),r2(optionRetro(x,majTarifs,p)),'']);
+    L.push(['Option : '+(x.libelle||'option'),x.moinsValue?'moins-value':optionComposee(x)?annexeCotes(x.annexe)||'annexe':'','','','',ht,t,r2(ht*(1+t/100)),r2(optionRetro(x,majTarifs,p)),'']);
+    /* une annexe : chacun de ses corps d'état, puis son quantitatif. En sous-détail, comme les articles : seul
+       le montant HT ; TVA, TTC et rétrocession restent sur la ligne de l'annexe, pour ne pas compter deux fois */
+    if(optionComposee(x))x.corps.forEach(c=>{const rc=r2(posteRetro(c,majTarifs));
+      L.push(['   '+majCorps(c.libelle||'Corps d’état'),'corps de l’annexe'+(remisePct(c)?' · remise '+nb2(remisePct(c))+' %':'')
+        +(!sansRetro&&rc?' · rétrocession '+nb2(rc)+' €':''),'','','',posteMontantMajore(c,majTarifs),'','','','']);
+      lignesQuantitatif(c);
+    });
   });
   const cout=prospectCoutHT(p,majTarifs), marge=prospectMargeHT(p,majTarifs);
   L.push(['','','','','','','','','','']);
@@ -7813,24 +7845,39 @@ function chiffrageInterneDocumentXml(p,px,majTarifs,sansRetro){
     postes.map(detailQuantitatif).join(''),
   ].join('');
 
-  const options=(p.optionsChiffrage||[]).filter(x=>(x.libelle||'').trim()||+x.montant);
+  const options=(p.optionsChiffrage||[]).filter(x=>(x.libelle||'').trim()||+x.montant||optionComposee(x));
+  /* une annexe est majorée si l'un de ses corps l'est */
+  const majoree=x=>optionComposee(x)?x.corps.some(c=>majorationPourCorps(majTarifs,c.libelle)):!!majorationPourCorps(majTarifs,x.libelle);
+  const nomOption=x=>(x.libelle?majCorps(x.libelle):'(sans libellé)')+(optionComposee(x)?' (annexe)':'')+(x.moinsValue?' (moins-value)':'')+(majoree(x)?' (majoré)':'');
+  /* les corps d'état d'une annexe, puis le quantitatif de chacun */
+  const detailAnnexe=x=>!optionComposee(x)||!x.corps.length?'':[
+    par(majCorps(x.libelle||'Annexe')+(annexeCotes(x.annexe)?' — '+annexeCotes(x.annexe):'')+' : corps d’état',{b:true,sz:18,c:DOC_BRUN,av:120,ap:40}),
+    sansRetro
+      ?table([7000,3400],['Corps d’état','Montant HT'],x.corps.map(c=>[(majCorps(c.libelle)||'(sans libellé)')+(majorationPourCorps(majTarifs,c.libelle)?' (majoré)':''),
+        eurDoc(posteMontantMajore(c,majTarifs))]))
+      :table([5000,2200,1400,1800],['Corps d’état','Montant HT','Rétro %','Rétrocédé'],x.corps.map(c=>[(majCorps(c.libelle)||'(sans libellé)')+(majorationPourCorps(majTarifs,c.libelle)?' (majoré)':''),
+        eurDoc(posteMontantMajore(c,majTarifs)),retroTauxAffiche(c),eurDoc(posteRetro(c,majTarifs))])),
+    /* seul le bandeau est renommé : le libellé du corps garde sa majoration de tarif dans le total */
+    x.corps.map(c=>detailQuantitatif({...c,
+      quantitatif:c.quantitatif?{...c.quantitatif,nom:majCorps(x.libelle||'Annexe')+' — '+majCorps(c.libelle||(c.quantitatif.nom||''))}:c.quantitatif})).join(''),
+  ].join('');
   const pOptions=options.length?[
     titre('Options de chiffrage'),
     sansRetro
       ?table([3400,1700,2000,1700,1600],['Option','Montant HT','Honoraires CP','Prix HT','Inclus'],
-        options.map(x=>[(x.libelle?majCorps(x.libelle):'(sans libellé)')+(x.moinsValue?' (moins-value)':'')+(majorationPourCorps(majTarifs,x.libelle)?' (majoré)':''),
+        options.map(x=>[nomOption(x),
           eurDoc(optionMontant(x,majTarifs,p)),
           optionAHonoraires(x)?eurDoc(optionHonoraires(x,majTarifs,p))+(saisi(x.honoMontant)?' (forfait)':' ('+nb2(x.honoPct)+' %)'):'taux du projet',
           eurDoc(optionPrix(x,majTarifs,p)),x.moinsValue?(x.incluse?'Déduite':'Non'):(x.incluse?'Oui':'Non')]))
     :options.some(optionAHonoraires)
       ?table([2500,1400,1600,1500,800,1000,1600],['Option','Montant HT','Honoraires CP','Prix HT','Inclus','Rétro %','Rétrocédé'],
-        options.map(x=>[(x.libelle?majCorps(x.libelle):'(sans libellé)')+(x.moinsValue?' (moins-value)':'')+(majorationPourCorps(majTarifs,x.libelle)?' (majoré)':''),
+        options.map(x=>[nomOption(x),
           eurDoc(optionMontant(x,majTarifs,p)),
           optionAHonoraires(x)?eurDoc(optionHonoraires(x,majTarifs,p))+(saisi(x.honoMontant)?' (forfait)':' ('+nb2(x.honoPct)+' %)'):'taux du projet',
           eurDoc(optionPrix(x,majTarifs,p)),x.moinsValue?(x.incluse?'Déduite':'Non'):(x.incluse?'Oui':'Non'),
           retroTauxAffiche(x),eurDoc(optionRetro(x,majTarifs,p))]))
       :table([4200,2000,1200,1400,1600],['Option','Montant HT','Inclus','Rétro %','Rétrocédé'],
-        options.map(x=>[(x.libelle?majCorps(x.libelle):'(sans libellé)')+(x.moinsValue?' (moins-value)':'')+(majorationPourCorps(majTarifs,x.libelle)?' (majoré)':''),
+        options.map(x=>[nomOption(x),
           eurDoc(optionMontant(x,majTarifs,p)),x.moinsValue?(x.incluse?'Déduite':'Non'):(x.incluse?'Oui':'Non'),
           retroTauxAffiche(x),eurDoc(optionRetro(x,majTarifs,p))])),
     /* le calcul d'une option qui remplace une prestation : à vérifier ligne à ligne */
@@ -7845,6 +7892,7 @@ function chiffrageInterneDocumentXml(p,px,majTarifs,sansRetro){
         +' ; prix de l’option '+eurDoc(optionPrix(x,majTarifs,p))+' HT.',{sz:16,c:DOC_GRIS,jc:'both',av:60,ap:0});
     }).join(''),
     options.map(detailQuantitatif).join(''),
+    options.map(detailAnnexe).join(''),
   ].join(''):'';
 
   const cout=prospectCoutHT(p,majTarifs), marge=prospectMargeHT(p,majTarifs),
@@ -12653,7 +12701,9 @@ function AvoirMarche({f,m,data,save}){
    Le principe du serveur d'Hexaom : on ne retape pas un montant, on saisit des
    quantités en face d'articles dont le prix est déjà négocié, et le marché en
    découle. Le montant HT du lot n'est plus une saisie mais un résultat. */
-function Quantitatif({data,f,setF,save,champ,plan}){
+/* annexe : les cotes d'une annexe en option (garage…) quand ce quantitatif est celui d'un de ses corps
+   d'état ; une ligne peut alors prendre sa quantité dans une grandeur de l'annexe (l.regleAnnexe) */
+function Quantitatif({data,f,setF,save,champ,plan,annexe}){
   const champMontant=champ||'montantHT';
   const [ouvert,setOuvert]=useState(false);
   const [choix,setChoix]=useState('');
@@ -12692,18 +12742,34 @@ function Quantitatif({data,f,setF,save,champ,plan}){
   const recale=(p,lignes)=>({...p,quantitatif:{...p.quantitatif,lignes},
     [champMontant]:quantitatifNet(lignes,remisePct(p))});
   const majL=(id,k,v)=>setF(p=>recale(p,p.quantitatif.lignes.map(l=>l.id===id?{...l,[k]:v}:l)));
-  /* quantité tapée : elle ne suit plus le plan (la règle est retirée), et ne sera jamais remplacée */
-  const majQt=(id,v)=>setF(p=>recale(p,p.quantitatif.lignes.map(l=>{if(l.id!==id)return l;const {regle,...x}=l;return {...x,qt:v}})));
+  /* quantité tapée : elle ne suit plus le plan ni l'annexe (la règle est retirée), et ne sera jamais remplacée */
+  const majQt=(id,v)=>setF(p=>recale(p,p.quantitatif.lignes.map(l=>{if(l.id!==id)return l;const {regle,regleAnnexe,...x}=l;return {...x,qt:v}})));
   /* quantité réglée sur le plan de la visite (fiche prospect seulement) */
   const reglerPlan=(id,regle)=>setF(p=>recale(p,p.quantitatif.lignes.map(l=>{
     if(l.id!==id)return l;
     if(!regle){const {regle:r,...x}=l;return x}
     const v=qtePlan(regle,plan&&plan.pieces);
-    return {...l,regle,qt:v===null?l.qt:signeQt(l)*v};
+    /* une seule source par ligne : le plan remplace une règle d'annexe */
+    const {regleAnnexe,...x}=l;
+    return {...x,regle,qt:v===null?l.qt:signeQt(l)*v};
   })));
+  /* quantité réglée sur les cotes de l'annexe (un corps d'état d'une annexe en option) */
+  const gAnnexe=annexe?grandeursAnnexe(annexe):null;
+  const reglerAnnexe=(id,r)=>setF(p=>recale(p,p.quantitatif.lignes.map(l=>{
+    if(l.id!==id)return l;
+    const {regle,regleAnnexe,...x}=l;
+    if(!r)return x;
+    /* le sens d'une ligne déjà réglée reste le sien ; sinon celui de la quantité saisie jusque-là */
+    const R={...r,signe:regleAnnexe?signeRegleAnnexe(l):signeQt(l)};
+    const v=qteAnnexe(R,grandeursAnnexe(annexe));
+    return {...x,regleAnnexe:R,qt:v===null?l.qt:R.signe*v};
+  })));
+  const suivreAnnexe=()=>setF(p=>recale(p,appliquerAnnexeLignes(p.quantitatif.lignes,grandeursAnnexe(annexe))));
   const suivrePlan=()=>setF(p=>recale(p,appliquerPlanLignes(p.quantitatif.lignes,plan)));
+  /* le montant suit la remise tout de suite, dans le champ que lit ce quantitatif (montant pour un poste
+     ou une option de prospect, montantHT pour un lot) */
   const majRemise=v=>setF(p=>({...p,remisePct:v===''?'':+v,
-    montantHT:quantitatifNet((p.quantitatif||{}).lignes,v===''?0:+v)}));
+    [champMontant]:quantitatifNet((p.quantitatif||{}).lignes,v===''?0:+v)}));
   /* un intertitre ajouté ici annonce une pièce ou une zone : il porte la
      marque de pièce (imprimé en sous-titre, effacé du marché s'il reste vide) */
   const neuveLigne=type=>type==='article'
@@ -12866,6 +12932,13 @@ function Quantitatif({data,f,setF,save,champ,plan}){
         return n?<button className="btn acc s" style={{marginLeft:6}} onClick={suivrePlan}>
           Mettre à jour depuis le plan ({n} ligne{n>1?'s':''})</button>:null})()}
     </div>}
+    {annexe&&<div className="xs annexe-cotes" style={{marginBottom:8,padding:'6px 10px',borderRadius:6,background:NAVY+'10',lineHeight:1.5}}>
+      📏 {gAnnexe?'Cotes de l’annexe : '+annexeCotes(annexe)+'.':'Saisissez la longueur et la largeur de l’annexe : ses quantités en viendront.'}
+      {' '}Dans une ligne, « + » puis « Quantité d’après les cotes de l’annexe ».
+      {(()=>{const n=gAnnexe?lignesAnnexeEnRetard(lignes,gAnnexe).length:0;
+        return n?<button className="btn acc s" style={{marginLeft:6}} onClick={suivreAnnexe}>
+          Mettre à jour depuis les cotes ({n} ligne{n>1?'s':''})</button>:null})()}
+    </div>}
     <datalist id={idListe}>{piecesListe.map(n=><option key={n} value={n}/>)}</datalist>
     {nomsPieces.length>0&&!vusApercu.length&&<div className="xs pieces-codes" style={{marginBottom:8,padding:'6px 10px',
       borderRadius:6,background:NAVY+'10',lineHeight:1.5}}>
@@ -12968,6 +13041,8 @@ function Quantitatif({data,f,setF,save,champ,plan}){
                   onClick={()=>{if(+l.qt)majL(l.id,'qt',-(+l.qt))}}>
                   {ligneQt(l)<0?'−':'+'}
                 </button>
+                {annexe&&l.regleAnnexe&&<span className="regle-annexe" title={'D’après les cotes de l’annexe : '+libelleGrandeurAnnexe(l.regleAnnexe.grandeur)
+                  +(saisi(l.regleAnnexe.coef)&&+l.regleAnnexe.coef!==1?' × '+nb2(l.regleAnnexe.coef):'')} style={{fontSize:12,color:NAVY}}>📏</span>}
                 {plan&&l.regle&&<span className="regle-plan" title={'D’après le plan : '+((GRANDEURS_PLAN.find(g=>g[0]===l.regle.grandeur)||[])[1]||'')+' — '+libellePiecesRegle(l.regle,plan)}
                   style={{fontSize:12,color:NAVY}}>📐</span>}
                 <input className="in" type="number" step="0.001" placeholder="Qté" aria-label={'Quantité — '+(l.libelle||l.code)}
@@ -12998,6 +13073,32 @@ function Quantitatif({data,f,setF,save,champ,plan}){
                   <input className="in" type="number" step="0.01" style={{padding:'4px 6px',fontSize:12,width:'100%',textAlign:'right'}}
                     value={l.pu===''||l.pu===undefined?'':l.pu} onChange={e=>majL(l.id,'pu',e.target.value===''?'':+e.target.value)}/></span>
               </div>
+              {annexe&&estArticle(l)&&(()=>{const sug=!l.regleAnnexe?grandeurSuggeree(l,annexe):null;
+                return <div className="quantite-annexe" style={{marginTop:8}}>
+                <div className="lbl">QUANTITÉ D’APRÈS LES COTES DE L’ANNEXE</div>
+                <div className="row" style={{gap:6,alignItems:'center',flexWrap:'wrap'}}>
+                  <select className="in" style={{padding:'4px 6px',fontSize:12,flex:'1 1 220px',width:'auto'}} value={(l.regleAnnexe&&l.regleAnnexe.grandeur)||''}
+                    aria-label={'Quantité d’après les cotes de l’annexe — '+(l.libelle||l.code)}
+                    onChange={e=>reglerAnnexe(l.id,e.target.value?{grandeur:e.target.value,coef:(l.regleAnnexe&&l.regleAnnexe.coef)||''}:null)}>
+                    <option value="">— saisie à la main —</option>
+                    {grandeursAnnexeListe(annexe).map(([k,t])=><option key={k} value={k}>{t}{gAnnexe?' : '+nb2(gAnnexe[k]):''}</option>)}
+                    {/* une grandeur sans objet depuis le changement de toit reste lisible (et se retire d'ici) */}
+                    {l.regleAnnexe&&!grandeursAnnexeListe(annexe).some(([k])=>k===l.regleAnnexe.grandeur)&&
+                      <option value={l.regleAnnexe.grandeur}>{libelleGrandeurAnnexe(l.regleAnnexe.grandeur)} — sans objet pour ce toit</option>}
+                  </select>
+                  {l.regleAnnexe&&<React.Fragment><span className="mut">×</span>
+                    <input className="in" type="number" step="0.01" placeholder="1" style={{padding:'4px 6px',fontSize:12,width:64}}
+                      aria-label={'Coefficient — '+(l.libelle||l.code)} value={l.regleAnnexe.coef||''}
+                      onChange={e=>reglerAnnexe(l.id,{...l.regleAnnexe,coef:e.target.value})}/></React.Fragment>}
+                </div>
+                {sug&&<div className="row xs" style={{gap:6,alignItems:'center',marginTop:4,flexWrap:'wrap'}}>
+                  <span className="mut">Suggestion d’après le libellé : {libelleGrandeurAnnexe(sug)}{gAnnexe?' ('+nb2(gAnnexe[sug])+')':''}</span>
+                  <button type="button" className="btn gh s" onClick={()=>reglerAnnexe(l.id,{grandeur:sug,coef:''})}>Prendre cette quantité</button></div>}
+                <div className="xs mut" style={{marginTop:4,lineHeight:1.5}}>
+                  {l.regleAnnexe?(gAnnexe?'Quantité : '+nb3(qteAnnexe(l.regleAnnexe,gAnnexe)):'Quantité : à venir des cotes')
+                    +' — elle suivra les cotes de l’annexe ; une quantité tapée à la main l’arrête. Le coefficient compte deux faces, des pertes…'
+                    :'Choisissez une grandeur : la quantité vient des cotes de l’annexe, et les suit.'}</div>
+              </div>})()}
               {plan&&<div className="quantite-plan" style={{marginTop:8}}>
                 <div className="lbl">QUANTITÉ DEPUIS LE PLAN DE LA VISITE</div>
                 <select className="in" style={{padding:'4px 6px',fontSize:12}} value={(l.regle&&l.regle.grandeur)||''}
@@ -13750,7 +13851,9 @@ function EnvoiMarchesSignes({data,ch,save}){
    (depuisProspect), ou dont le corps d'état a déjà son lot, est décoché
    d'office. L'entreprise est proposée quand le bordereau du poste n'en
    connaît qu'une. Les options vendues sont nommées, à reporter à la main
-   dans leur lot. */
+   dans leur lot ; une annexe vendue (garage…) propose, elle, chacun de ses
+   corps d'état comme un lot à part, « GROS ŒUVRE — GARAGE INDÉPENDANT »,
+   à la TVA de l'annexe — jamais mêlé au lot du même corps de la maison. */
 const cleLot=s=>deaccent(String(s||'')).toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
 /* ---------- un lot qui est en fait un achat chez un fournisseur ----------
    Un poste acheté en direct chez un fournisseur (menuiseries, matériaux…)
@@ -13800,11 +13903,13 @@ function lotsDepuisChiffrage(data,ch,p){
   /* un poste déjà passé en achat de matériaux est repris, lui aussi */
   const cs=((data&&data.commandes)||[]).filter(c=>c.chantierId===ch.id);
   const artisans=(data&&data.artisans)||[], tvaCh=tvaRate(ch);
-  return ((p&&p.postes)||[]).map(x=>{
-    /* les lignes telles qu'au chiffrage, sans la règle qui les liait au plan de la visite */
-    const lignes=((x.quantitatif&&x.quantitatif.lignes)||[]).map(l=>{const {regle,...r}=l;return {...r}});
+  /* o : l'annexe dont x est un corps d'état (null pour un poste) */
+  const proposer=(x,o)=>{
+    /* les lignes telles qu'au chiffrage, sans la règle qui les liait au plan de la visite ou aux cotes de l'annexe */
+    const lignes=((x.quantitatif&&x.quantitatif.lignes)||[]).map(l=>{const {regle,regleAnnexe,...r}=l;return {...r}});
     const avecArticles=lignes.some(estArticle);
-    let lot={lot:majCorps(x.libelle||'')||'Lot',artisanId:'',statut:'a_realiser',dateSignature:'',notes:'',factures:[],contratLien:'',
+    const nomLot=o?(majCorps(x.libelle||'')||'Corps d’état')+' — '+(majCorps(o.libelle||'')||'Annexe'):majCorps(x.libelle||'')||'Lot';
+    let lot={lot:nomLot,artisanId:'',statut:'a_realiser',dateSignature:'',notes:'',factures:[],contratLien:'',
       montantHT:avecArticles?quantitatifNet(lignes,remisePct(x)):Math.round((+x.montant||0)*100)/100,
       ...(lignes.length?{quantitatif:{...x.quantitatif,lignes}}:{}),
       ...(saisi(x.remisePct)?{remisePct:+x.remisePct||0}:{}),
@@ -13814,24 +13919,27 @@ function lotsDepuisChiffrage(data,ch,p){
     /* un taux de rétrocession changé au chiffrage sans être encore porté sur
        les prix : le lot prend les prix tels que le chiffrage les compte */
     if((+x.retroPct||0)!==(+x.retroPctApplique||0)&&(avecArticles||+x.prixBase>0))lot={...lot,...releverMarche(lot,x.retroPct)};
-    const t=posteTva(x,p);
+    const t=posteTva(o||x,p);
     if(t!==tvaCh)lot.tva=t;
     const {b,F}=fournisseursDuQuantitatif(data,x.quantitatif);
     const arts=bordArtisans(b).filter(id=>artisans.some(a=>a.id===id));
     if(arts.length===1)lot.artisanId=arts[0];
     const duPoste=m=>m.depuisProspect&&m.depuisProspect.prospectId===p.id&&m.depuisProspect.posteId===x.id;
     const repris=ms.find(duPoste)||cs.find(duPoste)||null;
-    const memeLot=repris?null:(ms.find(m=>cleLot(m.lot)&&cleLot(m.lot)===cleLot(x.libelle))
-      ||cs.find(c=>cleLot(c.designation)&&cleLot(c.designation)===cleLot(x.libelle))||null);
+    const memeLot=repris?null:(ms.find(m=>cleLot(m.lot)&&cleLot(m.lot)===cleLot(nomLot))
+      ||cs.find(c=>cleLot(c.designation)&&cleLot(c.designation)===cleLot(nomLot))||null);
     /* le quantitatif fait foi dans le lot ; s'il ne redonne pas le prix du chiffrage, on le dit */
     const vendu=Math.round(posteMontantVente(x)*100)/100;
-    return {poste:x,lot:{...lot,depuisProspect:{prospectId:p.id,posteId:x.id}},
+    return {poste:x,annexe:o?{id:o.id,libelle:o.libelle||''}:null,
+      lot:{...lot,depuisProspect:{prospectId:p.id,posteId:x.id,...(o?{optionId:o.id}:{})}},
       ecart:Math.abs((+lot.montantHT||0)-vendu)>=0.01?vendu:null,
       articles:lignes.filter(l=>estArticle(l)&&ligneQt(l)!==0).length,artisans:arts,repris,memeLot,
       /* le bordereau d'un fournisseur, sans artisan : un achat de matériaux, pas un marché */
       achat:F.length>0&&!arts.length,fournisseur:F.length===1?(F[0].nom||''):'',
       majPct:majorationPourCorps(data&&data.majorationsCorps,x.libelle),retroForfait:saisi(x.retroMontant)};
-  });
+  };
+  return [...((p&&p.postes)||[]).map(x=>proposer(x,null)),
+    ...optionsInclues(p).filter(optionComposee).flatMap(o=>o.corps.map(c=>proposer(c,o)))];
 }
 /* les lots cochés, avec l'entreprise choisie, ajoutés à la suite des autres ;
    un poste marqué « achat chez un fournisseur » devient un achat de matériaux */
@@ -13887,7 +13995,8 @@ function ChiffrageVersLots({data,ch,save}){
   const coches=L.filter(x=>!x.repris&&choix[x.poste.id]&&choix[x.poste.id].on);
   const enAchat=x=>!!(choix[x.poste.id]&&choix[x.poste.id].achat);
   const nLots=coches.filter(x=>!enAchat(x)).length, nAchats=coches.filter(enAchat).length;
-  const options=optionsInclues(p);
+  /* une annexe vendue est reprise corps par corps, plus haut : elle n'est pas à reporter à la main */
+  const options=optionsInclues(p).filter(o=>!optionComposee(o));
   const maj=(id,patch)=>setChoix(c=>({...c,[id]:{...c[id],...patch}}));
   const creer=()=>{
     const r=reprendreChiffrageEnLots(data,ch,p,choix);
@@ -13913,6 +14022,7 @@ function ChiffrageVersLots({data,ch,save}){
           <td style={{padding:'6px 4px'}}><input type="checkbox" disabled={!!x.repris} checked={!x.repris&&!!c.on}
             aria-label={'Reprendre le poste '+x.lot.lot} onChange={e=>maj(x.poste.id,{on:e.target.checked})}/></td>
           <td style={{padding:'6px 4px'}}><div className="b">{x.lot.lot}</div>
+            {x.annexe&&<div style={{color:NAVY}}>corps d’état de l’annexe vendue « {majCorps(x.annexe.libelle)} »</div>}
             <div className="mut">{x.articles?x.articles+' article'+(x.articles>1?'s':''):'sans quantitatif'}
               {+x.lot.retroPct>0&&voitRetro(data)?' · rétrocession '+nb2(x.lot.retroPct)+' %':''}{x.lot.tva!==undefined?' · TVA '+nb2(x.lot.tva)+' %':''}
               {remisePct(x.lot)?' · remise '+nb2(remisePct(x.lot))+' %':''}</div>
@@ -28725,13 +28835,169 @@ const appliquerPlanLignes=(lignes,plan)=>(lignes||[]).map(l=>{const v=l.regle?re
 const libellePiecesRegle=(regle,plan)=>{const ids=(regle&&regle.pieces)||[];
   return ids.length?((plan&&plan.pieces)||[]).filter(x=>ids.includes(x.id)).map(x=>x.nom).join(', '):'toute la maison'};
 
+/* ---------- les quantités d'une annexe, tirées de ses dimensions ----------
+   Un garage indépendant se chiffre sur quelques cotes : longueur (sens du
+   faîtage) et largeur hors tout, hauteur des murs à l'égout, épaisseur des
+   murs, forme et pente du toit, débord, ouvertures. Elles donnent les
+   grandeurs d'un métré (emprise, fondations à l'axe, murs, toiture pente
+   comprise — même règle 1 / cos(pente) que le chiffrage du relevé —,
+   gouttières, faîtage, rives…). Une ligne du quantitatif d'un corps de
+   l'annexe peut prendre sa quantité dans l'une d'elles (l.regleAnnexe :
+   grandeur et coefficient), et la suit quand les cotes changent ; une
+   quantité tapée retire la règle, comme pour le plan de la visite. Clé à
+   part de l.regle : le plan de la visite et ses mises à jour n'y touchent
+   jamais. Les valeurs proposées (hauteur, pente, débord, ouvertures) sont
+   courantes, à vérifier. Tests : t_option_annexe.js. */
+const ANNEXE_TOITS=[['2pans','2 pans'],['1pan','1 pan (monopente)'],['4pans','4 pans'],['plat','Toit plat']];
+const ANNEXE_OUVERTURES=[['pg','Portes de garage'],['ps','Portes de service'],['fe','Fenêtres']];
+const annexeNeuve=()=>({L:'',l:'',h:2.5,e:0.2,toit:'2pans',pente:35,debord:0.3,
+  pg:{nb:1,w:2.4,h:2},ps:{nb:0,w:0.9,h:2.15},fe:{nb:0,w:1,h:1}});
+const GRANDEURS_ANNEXE=[['emprise','Emprise au sol, hors tout (m²)'],['interieure','Surface intérieure — dalle (m²)'],
+  ['decapage','Décapage, 1 m autour (m²)'],['perimetre','Périmètre extérieur (ml)'],
+  ['fondations','Fondations et chaînages, à l’axe des murs (ml)'],['murs','Murs, ouvertures déduites (m²)'],
+  ['mursBruts','Murs, ouvertures comprises (m²)'],['pignons','Pignons (m²)'],['toiture','Toiture, pente comprise (m²)'],
+  ['egout','Égout — gouttières (ml)'],['faitage','Faîtage, ou rive haute d’un monopente (ml)'],['rives','Rives (ml)'],
+  ['aretiers','Arêtiers (ml)'],['acrotere','Acrotère — couvertine (ml)'],['ouvertures','Ouvertures (m²)'],
+  ['portesGarage','Portes de garage (nombre)'],['portesService','Portes de service (nombre)'],['fenetres','Fenêtres (nombre)']];
+/* les grandeurs qui n'ont pas de sens pour ce toit (un faîtage sur un toit plat) ne se proposent pas */
+const GRANDEURS_SANS_OBJET={'2pans':['aretiers','acrotere'],'1pan':['pignons','aretiers','acrotere'],
+  '4pans':['pignons','rives','acrotere'],plat:['pignons','egout','faitage','rives','aretiers']};
+const grandeursAnnexeListe=a=>GRANDEURS_ANNEXE.filter(([k])=>!(GRANDEURS_SANS_OBJET[(a&&a.toit)||'2pans']||[]).includes(k));
+const r2a=v=>Math.round((+v||0)*100)/100;
+/* null tant que longueur et largeur ne sont pas saisies : une quantité ne s'invente pas */
+function grandeursAnnexe(a){
+  const L=+(a&&a.L)||0, l=+(a&&a.l)||0;
+  if(!(L>0&&l>0))return null;
+  const num=(v,d)=>{const n=+v;return v===''||v===undefined||v===null||isNaN(n)?d:n};
+  const h=Math.max(0,num(a.h,0)), e=Math.max(0,num(a.e,0)), d=Math.max(0,num(a.debord,0));
+  const toit=ANNEXE_TOITS.some(t=>t[0]===a.toit)?a.toit:'2pans';
+  const pente=toit==='plat'?0:Math.min(80,Math.max(0,num(a.pente,0)));
+  const t=Math.tan(pente*Math.PI/180), c=Math.cos(pente*Math.PI/180);
+  const nb=k=>Math.max(0,Math.round(num(a[k]&&a[k].nb,0)));
+  const ouvertures=ANNEXE_OUVERTURES.reduce((s,[k])=>s+nb(k)*Math.max(0,num(a[k]&&a[k].w,0))*Math.max(0,num(a[k]&&a[k].h,0)),0);
+  const Ld=L+2*d, ld=l+2*d, perimetre=2*(L+l);
+  /* en monopente, la hauteur est celle du mur bas : le mur haut et les deux pignons montent de l × tan(pente) */
+  const pignons=toit==='2pans'?l*l*t/2:toit==='1pan'?l*l*t:0;
+  const mursBruts=perimetre*h+pignons+(toit==='1pan'?L*l*t:0);
+  const g={
+    emprise:L*l, interieure:Math.max(0,L-2*e)*Math.max(0,l-2*e), decapage:(L+2)*(l+2), perimetre,
+    fondations:Math.max(0,perimetre-4*e), mursBruts, murs:Math.max(0,mursBruts-ouvertures), pignons,
+    toiture:toit==='plat'?L*l:Ld*ld/c,
+    egout:toit==='2pans'?2*Ld:toit==='1pan'?Ld:toit==='4pans'?2*(Ld+ld):0,
+    /* 4 pans : le faîtage court sur le grand côté, les arêtiers montent du petit, quel que soit l'ordre de saisie */
+    faitage:toit==='2pans'||toit==='1pan'?Ld:toit==='4pans'?Math.abs(L-l):0,
+    rives:toit==='2pans'||toit==='1pan'?2*ld/c:0,
+    aretiers:toit==='4pans'?4*(Math.min(Ld,ld)/2)*Math.sqrt(2+t*t):0,
+    acrotere:toit==='plat'?perimetre:0, ouvertures,
+    portesGarage:nb('pg'), portesService:nb('ps'), fenetres:nb('fe')};
+  Object.keys(g).forEach(k=>{g[k]=r2a(g[k])});
+  return g;
+}
+const libelleGrandeurAnnexe=k=>(GRANDEURS_ANNEXE.find(g=>g[0]===k)||[])[1]||k;
+/* la quantité d'une ligne réglée sur l'annexe : la grandeur × le coefficient (1 par défaut) */
+function qteAnnexe(regle,g){
+  if(!regle||!regle.grandeur||!g||g[regle.grandeur]===undefined)return null;
+  const k=saisi(regle.coef)&&!isNaN(+regle.coef)?+regle.coef:1;
+  return r2a(g[regle.grandeur]*k);
+}
+/* le sens de la ligne (−1 : une ligne en moins) est gardé dans la règle, posé quand elle est réglée : relu
+   dans la quantité, il s'inverserait avec un coefficient négatif, ou se perdrait quand la grandeur passe par 0 */
+const signeRegleAnnexe=l=>{const r=l&&l.regleAnnexe;return r&&+r.signe===-1?-1:r&&+r.signe===1?1:signeQt(l)};
+const regleAnnexeQt=(l,g)=>{const v=qteAnnexe(l&&l.regleAnnexe,g);return v===null?null:signeRegleAnnexe(l)*v};
+const lignesAnnexeEnRetard=(lignes,g)=>(lignes||[]).filter(l=>l.regleAnnexe&&regleAnnexeQt(l,g)!==null&&Math.abs(regleAnnexeQt(l,g)-(+l.qt||0))>0.001);
+const appliquerAnnexeLignes=(lignes,g)=>(lignes||[]).map(l=>{const v=l.regleAnnexe?regleAnnexeQt(l,g):null;return v===null?l:{...l,qt:v}});
+/* les cotes ont changé : chaque corps dont des lignes suivent l'annexe se recalcule (montant compris) */
+const appliquerAnnexeCorps=(corps,g)=>(corps||[]).map(c=>{
+  const L=c&&c.quantitatif&&c.quantitatif.lignes;
+  if(!g||!L||!lignesAnnexeEnRetard(L,g).length)return c;
+  const N=appliquerAnnexeLignes(L,g);
+  return {...c,quantitatif:{...c.quantitatif,lignes:N},montant:quantitatifNet(N,remisePct(c))};
+});
+/* une grandeur proposée d'après le libellé et l'unité de l'article — une suggestion, jamais posée seule */
+const ANNEXE_MOTS=[
+  ['m2',/decapage|terre vegetale/,'decapage'],
+  ['m2',/dallage|dalle|herisson|polyane|film|treillis|beton de proprete|chape/,'interieure'],
+  ['m2',/enduit|crepi|ravalement|monocouche|peinture de facade/,'murs'],
+  ['m2',/agglo|parpaing|maconnerie|elevation|bloc|brique|mur/,'murs'],
+  ['m2',/etancheite|membrane|epdm/,'toiture'],
+  ['m2',/couverture|tuile|ardoise|bac acier|ecran|liteau|volige|charpente|fermette|chevron|toiture/,'toiture'],
+  ['ml',/gouttiere|cheneau|egout/,'egout'],
+  ['ml',/faitage|faitiere|rive haute/,'faitage'],
+  ['ml',/aretier/,'aretiers'],
+  ['ml',/rive/,'rives'],
+  ['ml',/acrotere|couvertine/,'acrotere'],
+  ['ml',/semelle|fondation|fouille|rigole|chainage|longrine|arase|soubassement|hydrofuge/,'fondations'],
+  ['u',/porte de garage|sectionnelle|basculante|enroulable/,'portesGarage'],
+  ['u',/porte de service|porte pleine|porte d.entree|bloc.porte/,'portesService'],
+  ['u',/fenetre|chassis|vasistas|lucarne|velux/,'fenetres'],
+];
+function grandeurSuggeree(l,a){
+  const u=String((l&&l.unite)||'').toLowerCase().replace('²','2').replace(/\s/g,'');
+  const unite=/^m2$/.test(u)?'m2':/^(ml|m)$/.test(u)?'ml':/^(u|un|unite|pce|pc|nb|ens)$/.test(u)?'u':'';
+  if(!unite)return null;
+  const t=deaccent(String((l&&l.libelle)||'')).toLowerCase();
+  const ok=grandeursAnnexeListe(a).map(x=>x[0]);
+  const m=ANNEXE_MOTS.find(([un,re,k])=>un===unite&&re.test(t)&&ok.includes(k));
+  return m?m[2]:null;
+}
+/* un corps d'état de l'annexe repris d'un bordereau : tous ses articles, quantités à saisir ; les prix
+   relevés de la rétrocession tout de suite (retroPctApplique), comme le fait « quitter le champ » sur un poste */
+function corpsDepuisBordereau(b,libelle,retroPct){
+  const r=saisi(retroPct)?+retroPct||0:(+(b&&b.retroPct)||0);
+  const lignes=((b&&b.articles)||[]).map(a=>{const base=arrondiPu(a.pu,b.aleasPct);
+    return {id:uid(),ref:a.id,code:a.code||'',libelle:a.libelle||'',unite:a.unite||'',pu:r>0&&r<100?prixAvecRetro(base,r):base,qt:''}});
+  return {id:uid(),libelle:libelle||majCorps(b&&b.corps)||'',montant:0,retroPct:r?r:'',...(r>0&&r<100?{retroPctApplique:r}:{}),
+    quantitatif:{bordereauId:b.id,nom:b.nom,lignes}};
+}
+/* un corps de l'annexe repris d'un poste de la maison : ses articles tels qu'au quantitatif du poste (second
+   bordereau compris, même si le bordereau a été supprimé depuis), aux mêmes prix et au même taux de
+   rétrocession, quantités vidées ; ni les règles du plan de la maison, ni ses intertitres de pièce. Un poste
+   sans article repart de son bordereau ; sans bordereau non plus, un corps à chiffrer. */
+function corpsDepuisPoste(po,B){
+  const q=po&&po.quantitatif, L=(q&&q.lignes)||[], lib=majCorps(po&&po.libelle);
+  if(L.some(estArticle)){
+    const lignes=L.filter(l=>!(ligneType(l)==='titre'&&l.piece)).map(l=>{const {regle,regleAnnexe,...r}=l;
+      return estArticle(r)?{...r,id:uid(),qt:''}:{...r,id:uid()}});
+    const {piecesEcartees,...qq}=q;
+    return {id:uid(),libelle:lib,montant:0,retroPct:saisi(po.retroPct)?po.retroPct:'',
+      ...(+po.retroPctApplique?{retroPctApplique:+po.retroPctApplique}:{}),quantitatif:{...qq,lignes}};
+  }
+  const b=q?(B||[]).find(x=>x.id===q.bordereauId):null;
+  return b?corpsDepuisBordereau(b,lib,po.retroPct):{id:uid(),libelle:lib,montant:'',retroPct:saisi(po&&po.retroPct)?po.retroPct:''};
+}
+/* d'où repartira ce corps, dit dans l'aperçu */
+const origineCorpsPoste=(po,B)=>{const q=po&&po.quantitatif, n=((q&&q.lignes)||[]).filter(estArticle).length;
+  if(n)return 'ses '+n+' article'+(n>1?'s':'')+' du quantitatif'+(q.nom?' « '+q.nom+' »':'');
+  const b=q?(B||[]).find(x=>x.id===q.bordereauId):null;
+  return b?'bordereau « '+b.nom+' »':'sans quantitatif, à chiffrer';};
+/* les corps d'état qu'un garage demande d'habitude, reconnus dans les postes de la maison */
+const CORPS_ANNEXE_HABITUELS=/terrassement|gros oeuvre|gros œuvre|maconnerie|charpente|couverture|gouttiere|zinguerie|facade|enduit|electricite|menuiseries? ext/;
+const corpsHabituelAnnexe=lib=>CORPS_ANNEXE_HABITUELS.test(deaccent(String(lib||'')).toLowerCase().replace(/œ/g,'oe'));
+/* les annexes déjà chiffrées dans les autres dossiers, pour repartir de l'une d'elles */
+const annexesDesProspects=(data,saufId)=>((data&&data.prospects)||[]).filter(p=>p&&p.id!==saufId)
+  .flatMap(p=>(p.optionsChiffrage||[]).filter(x=>optionComposee(x)&&x.corps.length).map(x=>({p,x})));
+/* une annexe reprise d'un autre dossier : ses corps (nouveaux identifiants), ses cotes, ses quantités et
+   prix tels qu'ils y étaient ; rien d'autre de l'option (inclusion, honoraires, TVA restent ceux d'ici) */
+const copieAnnexe=src=>{const c=JSON.parse(JSON.stringify(src));
+  return {annexe:{...annexeNeuve(),...(c.annexe||{})},corps:(c.corps||[]).map(k=>({...k,id:uid()}))}};
+/* « 6,00 × 3,50 m, 21 m² au sol » — pour la désignation de l'option au client */
+const annexeCotes=a=>{const g=grandeursAnnexe(a);if(!g)return '';
+  const f=v=>(+v).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2});
+  return f(a.L)+' × '+f(a.l)+' m, '+g.emprise.toLocaleString('fr-FR',{maximumFractionDigits:2})+' m² au sol';};
+/* ce que le client lit d'une annexe : ses cotes et les corps d'état compris, jamais leur prix ni leur rétrocession */
+const annexeDesignation=x=>{if(!optionComposee(x))return '';
+  const c=annexeCotes(x.annexe), C=x.corps.map(k=>String(k.libelle||'').trim().toLocaleLowerCase('fr-FR')).filter(Boolean);
+  return (c?' — '+c:'')+(C.length?' ; comprend : '+C.join(', '):'');};
+
 /* les visites, lues dans leur table (rien si elle n'est pas encore installée).
    Quoi qu'il arrive à cette lecture (table absente, réseau, réponse
    inattendue), le reste du suivi s'affiche : seul le bloc des visites
    s'efface ou dit qu'elles sont indisponibles. */
-function useVisitesReleve(){
-  const [st,setSt]=useState({etat:'chargement',liste:[]});
+/* actif=false : rien n'est lu (les corps d'état d'une annexe n'en ont pas besoin, l'option les porte) */
+function useVisitesReleve(actif){
+  const [st,setSt]=useState({etat:actif===false?'absent':'chargement',liste:[]});
   useEffect(()=>{let vivant=true;
+    if(actif===false)return ()=>{vivant=false};
     const fixer=x=>{if(vivant)setSt(x)};
     let demande;
     try{demande=sb.from('releve_visites').select('id,donnees,maj_le').order('maj_le',{ascending:false}).limit(200)}
@@ -29493,13 +29759,150 @@ function FicheProspect({p,data,save,maj,back,onModifier,onTransformer,ouvrir}){
    optionnelles : un même montage, mais chaque ligne porte en plus une case
    « Inclure dans le marché » — seules les cochées comptent dans le total
    du projet (prospectPostesHT s'en charge). */
-function PostesChiffrage({data,save,p,postes,onChange,options}){
+/* ---------- l'annexe en option, à l'écran ----------
+   Ses cotes (et les quantités qui en découlent, à vérifier), puis ses corps
+   d'état, chiffrés comme des postes. Pour démarrer vite : reprendre des corps
+   d'état de la maison (même bordereau, même taux de rétrocession, quantités
+   à saisir ou à prendre dans les cotes), ou repartir d'une annexe déjà
+   chiffrée dans un autre dossier (ses corps, quantités et prix tels qu'ils
+   y étaient, à vérifier). Changer une cote recalcule les lignes qui la
+   suivent, et seulement elles. Rien n'est ajouté sans clic. */
+function AnnexeOption({data,save,p,x,setPoste}){
+  const a={...annexeNeuve(),...(x.annexe||{})};
+  const g=grandeursAnnexe(a);
+  const [ajout,setAjout]=useState(null);
+  const [source,setSource]=useState('');
+  const B=(data&&data.bordereaux)||[];
+  const cotes=patch=>setPoste(prev=>{
+    const an={...annexeNeuve(),...(prev.annexe||{}),...patch};
+    const corps=appliquerAnnexeCorps(prev.corps,grandeursAnnexe(an));
+    return {...prev,annexe:an,corps,montant:sommeMontantsCorps(corps)};
+  });
+  const ouv=(k,patch)=>cotes({[k]:{...a[k],...patch}});
+  const setCorps=v=>setPoste(prev=>({...prev,corps:v,montant:sommeMontantsCorps(v)}));
+  /* les corps de la maison : ceux qu'un garage demande d'habitude sont cochés, sauf s'ils sont déjà là */
+  const postesMaison=((p&&p.postes)||[]).filter(po=>(po.libelle||'').trim());
+  const dejaLa=new Set(((x.corps)||[]).map(c=>cleLot(c.libelle)));
+  const ouvrirAjout=()=>setAjout(Object.fromEntries(postesMaison.map(po=>[po.id,!dejaLa.has(cleLot(po.libelle))&&corpsHabituelAnnexe(po.libelle)])));
+  const ajouter=()=>{
+    const neufs=postesMaison.filter(po=>ajout[po.id]).map(po=>corpsDepuisPoste(po,B));
+    if(!neufs.length)return;
+    setPoste(prev=>{const corps=appliquerAnnexeCorps([...(prev.corps||[]),...neufs],grandeursAnnexe({...annexeNeuve(),...(prev.annexe||{})}));
+      return {...prev,corps,montant:sommeMontantsCorps(corps)}});
+    setAjout(null);
+  };
+  const annexes=annexesDesProspects(data,p&&p.id);
+  /* des cotes déjà saisies ici restent : les corps copiés s'y recalculent (lignes réglées sur les cotes) ;
+     sinon celles de l'annexe d'origine. Le nom laissé par défaut prend celui de l'annexe d'origine. */
+  const cotesSaisies=!!grandeursAnnexe(a);
+  const repartir=()=>{
+    const src=annexes[+source];if(!src)return;
+    const c=copieAnnexe(src.x);
+    setPoste(prev=>{
+      const ici={...annexeNeuve(),...(prev.annexe||{})}, garder=!!grandeursAnnexe(ici);
+      const an=garder?ici:c.annexe, corps=garder?appliquerAnnexeCorps(c.corps,grandeursAnnexe(ici)):c.corps;
+      const nomParDefaut=!String(prev.libelle||'').trim()||majCorps(prev.libelle)==='GARAGE INDÉPENDANT';
+      return {...prev,libelle:nomParDefaut&&src.x.libelle?src.x.libelle:prev.libelle,annexe:an,corps,montant:sommeMontantsCorps(corps),
+        annexeSource:{prospectId:src.p.id,nom:src.p.nom||'',libelle:src.x.libelle||'',cotes:garder?'gardees':'reprises'}};
+    });
+    setSource('');
+  };
+  const champ=(lib,k,o)=><label className="xs" style={{display:'flex',flexDirection:'column',gap:2,flex:(o&&o.flex)||'1 1 110px',minWidth:0}}>
+    <span className="mut">{lib}</span>
+    <input className="in" type="number" step={(o&&o.step)||'0.01'} min="0" style={{padding:'4px 6px',fontSize:12}} aria-label={lib+' de l’annexe'}
+      value={a[k]===undefined||a[k]===null?'':a[k]} onChange={e=>cotes({[k]:e.target.value})}/></label>;
+  const nbOuv=(k,lib)=><div key={k} className="row xs" style={{gap:6,alignItems:'center',flexWrap:'wrap'}}>
+    <span className="mut" style={{flex:'0 0 120px'}}>{lib}</span>
+    <input className="in" type="number" step="1" min="0" style={{padding:'3px 6px',fontSize:12,width:56}} aria-label={lib+' — nombre'}
+      value={a[k]&&saisi(a[k].nb)?a[k].nb:''} onChange={e=>ouv(k,{nb:e.target.value})}/>
+    <span className="mut">de</span>
+    <input className="in" type="number" step="0.01" min="0" style={{padding:'3px 6px',fontSize:12,width:64}} aria-label={lib+' — largeur'}
+      value={a[k]&&saisi(a[k].w)?a[k].w:''} onChange={e=>ouv(k,{w:e.target.value})}/>
+    <span className="mut">×</span>
+    <input className="in" type="number" step="0.01" min="0" style={{padding:'3px 6px',fontSize:12,width:64}} aria-label={lib+' — hauteur'}
+      value={a[k]&&saisi(a[k].h)?a[k].h:''} onChange={e=>ouv(k,{h:e.target.value})}/>
+    <span className="mut">m</span></div>;
+  return <div className="annexe-option" style={{marginTop:6,padding:'8px 10px',borderRadius:8,border:'1px solid '+RULE,background:'#FBFAF7'}}>
+    <div className="xs b" style={{color:NAVY,letterSpacing:'.03em',marginBottom:4}}>COTES DE L’ANNEXE</div>
+    <div className="row" style={{gap:8,flexWrap:'wrap',marginBottom:6}}>
+      {champ('Longueur, sens du faîtage (m)','L')}
+      {champ('Largeur, côté pignons (m)','l')}
+      {champ('Hauteur des murs à l’égout (m)','h')}
+      {champ('Épaisseur des murs (m)','e')}
+    </div>
+    <div className="row" style={{gap:8,flexWrap:'wrap',marginBottom:6,alignItems:'flex-end'}}>
+      <label className="xs" style={{display:'flex',flexDirection:'column',gap:2,flex:'1 1 150px'}}>
+        <span className="mut">Toiture</span>
+        <select className="in" style={{padding:'4px 6px',fontSize:12}} aria-label="Toiture de l’annexe" value={a.toit} onChange={e=>cotes({toit:e.target.value})}>
+          {ANNEXE_TOITS.map(([k,t])=><option key={k} value={k}>{t}</option>)}</select></label>
+      {a.toit!=='plat'&&champ('Pente (°)','pente',{step:'1'})}
+      {a.toit!=='plat'&&champ('Débord de toit (m)','debord')}
+    </div>
+    <div style={{display:'flex',flexDirection:'column',gap:4,marginBottom:6}}>
+      {ANNEXE_OUVERTURES.map(([k,lib])=>nbOuv(k,lib))}</div>
+    <div className="xs mut" style={{lineHeight:1.5,marginBottom:6}}>Hauteur, pente, débord et ouvertures sont proposés à des valeurs courantes : à vérifier sur le plan.</div>
+    {g?<div className="annexe-grandeurs xs" style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(230px,1fr))',gap:'2px 14px',
+      padding:'6px 8px',borderRadius:6,background:'#F4F1EB',marginBottom:6}}>
+      {grandeursAnnexeListe(a).map(([k,t])=><div key={k} className="sp"><span className="mut">{t}</span><b>{nb2(g[k])}</b></div>)}
+    </div>
+    :<div className="xs" style={{color:AMBER,marginBottom:6}}>Saisissez la longueur et la largeur : les quantités (emprise, fondations, murs, toiture…) en viendront.</div>}
+    {g&&<div className="xs mut" style={{lineHeight:1.5,marginBottom:8}}>Les surfaces annexes du projet (ratio au m², taxe d’aménagement) ne changent pas d’elles-mêmes :
+      reportez-y les {nb2(g.interieure)} m² intérieurs si l’annexe est retenue.</div>}
+    {x.annexeSource&&<div className="xs" style={{marginBottom:6,padding:'4px 8px',borderRadius:6,background:'#FBF3E2',borderLeft:'3px solid '+AMBER,lineHeight:1.5}}>
+      Repartie de l’annexe « {x.annexeSource.libelle||'annexe'} » du dossier {x.annexeSource.nom||'—'} : {x.annexeSource.cotes==='gardees'
+        ?'les cotes saisies ici sont gardées (les lignes réglées sur les cotes s’y sont recalculées), les autres quantités et les prix sont ceux d’origine'
+        :'cotes, quantités et prix tels qu’ils y étaient'}, à vérifier.</div>}
+    <div className="row" style={{gap:8,alignItems:'center',flexWrap:'wrap',marginBottom:6}}>
+      {postesMaison.length>0&&!ajout&&<button className="btn gh s" onClick={ouvrirAjout}>Reprendre des corps d’état de la maison</button>}
+      {!(x.corps||[]).length&&annexes.length>0&&<React.Fragment>
+        <select className="in" style={{width:'auto',maxWidth:300,fontSize:12,padding:'4px 6px'}} aria-label="Annexe déjà chiffrée dans un autre dossier"
+          value={source} onChange={e=>setSource(e.target.value)}>
+          <option value="">Repartir d’une annexe déjà chiffrée…</option>
+          {annexes.map((s,i)=><option key={i} value={i}>{(s.p.nom||'Dossier')+' — '+(majCorps(s.x.libelle)||'annexe')
+            +(annexeCotes(s.x.annexe)?' ('+annexeCotes(s.x.annexe)+')':'')+' — '+eur(posteMontantMajore(s.x,data&&data.majorationsCorps))+' HT'}</option>)}
+        </select>
+        <button className="btn gh s" disabled={source===''} onClick={repartir}>Repartir de cette annexe</button>
+        {source!==''&&<span className="xs mut">{cotesSaisies?'Vos cotes seront gardées.':'Ses cotes seront reprises.'}</span>}</React.Fragment>}
+    </div>
+    {ajout&&<div className="annexe-ajout xs" style={{marginBottom:8,padding:'8px 10px',borderRadius:6,background:'#F4F1EB',borderLeft:'3px solid '+NAVY,lineHeight:1.5}}>
+      <div className="b" style={{color:NAVY,marginBottom:4}}>CORPS D’ÉTAT REPRIS DE LA MAISON</div>
+      <div className="mut" style={{marginBottom:6}}>Chaque corps coché repart des articles du poste de la maison, aux mêmes prix (second bordereau compris),
+        quantités vidées : à saisir ou à prendre dans les cotes{voitRetro(data)?' ; même taux de rétrocession':''}. Un poste sans quantitatif repart de son bordereau,
+        sinon il donne un corps à chiffrer.</div>
+      {postesMaison.map(po=>{
+        return <label key={po.id} className="row" style={{gap:6,alignItems:'center',padding:'2px 0',cursor:'pointer'}}>
+          <input type="checkbox" checked={!!ajout[po.id]} aria-label={'Reprendre le corps d’état '+majCorps(po.libelle)}
+            onChange={e=>setAjout(c=>({...c,[po.id]:e.target.checked}))}/>
+          <span className="b">{majCorps(po.libelle)}</span>
+          <span className="mut">— {origineCorpsPoste(po,B)}
+            {voitRetro(data)&&+po.retroPct>0?' · rétrocession '+nb2(po.retroPct)+' %':''}
+            {dejaLa.has(cleLot(po.libelle))?' · déjà dans l’annexe':''}</span></label>})}
+      <div className="row" style={{gap:8,marginTop:6}}>
+        <button className="btn acc s" disabled={!postesMaison.some(po=>ajout[po.id])} onClick={ajouter}>
+          Ajouter {postesMaison.filter(po=>ajout[po.id]).length} corps d’état</button>
+        <button className="btn gh s" onClick={()=>setAjout(null)}>Annuler</button></div>
+    </div>}
+    <PostesChiffrage data={data} save={save} p={p} postes={x.corps||[]} onChange={setCorps} corpsAnnexe={{annexe:a}}/>
+  </div>;
+}
+/* corpsAnnexe ({annexe}) : la liste est celle des corps d'état d'une annexe en option — mêmes postes,
+   mais la TVA est celle de l'option et les quantités viennent des cotes de l'annexe, pas du plan */
+function PostesChiffrage({data,save,p,postes,onChange,options,corpsAnnexe}){
   const L=postes||[];
   /* le plan de la visite du prospect : les quantités des lignes peuvent en venir */
-  const visitesP=useVisitesReleve(), planP=visitesP.etat==='ok'&&p?planDuProspect(p,visitesP.liste):null;
+  const visitesP=useVisitesReleve(!corpsAnnexe), planP=!corpsAnnexe&&visitesP.etat==='ok'&&p?planDuProspect(p,visitesP.liste):null;
   const set=(id,d)=>onChange(L.map(x=>x.id===id?{...x,...d}:x));
   const setPoste=(id,fn)=>onChange(L.map(x=>x.id===id?(typeof fn==='function'?fn(x):fn):x));
-  const dl=options?'pcorpsopt':'pcorps';
+  /* plusieurs annexes sur la page : chacune sa liste de corps d'état */
+  const [idCorpsAnnexe]=useState(()=>'pcorpsann-'+uid());
+  const dl=corpsAnnexe?idCorpsAnnexe:options?'pcorpsopt':'pcorps';
+  /* retirer une annexe ou un corps chiffré : tout un quantitatif part avec, on demande d'abord */
+  const retirer=x=>{
+    const plein=optionComposee(x)?x.corps.length>0:corpsAnnexe&&((x.quantitatif&&(x.quantitatif.lignes||[]).some(l=>estArticle(l)&&ligneQt(l)!==0))||+x.montant);
+    if(plein&&!confirm((optionComposee(x)?'Retirer l’annexe « '+(x.libelle||'annexe')+' » et tous ses corps d’état ?'
+      :'Retirer le corps d’état « '+(x.libelle||'sans libellé')+' » et son chiffrage ?')))return;
+    onChange(L.filter(y=>y.id!==x.id));
+  };
   const majTarifs=data&&data.majorationsCorps;
   /* l'impact d'une option sur la marge se lit sur le projet tel qu'il est
      réellement en train de se saisir — les autres options, pas encore
@@ -29568,7 +29971,7 @@ function PostesChiffrage({data,save,p,postes,onChange,options}){
      le doigt plutôt que d'imposer l'ordre où les postes ont été créés. */
   const ordonnerPostes=(de,vers)=>onChange(deplacer(L,de,vers));
   const glisse=useGlisser(L.length,ordonnerPostes);
-  return <Fld label={options?'OPTIONS DE CHIFFRAGE':'CHIFFRAGE PAR POSTE'}>
+  return <Fld label={corpsAnnexe?'CORPS D’ÉTAT DE L’ANNEXE':options?'OPTIONS DE CHIFFRAGE':'CHIFFRAGE PAR POSTE'}>
     {options&&<div className="xs mut" style={{marginTop:-6,marginBottom:10,lineHeight:1.5}}>
       Prestations proposées au client, pas encore décidées. Cochez « Inclure dans le marché »
       pour celles qui doivent compter dans le total du projet. Une moins-value retire une prestation
@@ -29581,24 +29984,30 @@ function PostesChiffrage({data,save,p,postes,onChange,options}){
         <Poignee onPointerDown={e=>glisse.saisir(i,e)} titre={'Déplacer '+(options?(x.moinsValue?'cette moins-value':'cette option'):'ce poste')}/>
         {x.moinsValue&&<span className="xs b" title="Prestation retirée du marché : comptée en moins"
           style={{color:TERRA,border:'1px solid '+TERRA,borderRadius:4,padding:'1px 5px',flex:'0 0 auto'}}>− MOINS-VALUE</span>}
-        <input className="in" style={{flex:1,minWidth:0,textTransform:'uppercase'}} list={dl} value={x.libelle||''}
-          placeholder={x.moinsValue?'Prestation retirée':'Corps d’état'} onChange={e=>set(x.id,{libelle:e.target.value})}/>
-        <input className="in" style={{width:110,flex:'0 0 auto',background:x.quantitatif?'#F2EFE9':null}}
+        {optionComposee(x)&&<span className="xs b" title="Un ouvrage complet en option : plusieurs corps d’état"
+          style={{color:NAVY,border:'1px solid '+NAVY,borderRadius:4,padding:'1px 5px',flex:'0 0 auto'}}>ANNEXE</span>}
+        <input className="in" style={{flex:1,minWidth:0,textTransform:'uppercase'}} list={optionComposee(x)?undefined:dl} value={x.libelle||''}
+          aria-label={optionComposee(x)?'Nom de l’annexe':undefined}
+          placeholder={optionComposee(x)?'Garage indépendant, abri…':x.moinsValue?'Prestation retirée':'Corps d’état'} onChange={e=>set(x.id,{libelle:e.target.value})}/>
+        {optionComposee(x)
+          ?<span className="b sm annexe-total" style={{width:110,flex:'0 0 auto',textAlign:'right'}}
+            title="La somme de ses corps d’état">{eur(posteMontantMajore(x,majTarifs))} HT</span>
+          :<input className="in" style={{width:110,flex:'0 0 auto',background:x.quantitatif?'#F2EFE9':null}}
           type="number" value={x.montant||''} disabled={!!x.quantitatif}
-          placeholder={x.moinsValue?'€ HT retiré':'€ HT'} onChange={e=>set(x.id,{montant:e.target.value})}/>
-        <select className="in tva-poste" style={{width:96,flex:'0 0 auto'}} aria-label={'TVA du poste — '+(x.libelle||'sans libellé')}
-          title="Taux de TVA de ce poste (vide : celui du projet)"
+          placeholder={x.moinsValue?'€ HT retiré':'€ HT'} onChange={e=>set(x.id,{montant:e.target.value})}/>}
+        {!corpsAnnexe&&<select className="in tva-poste" style={{width:96,flex:'0 0 auto'}} aria-label={'TVA du poste — '+(x.libelle||'sans libellé')}
+          title={optionComposee(x)?'Taux de TVA de l’annexe, pour tous ses corps d’état (vide : celui du projet)':'Taux de TVA de ce poste (vide : celui du projet)'}
           value={x.tva===undefined||x.tva===null?'':String(x.tva)} onChange={e=>set(x.id,{tva:e.target.value===''?'':+e.target.value})}>
           <option value="">TVA {nb2(prospectTva(p))} %</option>
           {[20,10,5.5].map(t=><option key={t} value={String(t)}>{nb2(t)} %</option>)}
-        </select>
+        </select>}
         <button className="xs" style={{color:MUTED,background:'none',border:'none',padding:'0 4px'}}
-          onClick={()=>onChange(L.filter(y=>y.id!==x.id))}>✕</button>
+          aria-label={'Retirer '+(x.libelle||'cette ligne')} onClick={()=>retirer(x)}>✕</button>
       </div>
       {/* le prix saisi (ou repris du bordereau) reste la base ; la majoration par
           corps d'état, réglée dans l'onglet PRIX, ne fait que s'y ajouter à
           l'affichage et dans les calculs — jamais dans ce champ */}
-      {!!majorationPourCorps(majTarifs,x.libelle)&&<div className="xs mut" style={{marginTop:3,paddingLeft:2}}>
+      {!optionComposee(x)&&!!majorationPourCorps(majTarifs,x.libelle)&&<div className="xs mut" style={{marginTop:3,paddingLeft:2}}>
         Majoration {majCorps(x.libelle)} {majorationPourCorps(majTarifs,x.libelle)>0?'+':''}{nb2(majorationPourCorps(majTarifs,x.libelle))} %
         → {eur(posteMontantMajore(x,majTarifs))} HT retenu
       </div>}
@@ -29607,7 +30016,7 @@ function PostesChiffrage({data,save,p,postes,onChange,options}){
         <span className="mut">{x.moinsValue?'Déduire du marché':'Inclure dans le marché'}</span>
         {x.moinsValue&&+x.montant>0&&<span className="b" style={{color:TERRA}}>{eur(optionPrix(x,majTarifs,pLive))} HT</span>}
       </label>}
-      {options&&pLive&&!!x.montant&&(()=>{const im=impactOption(pLive,x,majTarifs);return im.coutHT!==0&&
+      {options&&pLive&&!!(optionComposee(x)?posteMontantMajore(x,majTarifs):x.montant)&&(()=>{const im=impactOption(pLive,x,majTarifs);return im.coutHT!==0&&
         <div className="xs mut" style={{marginTop:3,paddingLeft:2,lineHeight:1.5}}>
           Impact sur le projet : {im.margeHT>=0?'+':''}{eur(im.margeHT)} de marge
           {im.coefficientSans!==null&&im.coefficientAvec!==null
@@ -29618,7 +30027,7 @@ function PostesChiffrage({data,save,p,postes,onChange,options}){
       {/* une option qui remplace une prestation déjà chiffrée ne coûte que
           l'écart entre les deux : la prestation initiale se choisit parmi les
           postes du chiffrage (suivie s'il change) ou se saisit */}
-      {options&&!x.moinsValue&&<div className="row xs mut" style={{gap:6,alignItems:'center',marginTop:4,paddingLeft:2,flexWrap:'wrap'}}>
+      {options&&!x.moinsValue&&!optionComposee(x)&&<div className="row xs mut" style={{gap:6,alignItems:'center',marginTop:4,paddingLeft:2,flexWrap:'wrap'}}>
         <span>Prestation initiale à déduire</span>
         <select className="in" style={{width:'auto',maxWidth:280,flex:'0 1 auto',fontSize:12,padding:'4px 6px'}} aria-label="Prestation initiale à déduire"
           value={!x.initiale?'':x.initiale.type==='montant'?'__montant':(x.initiale.posteId||'')}
@@ -29639,7 +30048,7 @@ function PostesChiffrage({data,save,p,postes,onChange,options}){
             onChange={e=>set(x.id,{initiale:{...x.initiale,libelle:e.target.value}})}/>
         </React.Fragment>}
       </div>}
-      {voitRetro(data)&&<React.Fragment>
+      {voitRetro(data)&&!optionComposee(x)&&<React.Fragment>
       <div className="row xs mut" style={{gap:6,alignItems:'center',marginTop:3,paddingLeft:2,flexWrap:'wrap'}}>
         <span>Rétrocession</span>
         <input className="in" style={{width:60,flex:'0 0 auto'}} type="number" step="0.1" value={x.retroPct||''}
@@ -29684,12 +30093,19 @@ function PostesChiffrage({data,save,p,postes,onChange,options}){
             :'le taux de marge du projet'+(p&&+p.margePct?' ('+nb2(p.margePct)+' %)':'')+' s’applique'}</span>}
       </div>}
       {/* le prix de l'option pas à pas : ce qui se déduit, ce qui s'ajoute */}
-      {options&&(optionAvecInitiale(x)||optionAHonoraires(x))&&(()=>{
+      {options&&(optionAvecInitiale(x)||optionAHonoraires(x)||(optionComposee(x)&&x.corps.length>0))&&(()=>{
         const ini=optionAvecInitiale(x), d=ini?optionDetail(x,majTarifs,pLive):null, hono=optionAHonoraires(x);
         const prix=optionPrix(x,majTarifs,pLive);
         return <div className="xs" data-option-prix={x.id} style={{marginTop:4,marginLeft:2,padding:'6px 8px',borderRadius:6,maxWidth:520,
           background:'#F4F1EB',borderLeft:'3px solid '+NAVY,lineHeight:1.6}}>
-          {ini?<React.Fragment>
+          {optionComposee(x)?<React.Fragment>
+            {x.corps.map(c=><div key={c.id} className="sp"><span className="mut">{majCorps(c.libelle)||'Corps d’état sans libellé'}
+              {voitRetro(data)&&posteRetro(c,majTarifs)?' (rétrocession '+eurDoc(posteRetro(c,majTarifs))+')':''}</span>
+              <span>{eurDoc(posteMontantMajore(c,majTarifs))}</span></div>)}
+            <div className="sp"><span className="mut">= Montant de l’annexe{voitRetro(data)&&posteRetro(x,majTarifs)?' (dont rétrocession '+eurDoc(posteRetro(x,majTarifs))+')':''}</span>
+              <span>{eurDoc(optionMontant(x,majTarifs,pLive))}</span></div>
+          </React.Fragment>
+          :ini?<React.Fragment>
             <div className="sp"><span className="mut">Prestation choisie{!voitRetro(data)?'':+x.retroPct>0?' (rétrocession '+nb2(x.retroPct)+' % comprise)':' (sans rétrocession)'}</span><span>{eurDoc(d.choisi)}</span></div>
             <div className="sp"><span className="mut">− Prestation initiale{d.initiale.libelle?' : '+d.initiale.libelle:''}{d.initiale.poste?' (au chiffrage)':''}</span>
               <span>{d.initiale.perdu?'—':'− '+eurDoc(d.initiale.montant)}</span></div>
@@ -29702,19 +30118,24 @@ function PostesChiffrage({data,save,p,postes,onChange,options}){
           <div className="sp b" style={{color:NAVY}}><span>Prix de l’option{hono?', honoraires compris':''}</span><span>{eurDoc(prix)} HT</span></div>
           {ini&&prix<0&&<div className="mut">La prestation choisie coûte moins que la prestation initiale : l’option est une moins-value.</div>}
         </div>})()}
-      <div className="row xs mut" style={{gap:6,alignItems:'center',marginTop:3,paddingLeft:2}}>
+      {!optionComposee(x)&&<div className="row xs mut" style={{gap:6,alignItems:'center',marginTop:3,paddingLeft:2}}>
         <span>Augmentation des prix unitaires</span>
         <input className="in" style={{width:60,flex:'0 0 auto'}} type="number" step="0.1" value={x.majPct||''}
           placeholder="%" onChange={e=>set(x.id,{majPct:e.target.value})}/>
         <span>%</span>
         <button className="btn gh s" disabled={!(+x.majPct)} onClick={()=>appliquerMajPoste(x.id)}>Appliquer</button>
-      </div>
-      <Quantitatif data={data} f={x} setF={fn=>setPoste(x.id,fn)} save={save} champ="montant" plan={planP}/>
+      </div>}
+      {optionComposee(x)
+        ?<AnnexeOption data={data} save={save} p={p} x={x} setPoste={fn=>setPoste(x.id,fn)}/>
+        :<Quantitatif data={data} f={x} setF={fn=>setPoste(x.id,fn)} save={save} champ="montant"
+          plan={corpsAnnexe?null:planP} annexe={corpsAnnexe?corpsAnnexe.annexe:undefined}/>}
     </div>)}
     <datalist id={dl}>{CORPS_CHIFFRAGE.map(c=><option key={c} value={c}/>)}</datalist>
     <div className="row" style={{gap:10,alignItems:'center',marginTop:4,flexWrap:'wrap'}}>
       <button className="btn gh s" onClick={()=>onChange([...L,{id:uid(),libelle:'',montant:'',retroPct:''}])}>
-        {options?'+ Option':'+ Poste'}</button>
+        {corpsAnnexe?'+ Corps d’état':options?'+ Option':'+ Poste'}</button>
+      {options&&<button className="btn gh s" title="Un ouvrage complet en option (garage indépendant, abri…) : plusieurs corps d’état, quantités tirées de ses cotes"
+        onClick={()=>onChange([...L,{id:uid(),libelle:'GARAGE INDÉPENDANT',montant:0,retroPct:'',annexe:annexeNeuve(),corps:[]}])}>+ Annexe (garage…)</button>}
       {options&&<button className="btn gh s" title="Retirer une prestation du marché : son montant se compte en moins"
         onClick={()=>onChange([...L,{id:uid(),libelle:'',montant:'',retroPct:'',moinsValue:true}])}>+ Moins-value</button>}
       {options&&<select className="in" style={{width:'auto',maxWidth:220,fontSize:12,padding:'4px 6px'}} value=""
@@ -29722,7 +30143,7 @@ function PostesChiffrage({data,save,p,postes,onChange,options}){
         <option value="">Modèle…</option>
         {OPTIONS_MODELES.map(m=><option key={m} value={m}>{m}</option>)}
       </select>}
-      {L.length>0&&<span className="xs b">Total {eur(total)} HT</span>}
+      {L.length>0&&<span className="xs b">{corpsAnnexe?'Total de l’annexe':'Total'} {eur(total)} HT</span>}
       {options&&L.length>0&&<span className="xs mut">dont {eur(totalInclues)} HT inclus au marché</span>}
       {options&&totalMV>0&&<span className="xs mut">moins-values : {eur(-totalMV)} HT</span>}
       {options&&totalHono!==0&&<span className="xs mut">honoraires CP compris : {eur(totalHono)} HT</span>}
@@ -30320,6 +30741,18 @@ function DetailProspect({p,maj,data,onModifier,onPtr}){
             rétrocession {retroTauxAffiche(x)==='Forfait'?'forfait':x.retroPct+' %'} soit {eur(posteRetro(x,data.majorationsCorps))}</div>}
         </div>)}
       </div>}
+      {(()=>{const O=(p.optionsChiffrage||[]).filter(x=>(x.libelle||'').trim()||optionComposee(x));const mt=data.majorationsCorps;
+        return O.length>0&&<div className="xs options-lecture" style={{marginBottom:10}}>
+        <div className="b" style={{color:NAVY,marginBottom:4}}>Options</div>
+        {O.map(x=><div key={x.id} style={{padding:'2px 0'}}>
+          <div className="sp"><span className="mut">{majCorps(x.libelle)||'Option'}{optionComposee(x)&&annexeCotes(x.annexe)?' — '+annexeCotes(x.annexe):''}
+            {' · '}{x.moinsValue?(x.incluse?'déduite':'proposée'):(x.incluse?'incluse':'en option')}</span>
+            <span>{eur(optionPrix(x,mt,p))} HT</span></div>
+          {optionComposee(x)&&x.corps.map(c=><div key={c.id} className="sp" style={{paddingLeft:12}}>
+            <span className="mut">{majCorps(c.libelle)||'Corps d’état'}</span>
+            <span>{eur(posteMontantMajore(c,mt))} HT{voitRetro(data)&&posteRetro(c,mt)?' · rétrocession '+eur(posteRetro(c,mt)):''}</span></div>)}
+        </div>)}
+      </div>})()}
       <RecapChiffrage p={p} interne majTarifs={data.majorationsCorps} sansRetro={!voitRetro(data)}/>
       {p.reponse&&<div className="xs" style={{marginTop:10,marginBottom:10,padding:'8px 10px',borderRadius:8,background:'#F4F1EB',lineHeight:1.6}}>
         <b style={{color:NAVY}}>Votre réponse</b><div style={{marginTop:3,whiteSpace:'pre-wrap'}}>{p.reponse}</div></div>}
