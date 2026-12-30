@@ -287,6 +287,36 @@ qu'on ait à les redire.
   `STATUTS_ANCIENS`) restent lisibles et proposés dans la liste du lot qui
   les porte, jamais réécrits ; `marcheSigne` compte toujours « En cours » et
   « Réceptionné » comme signés. Tests : `t_statuts_marche.js`.
+- **Annexe en option** (garage indépendant, abri… : fiche prospect, options
+  de chiffrage, « + Annexe (garage…) », `AnnexeOption`) : une option qui porte
+  plusieurs corps d'état (`x.corps`, `optionComposee`), chacun chiffré comme
+  un poste (montant ou quantitatif d'un bordereau, rétrocession, majoration
+  par corps) ; la TVA et les honoraires restent ceux de l'option, jamais de
+  prestation initiale ni de moins-value ; `x.montant` suit la somme des corps
+  (`sommeMontantsCorps`), les calculs passent par `posteMontantMajore`,
+  `posteMontantVente`, `posteRetro`. Ses cotes (`x.annexe` : longueur,
+  largeur, hauteur, épaisseur, toiture 2 pans / 1 pan / 4 pans / plat,
+  pente, débord, portes et fenêtres) donnent un métré (`grandeursAnnexe` :
+  emprise, dalle, décapage, fondations à l'axe, murs ouvertures déduites,
+  pignons, toiture pente comprise, égout, faîtage, rives, arêtiers,
+  acrotère, ouvertures) qu'une ligne du quantitatif d'un corps peut suivre
+  (`l.regleAnnexe` : grandeur × coefficient, jamais `l.regle`) ; changer une
+  cote recalcule ces lignes seules (`appliquerAnnexeCorps`), une quantité
+  tapée retire la règle ; grandeur suggérée d'après le libellé
+  (`grandeurSuggeree`), jamais appliquée sans clic. Départ rapide : reprendre
+  des corps de la maison (aperçu, `corpsHabituelAnnexe`, bordereau du poste
+  et son taux de rétrocession, `corpsDepuisBordereau`) ou repartir d'une
+  annexe chiffrée dans un autre dossier (`annexesDesProspects`,
+  `copieAnnexe`, trace `annexeSource`). Les surfaces annexes du projet ne
+  changent pas d'elles-mêmes. Au client : cotes et corps compris
+  (`annexeDesignation`), un seul prix ; le détail par corps d'état donne
+  chaque corps d'une annexe incluse. Chiffrage interne (Word, Excel) : ses
+  corps, leur rétrocession et leur quantitatif. Vendue, chaque corps se
+  reprend en lot à part (« GROS ŒUVRE — GARAGE INDÉPENDANT »,
+  `lotsDepuisChiffrage`, TVA de l'annexe, trace `optionId`). `Quantitatif`
+  prop `annexe` ; la remise négociée écrit le champ du quantitatif
+  (`montant` d'un poste, plus `montantHT`). Tests : `t_option_annexe.js`,
+  `option_annexe_navigateur.js`.
 - **Deuxième chiffrage pour le même client** (fiche prospect, sous le nom :
   « ＋ Nouveau chiffrage pour ce client », `ChiffragesClient`) : aperçu
   d'abord (nom proposé `nomNouveauChiffrage` : « … — chiffrage 2 »,
