@@ -2328,14 +2328,21 @@ const lignePT=l=>Math.round(ligneQt(l)*lignePU(l)*100)/100;
    intertitre sans la marque (ceux d'avant, et celui d'un second corps d'état)
    s'imprime comme avant. */
 const estTitrePiece=l=>ligneType(l)==='titre'&&!!(l&&l.piece);
-/* aucun article servi entre cet intertitre et le suivant */
-const titreSansArticleServi=(L,i)=>{
-  for(let j=i+1;j<L.length;j++){const l=L[j];if(ligneType(l)==='titre')return true;if(estArticle(l)&&ligneQt(l)!==0)return false}
+/* Un intertitre qui n'annonce rien : aucun article servi (ni, à l'impression,
+   aucune précision — elle se lirait sinon sous la pièce d'avant) jusqu'à
+   l'intertitre suivant. Posé juste au-dessus d'un autre (« Étage » puis
+   « Chambre 1 »), il les chapeaute : ce qui suit ses sous-titres compte pour
+   lui, jusqu'au prochain intertitre sans la marque de pièce. */
+const titreVide=(L,i,notesComptent)=>{
+  const chapeau=i+1<L.length&&ligneType(L[i+1])==='titre';
+  for(let j=i+1;j<L.length;j++){const l=L[j],t=ligneType(l);
+    if(t==='titre'){if(chapeau&&estTitrePiece(l))continue;return true}
+    if((t==='note'&&notesComptent)||ligneQt(l)!==0)return false}
   return true;
 };
 /* les lignes d'un quantitatif telles qu'elles s'impriment : les articles servis,
    les précisions et les intertitres — sauf un intertitre de pièce resté vide */
-const lignesImprimees=L=>(L||[]).filter((l,i,T)=>estArticle(l)?ligneQt(l)!==0:!(estTitrePiece(l)&&titreSansArticleServi(T,i)));
+const lignesImprimees=L=>(L||[]).filter((l,i,T)=>estArticle(l)?ligneQt(l)!==0:!(estTitrePiece(l)&&titreVide(T,i,true)));
 /* les lignes montrées quand on n'affiche que les articles servis : chaque
    intertitre reste là où il annonce encore un article servi (un intertitre sans
    la marque de pièce reste toujours, comme à l'impression), une précision suit
@@ -2344,7 +2351,7 @@ const lignesServiesVues=L=>{
   const out=[];let garde=false;
   (L||[]).forEach((l,i)=>{const t=ligneType(l);
     if(t==='note'){if(garde)out.push(l);return}
-    garde=t==='titre'?!(estTitrePiece(l)&&titreSansArticleServi(L,i)):ligneQt(l)!==0;
+    garde=t==='titre'?!(estTitrePiece(l)&&titreVide(L,i,false)):ligneQt(l)!==0;
     if(garde)out.push(l);
   });
   return out;
@@ -2383,26 +2390,31 @@ function titresPiecesProposes(L,nomsLot){
   /* « Chambres » quand un seul code couvre les chambres (D_25CH1 pour les trois),
      « Chambre 1 », « Chambre 2 » quand chacune a le sien */
   const nomDe=p=>cles[p.lettres].size>1?p.nom+(p.num?' '+p.num:''):(p.lettres==='CH'?'Chambres':p.nom);
-  /* courante : la pièce lue dans les codes (sa clé), '' hors pièce après une
-     pièce, 'titre:…' sous un intertitre saisi à la main, null au début ou
-     juste après un intertitre de lot */
-  const ajouts=[];let courante=null;
-  const titreAuDessus=i=>{for(let j=i-1;j>=0&&ligneType(L[j])==='titre';j--)if(!titreDeLot(L[j],nomsLot))return true;return false};
-  L.forEach((l,i)=>{
+  /* courante : la pièce en cours (sa clé), '' hors pièce après une pièce
+     lue dans les codes, null au début ou sous un intertitre de lot. Sous un
+     intertitre déjà là (saisi à la main, ou posé avant), la première pièce
+     codée le prend pour elle (aAdopter), même si une ligne sans code, hors
+     pièce ou une précision s'intercale : jamais deux intertitres pour une
+     pièce. Ce qui suit, hors pièce, reste sous cet intertitre (sousTitre). */
+  const ajouts=[], adoptees=[];let courante=null, aAdopter=false, sousTitre=false;
+  L.forEach(l=>{
     const t=ligneType(l);
-    if(t==='titre'){courante=titreDeLot(l,nomsLot)?null:'titre:'+l.id;return}
+    if(t==='titre'){const lot=titreDeLot(l,nomsLot);courante=null;aAdopter=!lot;sousTitre=!lot;return}
     if(t!=='article')return;
     const p=pieceDuCode(l.code);
-    if(p){if(p.cle===courante)return;courante=p.cle}
-    else{
+    if(p){
+      if(p.cle===courante)return;
+      courante=p.cle;
+      if(aAdopter){aAdopter=false;adoptees.push(p.cle);return}
+      sousTitre=false;
+    }else{
       /* sans code (ligne ajoutée à la main) : elle suit la pièce en cours */
       if(!String(l.code||'').trim())return;
-      /* codé hors pièce : rien à annoncer au début, sous un intertitre de lot ou
-         sous un intertitre saisi à la main */
-      if(courante===null||courante===''||/^titre:/.test(courante))return;
+      /* codé hors pièce : rien à annoncer au début, sous un intertitre de lot,
+         ni sous un intertitre déjà là */
+      if(courante===null||courante===''||sousTitre)return;
       courante='';
     }
-    if(titreAuDessus(i))return;
     ajouts.push({avant:l.id,cle:courante,libelle:p?nomDe(p):'Autres'});
   });
   /* pour l'aperçu : combien d'articles chaque intertitre annoncera, et leurs codes */
@@ -2413,10 +2425,22 @@ function titresPiecesProposes(L,nomsLot){
     a.articles=bloc.length;
     a.codes=[...new Set(bloc.map(l=>String(l.code||'').trim().toUpperCase().split('_').slice(0,2).join('_')).filter(Boolean))].slice(0,4);
   });
-  const vus={}, revient=[];
-  ajouts.forEach(a=>{if(a.cle&&vus[a.cle]&&revient.indexOf(a.libelle)<0)revient.push(a.libelle);vus[a.cle]=true});
-  return {ajouts,revient};
+  return {ajouts,adoptees,revient:piecesQuiReviennent(ajouts,adoptees)};
 }
+/* les pièces qui auront plus d'un intertitre : elles reviennent plus loin dans
+   la liste (articles pas groupés par pièce), ou ont déjà le leur au-dessus */
+const piecesQuiReviennent=(ajouts,adoptees)=>{
+  const vus=new Set(adoptees||[]), out=[];
+  (ajouts||[]).forEach(a=>{if(a.cle&&vus.has(a.cle)&&out.indexOf(a.libelle)<0)out.push(a.libelle);if(a.cle)vus.add(a.cle)});
+  return out;
+};
+/* les intertitres encore à proposer pour un quantitatif : ceux qu'appellent les
+   codes, moins ceux déjà écartés (« Non merci », case décochée dans l'aperçu) */
+const piecesAProposer=(Q,nomsLot)=>{
+  const r=Q&&titresPiecesProposes(Q.lignes,nomsLot);if(!r)return [];
+  const ec=new Set(Q.piecesEcartees||[]);
+  return r.ajouts.filter(a=>!ec.has(a.avant));
+};
 /* l'intertitre de pièce tel qu'il s'imprime : « Cuisine » → « CUISINE : » */
 const titrePieceImprime=lib=>{const t=String(lib||'').replace(/\s*:\s*$/,'').trim();return t?t.toLocaleUpperCase('fr-FR')+' :':''};
 /* pose les intertitres retenus (libellés éventuellement corrigés dans l'aperçu) */
@@ -12589,13 +12613,16 @@ function Quantitatif({data,f,setF,save,champ,plan}){
   const [servisSeuls,setServisSeuls]=useState(false);
   const [detail,setDetail]=useState('');
   const [verse,setVerse]=useState('');
-  /* les intertitres de pièce proposés d'après les codes : l'aperçu ouvert
-     (libellés corrigeables, cases à décocher), ou la proposition écartée */
+  /* l'aperçu des intertitres de pièce : seulement les choix faits (nom
+     corrigé, case décochée), rangés par article d'ancrage — la liste, elle,
+     se recalcule à chaque rendu sur les lignes du moment, pour qu'une ligne
+     retirée, déplacée ou un intertitre ajouté pendant l'aperçu soit suivi */
   const [apercuPieces,setApercuPieces]=useState(null);
-  const [sansPieces,setSansPieces]=useState(false);
   const [idListe]=useState(()=>'pieces-'+uid());
   const B=data.bordereaux||[];
   const q=f.quantitatif;
+  /* les intertitres de lot : celui du bordereau posé, et ceux des seconds corps d'état */
+  const nomsLot=[q&&q.nom,...B.map(b=>b.nom)];
   /* un bordereau donne les prix de l'artisan : si une rétrocession a déjà
      relevé les prix de ce lot, ses articles sont relevés du même taux en
      arrivant, sans quoi le quantitatif mêlerait des prix des deux sortes */
@@ -12650,15 +12677,31 @@ function Quantitatif({data,f,setF,save,champ,plan}){
     L.splice(i<0?L.length:i,0,neuveLigne(type));
     return recale(p,L);
   });
-  /* les intertitres de pièce retenus dans l'aperçu : seules les lignes
-     changent — ni l'ordre, ni les quantités, ni les prix, ni le montant */
+  /* les intertitres de pièce retenus dans l'aperçu, recalculés sur les lignes
+     du moment : seules les lignes changent — ni l'ordre, ni les quantités, ni
+     les prix, ni le montant. Ce qui a été décoché est écarté avec le
+     quantitatif (piecesEcartees : l'article d'ancrage), pour ne pas revenir à
+     chaque ouverture du lot ou de la fiche. */
   const appliquerPieces=()=>{
-    const A=((apercuPieces&&apercuPieces.ajouts)||[]).filter(a=>a.garde&&String(a.libelle||'').trim());
-    if(A.length)setF(p=>({...p,quantitatif:{...p.quantitatif,lignes:poserTitresPieces(p.quantitatif.lignes,A)}}));
-    /* le choix est fait : ce qui a été décoché n'est plus reproposé */
-    setApercuPieces(null);setSansPieces(true);setOuvert(true);
+    const choix=(apercuPieces&&apercuPieces.choix)||{};
+    setF(p=>{
+      const Q=p.quantitatif;if(!Q)return p;
+      const vus=piecesAProposer(Q,nomsLot).map(a=>({...a,...(choix[a.avant]||{})}));
+      const A=vus.filter(a=>a.garde!==false&&String(a.libelle||'').trim());
+      const non=vus.filter(a=>a.garde===false||!String(a.libelle||'').trim()).map(a=>a.avant);
+      return {...p,quantitatif:{...Q,lignes:poserTitresPieces(Q.lignes,A),
+        ...(non.length?{piecesEcartees:[...new Set([...(Q.piecesEcartees||[]),...non])]}:{})}};
+    });
+    setApercuPieces(null);setOuvert(true);
   };
-  const majApercu=(k,o)=>setApercuPieces(x=>({...x,ajouts:x.ajouts.map((a,j)=>j===k?{...a,...o}:a)}));
+  /* « Non merci » : toutes les pièces proposées sont écartées, gardées avec le quantitatif */
+  const ecarterPieces=()=>{
+    setF(p=>{const Q=p.quantitatif;if(!Q)return p;
+      return {...p,quantitatif:{...Q,piecesEcartees:[...new Set([...(Q.piecesEcartees||[]),...piecesAProposer(Q,nomsLot).map(a=>a.avant)])]}}});
+    setApercuPieces(null);
+  };
+  const reproposerPieces=()=>setF(p=>{const Q=p.quantitatif;if(!Q)return p;const {piecesEcartees,...R}=Q;return {...p,quantitatif:R}});
+  const majApercu=(avant,o)=>setApercuPieces(x=>({...x,choix:{...x.choix,[avant]:{...(x.choix[avant]||{}),...o}}}));
   const retirerLigne=id=>setF(p=>recale(p,p.quantitatif.lignes.filter(l=>l.id!==id)));
   const ordonner=(de,vers)=>setF(p=>recale(p,deplacer(p.quantitatif.lignes,de,vers)));
   /* sur un lot, un prix de base gardé d'avant le quantitatif ne vaut plus :
@@ -12670,6 +12713,7 @@ function Quantitatif({data,f,setF,save,champ,plan}){
     if(n&&!confirm('Retirer tout le quantitatif ? Les '+n+' article(s) servi(s) et leurs quantités ('
       +eurc(quantitatifNet(L,remisePct(f)))+' HT) seront effacés du formulaire.\n\nRien n’est enregistré avant « Enregistrer » : « Annuler » le formulaire les garde.'))return;
     setF(p=>({...p,quantitatif:undefined,...(champMontant==='montantHT'?{prixBase:undefined}:{})}));
+    setApercuPieces(null);
   };
   /* un second corps d'état sur le même marché : plutôt qu'un marché par lot,
      ce qui multiplie les contrats à faire signer pour une même entreprise,
@@ -12734,12 +12778,18 @@ function Quantitatif({data,f,setF,save,champ,plan}){
   </Fld>;
   const servies=lignes.filter(l=>ligneQt(l)!==0);
   const brut=quantitatifHT(lignes), r=remisePct(f), net=quantitatifNet(lignes,r);
-  /* les pièces que nomment les codes (D_17CUI_… : la cuisine), à poser en intertitres */
-  const propPieces=titresPiecesProposes(lignes,[q.nom,...B.map(b=>b.nom)]);
-  /* proposé tant qu'une vraie pièce reste à annoncer (« Autres » seul ne suffit pas) */
-  const nomsPieces=((propPieces&&propPieces.ajouts)||[]).some(a=>a.cle)?[...new Set(propPieces.ajouts.map(a=>a.libelle))]:[];
+  /* les pièces que nomment les codes (D_17CUI_… : la cuisine), à poser en
+     intertitres ; proposées tant qu'une vraie pièce reste à annoncer
+     (« Autres » seul ne suffit pas) et n'a pas été écartée */
+  const propTous=titresPiecesProposes(lignes,nomsLot), ecartes=new Set(q.piecesEcartees||[]);
+  const proposes=propTous?propTous.ajouts.filter(a=>!ecartes.has(a.avant)):[];
+  const nbEcartes=propTous?propTous.ajouts.length-proposes.length:0;
+  const nomsPieces=proposes.some(a=>a.cle)?[...new Set(proposes.map(a=>a.libelle))]:[];
   const piecesListe=[...new Set([...PIECES_PROPOSEES,...((plan&&plan.pieces)||[]).map(x=>x.nom).filter(Boolean)])];
-  const retenus=apercuPieces?apercuPieces.ajouts.filter(a=>a.garde&&String(a.libelle||'').trim()).length:0;
+  const vusApercu=apercuPieces?proposes.map(a=>({...a,propose:a.libelle,...(apercuPieces.choix[a.avant]||{})})):[];
+  const gardes=vusApercu.filter(a=>a.garde!==false&&String(a.libelle||'').trim());
+  const retenus=gardes.length;
+  const revientApercu=piecesQuiReviennent(gardes,propTous&&propTous.adoptees);
   return <Fld label={'QUANTITATIF — '+eur(net)+' HT'}>
     <div className="sp xs" style={{flexWrap:'wrap',gap:8,marginBottom:6}}>
       <span className="mut">{q.nom} — {servies.length} article{servies.length>1?'s':''} servi{servies.length>1?'s':''} sur {lignes.filter(estArticle).length}</span>
@@ -12764,36 +12814,38 @@ function Quantitatif({data,f,setF,save,champ,plan}){
           Mettre à jour depuis le plan ({n} ligne{n>1?'s':''})</button>:null})()}
     </div>}
     <datalist id={idListe}>{piecesListe.map(n=><option key={n} value={n}/>)}</datalist>
-    {nomsPieces.length>0&&!apercuPieces&&!sansPieces&&<div className="xs pieces-codes" style={{marginBottom:8,padding:'6px 10px',
+    {nomsPieces.length>0&&!vusApercu.length&&<div className="xs pieces-codes" style={{marginBottom:8,padding:'6px 10px',
       borderRadius:6,background:NAVY+'10',lineHeight:1.5}}>
       🏠 Les codes des articles nomment les pièces : {nomsPieces.join(', ')}.
       <span className="row" style={{gap:6,marginTop:4,flexWrap:'wrap'}}>
-        <button className="btn acc s" onClick={()=>setApercuPieces({ajouts:propPieces.ajouts.map(a=>({...a,garde:true})),revient:propPieces.revient})}>
+        <button className="btn acc s" onClick={()=>setApercuPieces({choix:{}})}>
           Ajouter les intertitres des pièces</button>
-        <button className="btn gh s" onClick={()=>setSansPieces(true)}>Non merci</button>
+        <button className="btn gh s" onClick={ecarterPieces}>Non merci</button>
       </span>
     </div>}
-    {apercuPieces&&<div className="pieces-apercu" style={{marginBottom:10,padding:'8px 10px',background:'#F4F1EB',borderRadius:6,
+    {vusApercu.length>0&&<div className="pieces-apercu" style={{marginBottom:10,padding:'8px 10px',background:'#F4F1EB',borderRadius:6,
       borderLeft:'3px solid '+TERRA}}>
       <div className="lbl">INTERTITRES DES PIÈCES — D'APRÈS LES CODES</div>
       <div className="xs mut" style={{lineHeight:1.5,marginBottom:6}}>
         Chaque intertitre se pose au-dessus du premier article de sa pièce. Rien d'autre ne change : ni l'ordre
-        des lignes, ni les quantités, ni les prix. Corrigez un nom, décochez ce qui ne convient pas.</div>
-      {apercuPieces.ajouts.map((a,k)=><div key={a.avant} className="row" style={{gap:8,alignItems:'center',marginBottom:4,flexWrap:'wrap'}}>
-        <input type="checkbox" checked={!!a.garde} aria-label={'Garder l’intertitre — '+a.libelle}
-          onChange={e=>majApercu(k,{garde:e.target.checked})}/>
+        des lignes, ni les quantités, ni les prix. Corrigez un nom, décochez ce qui ne convient pas : les articles
+        d'une pièce décochée restent sous l'intertitre du dessus, et elle n'est plus reproposée.</div>
+      {vusApercu.map(a=><div key={a.avant} className="row" style={{gap:8,alignItems:'center',marginBottom:4,flexWrap:'wrap'}}>
+        <input type="checkbox" checked={a.garde!==false} aria-label={'Garder l’intertitre — '+a.propose}
+          onChange={e=>majApercu(a.avant,{garde:e.target.checked})}/>
         <input className="in" style={{padding:'3px 6px',fontSize:12,flex:'1 1 150px',minWidth:0,
           color:NAVY,letterSpacing:'.04em',textTransform:'uppercase'}} list={idListe} value={a.libelle}
-          aria-label={'Intertitre proposé — '+(a.codes.join(', ')||a.libelle)} onChange={e=>majApercu(k,{libelle:e.target.value})}/>
+          aria-label={'Intertitre proposé — '+(a.codes.join(', ')||a.propose)} onChange={e=>majApercu(a.avant,{libelle:e.target.value})}/>
         <span className="xs mut" style={{flex:'1 1 170px'}}>
           {a.articles} article{a.articles>1?'s':''}{a.codes.length?' — '+a.codes.join(', '):''}</span>
       </div>)}
-      {apercuPieces.revient.length>0&&<div className="xs" style={{color:TERRA,lineHeight:1.5,marginTop:4}}>
-        {apercuPieces.revient.join(', ')} : revient plus loin dans la liste, et aura donc deux intertitres. Les articles ne sont
-        pas regroupés : déplacez-les à la poignée <b>⠿</b> si vous préférez une seule fois la pièce.</div>}
-      {apercuPieces.ajouts.some(a=>a.garde&&/^chambres$/i.test(String(a.libelle||'').trim()))&&<div className="xs mut" style={{lineHeight:1.5,marginTop:4}}>
-        « Chambres » : si ces articles servent plusieurs chambres, écrivez « Chambres 1, 2 et 3 » — le plan électrique
-        compte les chambres d'après cet intertitre.</div>}
+      {revientApercu.length>0&&<div className="xs" style={{color:TERRA,lineHeight:1.5,marginTop:4}}>
+        {revientApercu.join(', ')} : {revientApercu.length>1?'reviennent':'revient'} plus loin dans la liste, et
+        {revientApercu.length>1?' auront':' aura'} donc plusieurs intertitres. Les articles ne sont pas regroupés :
+        déplacez-les à la poignée <b>⠿</b> si vous préférez une seule fois la pièce.</div>}
+      {gardes.some(a=>/^chambres$/i.test(String(a.libelle||'').trim()))&&<div className="xs mut" style={{lineHeight:1.5,marginTop:4}}>
+        « Chambres » : le plan électrique répartit ces articles entre toutes les chambres du plan (répartition à valider) ;
+        écrivez « Chambres 1 et 2 » pour n'en viser que certaines.</div>}
       <div className="row" style={{gap:8,marginTop:8,flexWrap:'wrap'}}>
         <button className="btn acc s" disabled={!retenus} onClick={appliquerPieces}>
           Poser {retenus} intertitre{retenus>1?'s':''}</button>
@@ -12951,7 +13003,9 @@ function Quantitatif({data,f,setF,save,champ,plan}){
         sans quitter le lot. La poignée <b>⠿</b> à gauche déplace la ligne — appuyez dessus et glissez.
         Un <b>intertitre</b> annonce une pièce ou une zone, une <b>précision</b> décrit l'article qu'elle suit :
         ni l'un ni l'autre ne se chiffrent, mais tous deux figurent sur le marché — une pièce sans article
-        servi n'y est pas imprimée.</div>
+        servi n'y est pas imprimée.
+        {nbEcartes>0&&!vusApercu.length&&<button className="btn gh s" style={{marginLeft:6}} onClick={reproposerPieces}>
+          Reproposer les intertitres de pièce écartés ({nbEcartes})</button>}</div>
       {B.length>0&&<div style={{marginTop:14,paddingTop:12,borderTop:'1px solid '+RULE}}>
         <div className="lbl">AJOUTER UN AUTRE CORPS D'ÉTAT SUR CE MÊME MARCHÉ</div>
         <div className="row" style={{gap:8,flexWrap:'wrap',alignItems:'center',marginTop:4}}>
@@ -18568,7 +18622,11 @@ function elecTitreDQE(lib){
   const nums=(t.match(/\d+/g)||[]).map(Number);
   if(plage&&+plage[2]>+plage[1])nombre=+plage[2]-+plage[1]+1;
   else if(nums.length>1)nombre=nums.length;
-  return {nom:String(lib).replace(/\s*:\s*$/,'').trim(),type:r?r[1]:null,nombre};
+  /* « CHAMBRES : » sans numéro (un seul code pour toutes, comme D_25CH1) :
+     toutes les chambres du plan, la ligne y est répartie (à valider) — plutôt
+     que tout dans la première, sans rien dire */
+  const toutes=!!r&&r[1]==='Chambre'&&!nums.length&&/\bchambres\b/.test(t);
+  return {nom:String(lib).replace(/\s*:\s*$/,'').trim(),type:r?r[1]:null,nombre,...(toutes?{toutes:true}:{})};
 }
 /* le type de symbole d'un article, d'après son libellé (et sa pièce) ;
    « commande » : l'allumage que le libellé précise pour un point lumineux */
@@ -18620,7 +18678,7 @@ function elecLireDQE(lignes,source){
       if(r.vide)return;
       if(r.lot){section=r.lot;piece=null;return}
       if(r.general){piece=null;return}
-      piece={cle:'dp_'+pieces.length,nom:r.nom,type:r.type,nombre:r.nombre};
+      piece={cle:'dp_'+pieces.length,nom:r.nom,type:r.type,nombre:r.nombre,...(r.toutes?{toutes:true}:{})};
       pieces.push(piece);return;
     }
     if(ty!=='article')return;
@@ -18692,12 +18750,20 @@ function elecDqeDepuisTexte(txt,nom){
 }
 /* rattacher les pièces du DQE aux pièces tracées : même type, dans l'ordre ;
    « Chambres 1, 2 et 3 » en prend trois ; ce qui ne trouve rien reste à affecter */
+/* deux lectures d'un même DQE disent-elles la même chose ? Article, quantité,
+   libellé — et la pièce de chaque ligne : des intertitres de pièce posés sur
+   le marché après la lecture la changent, il faut le relire */
+function elecMemeDQE(a,b){
+  const cle=D=>JSON.stringify(((D&&D.lignes)||[]).map(l=>[l.article,l.qte,l.libelle,
+    l.pieceCle?(((D.pieces||[]).find(x=>x.cle===l.pieceCle)||{}).nom||''):'']));
+  return cle(a)===cle(b);
+}
 function elecAffecterPieces(dqe,piecesPlan){
   const pris=new Set(), out={};
   (dqe.pieces||[]).forEach(p=>{
     if(!p.type){out[p.cle]=[];return}
     const cand=(piecesPlan||[]).filter(x=>x.type===p.type&&!pris.has(x.id));
-    const choix=cand.slice(0,p.nombre||1);
+    const choix=p.toutes?cand:cand.slice(0,p.nombre||1);
     choix.forEach(x=>pris.add(x.id));
     out[p.cle]=choix.map(x=>x.id);
   });
@@ -18909,7 +18975,7 @@ function ElecDQE({ch,data,plan,base,majBase}){
       {dq.source&&dq.source.type==='marche'&&(()=>{const m=((data&&data.marches)||[]).find(x=>x.id===dq.source.marcheId);
         if(!m)return <span style={{color:AMBER}}> Le marché n’existe plus.</span>;
         const re=elecDqeDepuisMarche(m,data);
-        const pareil=JSON.stringify(re.lignes.map(l=>[l.article,l.qte,l.libelle]))===JSON.stringify(dq.lignes.map(l=>[l.article,l.qte,l.libelle]));
+        const pareil=elecMemeDQE(re,dq);
         return pareil?null:<span style={{color:AMBER}}> Le marché a changé depuis la lecture : relisez-le.</span>})()}</div>}
     <div className="row" style={{gap:6,flexWrap:'wrap',marginTop:6}}>
       {marches.map(m=><button key={m.id} type="button" className="btn acc s" onClick={()=>ouvrirLecture(elecDqeDepuisMarche(m,data))}>
@@ -18937,7 +19003,7 @@ function ElecDQE({ch,data,plan,base,majBase}){
       <div className="xs b" style={{color:NAVY,marginTop:8}}>PIÈCES DU DQE → PIÈCES DU PLAN</div>
       {!pieces.length&&<div className="xs" style={{color:AMBER}}>Tracez d’abord les pièces sur le plan (étape « Préparer le plan ») : le DQE s’y rattache.</div>}
       {L.pieces.map(p=><div key={p.cle} className="row xs" style={{gap:6,alignItems:'center',flexWrap:'wrap',padding:'4px 0',borderBottom:'1px solid '+RULE}}>
-        <b style={{flex:'1 1 140px'}}>{p.nom}{p.nombre>1?' ('+p.nombre+' pièces)':''}</b>
+        <b style={{flex:'1 1 140px'}}>{p.nom}{p.toutes?' (toutes)':p.nombre>1?' ('+p.nombre+' pièces)':''}</b>
         {!p.type&&<span style={{color:AMBER,flexBasis:'100%'}}>Pièce non identifiée — validation utilisateur nécessaire</span>}
         <select className="in" style={{flex:'0 1 150px'}} value={p.type||''} aria-label="Type de pièce" onChange={e=>setPieceDqe(p.cle,{type:e.target.value||null})}>
           <option value="">—</option>{ELEC_PIECES_TYPES.map(x=><option key={x}>{x}</option>)}</select>

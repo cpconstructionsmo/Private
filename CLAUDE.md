@@ -332,17 +332,27 @@ qu'on ait à les redire.
   (`pieceDuCode`, `PIECES_CODE` : D_17CUI_… la cuisine, D_11EXT_… et
   D_13EXT_… l'extérieur — les lettres comptent, pas le nombre). « Ajouter les
   intertitres des pièces » (`titresPiecesProposes`) : aperçu d'abord (nom
-  corrigeable, case à décocher), puis `poserTitresPieces` ; rien d'autre ne
-  bouge (ordre, quantités, prix, montant), un intertitre déjà là est gardé,
-  « Autres » avant les articles codés hors pièce (le plan électrique ne les
-  range pas dans la pièce d'avant), une pièce qui revient plus loin est dite,
-  jamais regroupée. Un intertitre de pièce porte `piece:true` (aussi ceux
+  corrigeable, case à décocher ; liste recalculée sur les lignes du moment,
+  seuls les choix sont gardés), puis `poserTitresPieces` ; rien d'autre ne
+  bouge (ordre, quantités, prix, montant). Un intertitre déjà là compte pour
+  la première pièce codée qui le suit, même avec une ligne entre les deux
+  (jamais deux intertitres pour une pièce) ; « Autres » avant les articles
+  codés hors pièce (le plan électrique ne les range pas dans la pièce
+  d'avant) ; une pièce qui revient plus loin est dite, jamais regroupée.
+  « Non merci » et les cases décochées s'écartent avec le quantitatif
+  (`q.piecesEcartees`, article d'ancrage ; « Reproposer les intertitres de
+  pièce écartés »). Un intertitre de pièce porte `piece:true` (aussi ceux
   ajoutés à la main) ; imprimé, il sort « CUISINE : » sans répéter l'en-tête
-  des colonnes, et pas du tout sans article servi (`lignesImprimees`, marché
-  et chiffrage interne) ; un intertitre sans la marque (d'avant, second corps
-  d'état) s'imprime comme avant. « Servis seuls » garde les pièces servies
-  (`lignesServiesVues`) ; « + Intertitre dessus » insère au-dessus ; liste
-  de pièces proposée (`PIECES_PROPOSEES`). Tests : `t_quantitatif_pieces.js`.
+  des colonnes, et pas du tout s'il n'annonce ni article servi ni précision
+  (`lignesImprimees`, `titreVide` : un intertitre posé sur un autre les
+  chapeaute ; marché et chiffrage interne) ; un intertitre sans la marque
+  (d'avant, second corps d'état) s'imprime comme avant. « Servis seuls »
+  garde les pièces servies (`lignesServiesVues`) ; « + Intertitre dessus »
+  insère au-dessus ; liste de pièces proposée (`PIECES_PROPOSEES`). Plan
+  électrique : « CHAMBRES » sans numéro vise toutes les chambres du plan
+  (`elecTitreDQE` → `toutes`, répartition à valider), et un marché qui a reçu
+  des intertitres après la lecture du DQE est signalé « a changé ». Tests :
+  `t_quantitatif_pieces.js`.
 - **Fiche d'un lot** (Marchés) : le nom de l'entreprise (et « Modifier le
   lot › » / « ‹ Fermer le lot ») ouvre et ferme la fiche (`basculerLot`) ;
   fermer une fiche modifiée demande d'enregistrer, sinon elle reste ouverte
