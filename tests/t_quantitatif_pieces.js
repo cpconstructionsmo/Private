@@ -95,6 +95,16 @@ const BASE=()=>{n=0;return [
   /* sous un intertitre déjà là, un article hors pièce reste dessous (pas d'« Autres ») */
   n=0;const L7=[T('Garage',{piece:true}),A('F_17GAR_1CVV','a',1),A('L_19PORTE_GA','b',1),A('D_17CUI_5P16','c',1)];
   chk(M.titresPiecesProposes(L7).ajouts.map(a=>a.libelle).join('|')==='Cuisine','la porte de garage reste sous « Garage » : seule la cuisine est proposée');
+  /* un intertitre général (« Autres », « Généralités ») ou d'une autre pièce n'est jamais adopté */
+  n=0;const L8=[T('Extérieur',{piece:true}),A('D_11EXT_2ASA','a',1),T('Autres',{piece:true}),A('L_17VR','b',1),A('M_12_7TV','c',1),A('D_27CH2_5P16','d',1)];
+  chk(M.titresPiecesProposes(L8).ajouts.map(a=>a.libelle).join('|')==='Chambres','une prise de chambre ajoutée après « Autres » : « Chambres » proposé');
+  n=0;const L9=[T('Généralités',{piece:true}),A('B_1TYPE_5CEI','a',1),A('D_11EXT_2ASA','b',1),A('D_13ENT_1CVV','c',1),A('D_13EXT_5P16','d',1)];
+  const r9=M.titresPiecesProposes(L9);
+  chk(r9.ajouts.map(a=>a.libelle).join('|')==='Extérieur|Entrée|Extérieur'&&r9.revient.join()==='Extérieur','sous « Généralités », l’extérieur a son intertitre');
+  n=0;const L10=[T('Séjour',{piece:true}),A('D_17CUI_5P16','a',1),A('D_23SEJ_5P16','b',1)];
+  chk(M.titresPiecesProposes(L10).ajouts.map(a=>a.libelle).join('|')==='Cuisine|Séjour','« Séjour » au-dessus d’une prise cuisine : pas adopté par la cuisine');
+  n=0;const L11=[T('Rez-de-chaussée',{piece:true}),A('D_11EXT_2ASA','a',1),A('D_13ENT_1CVV','b',1)];
+  chk(M.titresPiecesProposes(L11).ajouts.map(a=>a.libelle).join('|')==='Entrée','un intertitre sans nom de pièce juste au-dessus : adopté (rien n’est doublé)');
   /* une pièce qui revient : dite, jamais regroupée en silence */
   n=0;const L3=[A('D_11EXT_2ASA','a',1),A('D_13ENT_1CVV','b',1),A('D_13EXT_5P16','c',1)];
   const r3=M.titresPiecesProposes(L3);
@@ -134,6 +144,13 @@ const BASE=()=>{n=0;return [
   n=0;const Pc=[T('Étage',{piece:true}),T('Chambre 1',{piece:true}),A('D_25CH1_5P16','Prise (fictif)',52.5,3),T('Chambre 2',{piece:true}),A('D_27CH2_5P16','Prise (fictif)',52.5,0)];
   chk(M.lignesImprimees(Pc).map(l=>l.libelle).join('|')==='Étage|Chambre 1|Prise (fictif)','« Étage » au-dessus de « Chambre 1 » reste imprimé, « Chambre 2 » vide non');
   chk(M.lignesServiesVues(Pc).map(l=>l.libelle).join('|')==='Étage|Chambre 1|Prise (fictif)','et reste affiché en « servis seuls »');
+  /* une pièce vidée juste au-dessus d'une autre n'est pas un chapeau */
+  n=0;const Pv=[T('Extérieur',{piece:true}),A('D_11EXT_2ASA','App (fictif)',1,1),T('Entrée',{piece:true}),T('Dégagement',{piece:true}),A('D_15DG7_1CVV','PL (fictif)',1,1),
+    T('Autres',{piece:true}),T('Cuisine',{piece:true}),A('D_17CUI_5P16','Prise (fictif)',1,3)];
+  chk(M.lignesImprimees(Pv).map(l=>l.libelle).join('|')==='Extérieur|App (fictif)|Dégagement|PL (fictif)|Cuisine|Prise (fictif)','l’entrée et « Autres », vidés, ne s’impriment pas');
+  /* une pièce découpée en zones : la pièce chapeaute sa zone */
+  n=0;const Pz=[T('Cuisine',{piece:true}),T('Îlot central',{piece:true}),A('D_17CUI_5P16','Prise îlot (fictif)',1,2),T('Séjour',{piece:true}),A('D_23SEJ_5P16','Prise (fictif)',1,0)];
+  chk(M.lignesImprimees(Pz).map(l=>l.libelle).join('|')==='Cuisine|Îlot central|Prise îlot (fictif)','« Cuisine » au-dessus de « Îlot central » reste imprimé, le séjour vide non');
 
   /* le Word du marché : « CUISINE : », un seul en-tête de colonnes */
   const xml=M.quantitatifMarche({lotDetail:'151 ELECTRICITE (fictif)',lignes:I,ht:M.quantitatifNet(I,0)});
@@ -162,6 +179,12 @@ const BASE=()=>{n=0;return [
   const base=M.elecBaseDepuisDQE(D,aff).lignes||M.elecBaseDepuisDQE(D,aff);
   const prisesCh=(Array.isArray(base)?base:[]).filter(l=>l.article==='D_25CH1_5P16');
   chk(prisesCh.length===3&&prisesCh.every(l=>/à valider/.test(l.repartition||'')),'9 prises réparties 3 / 3 / 3, répartition à valider');
+  /* « CHAMBRES ENFANTS » puis « CHAMBRE PARENTALE » : la parentale garde la sienne */
+  n=0;const De=M.elecLireDQE([T('CHAMBRES ENFANTS :'),A('D_25CH1_5P16','Prise (fictif)',52.5,6),T('CHAMBRE PARENTALE :'),A('D_27CH2_5P16','Prise (fictif)',52.5,5)],{nom:'Marché fictif'});
+  const affE=M.elecAffecterPieces(De,plan);
+  const [pe,pp]=De.pieces;
+  chk(affE[pp.cle].length===1&&affE[pe.cle].length===2&&[...affE[pe.cle],...affE[pp.cle]].sort().join()==='c1,c2,c3',
+    'les chambres des enfants prennent celles que la parentale ne réclame pas');
   /* un DQE lu avant la pose des intertitres : le plan électrique le dit « changé » */
   const avantPieces=M.elecLireDQE(M.lignesImprimees(BASE()),{nom:'Marché fictif'});
   chk(!M.elecMemeDQE(D,avantPieces)&&M.elecMemeDQE(D,M.elecLireDQE(I.filter(l=>l.libelle!=='Ancien intertitre (fictif)'),{nom:'Marché fictif'})),
@@ -275,6 +298,50 @@ const BASE=()=>{n=0;return [
   chk(titres.join('|')==='Entrée|Cuisine|Séjour','une seule fois chaque pièce : '+titres.join(', '));
   const lib=F.quantitatif.lignes.map(l=>l.libelle);
   chk(lib.indexOf('Cuisine')===lib.indexOf('Prise cuisine 2 (fictif)')-1&&lib.indexOf('Entrée')===0,'chaque intertitre au-dessus de sa pièce');
+  TR.act(()=>{tr.unmount()});
+}
+
+/* ---------- 5 ter. refus gardé par pièce ; aperçu refermé ; « servis seuls » après Retirer ---------- */
+{
+  n=0;
+  const L0=[A('D_11EXT_2ASA','App inutile (fictif)',73.5,''),A('D_13EXT_5P16','Prise ext (fictif)',63,1),A('D_17CUI_5P16','Prise cuisine (fictif)',52.5,2),
+    A('D_23SEJ_5P16','Prise séjour (fictif)',52.5,3)];
+  const BORD={id:'b2',nom:'152 AUTRE (fictif)',corps:'Électricité',articles:[{id:'z1',code:'X_1',libelle:'Article (fictif)',unite:'U',pu:10}]};
+  let F={id:'po1',libelle:'ÉLECTRICITÉ',montant:M.quantitatifNet(L0,0),quantitatif:{bordereauId:'x',nom:'151 ELECTRICITE (fictif)',lignes:L0}}, tr;
+  const Hote=()=>{const [x,setX]=React.useState(F);F=x;return React.createElement(M.Quantitatif,{data:{...M.EMPTY,bordereaux:[BORD]},f:x,setF:setX,save(){},champ:'montant'})};
+  TR.act(()=>{tr=TR.create(React.createElement(Hote))});
+  const t=()=>norm(texteInst(tr.root));
+  const btn=re=>tr.root.findAll(n=>n.type==='button').find(n=>re.test(norm(texteInst(n))));
+  const plus=lib=>tr.root.findAll(n=>n.type==='tr'&&norm(texteInst(n)).includes(lib))[0].findAll(n=>n.type==='button'&&n.props.title==='Modifier cette ligne')[0];
+  TR.act(()=>{btn(/^Non merci$/).props.onClick()});
+  chk((F.quantitatif.piecesEcartees||[]).sort().join()==='CUI,EXT,SEJ','refus gardé par pièce (EXT, CUI, SEJ)');
+  TR.act(()=>{btn(/^Saisir les quantités$/).props.onClick()});
+  TR.act(()=>{plus('App inutile (fictif)').props.onClick({stopPropagation(){}})});
+  TR.act(()=>{btn(/^Retirer la ligne$/).props.onClick()});
+  chk(!/nomment les pièces/.test(t()),'une ligne retirée ne défait pas le refus');
+  TR.act(()=>{btn(/^Reproposer les intertitres de pièce écartés \(3\)$/).props.onClick()});
+  /* l'aperçu ouvert, les pièces titrées à la main : il se referme, et ne revient pas seul */
+  TR.act(()=>{btn(/^Ajouter les intertitres des pièces$/).props.onClick()});
+  for(const lib of ['Prise ext (fictif)','Prise cuisine (fictif)','Prise séjour (fictif)']){
+    TR.act(()=>{plus(lib).props.onClick({stopPropagation(){}})});
+    TR.act(()=>{btn(/^\+ Intertitre dessus$/).props.onClick()});
+    const champ=tr.root.findAll(n=>n.type==='input'&&n.props.placeholder==='Séjour, cuisine, chambre 1…'&&n.props.value==='')[0];
+    TR.act(()=>{champ.props.onChange({target:{value:lib.split(' ')[1]==='ext'?'Extérieur':lib.split(' ')[1]==='cuisine'?'Cuisine':'Séjour'}})});
+  }
+  chk(!/INTERTITRES DES PIÈCES — D'APRÈS LES CODES/.test(t())&&!/nomment les pièces/.test(t()),'tout est titré à la main : aperçu refermé');
+  const xSej=tr.root.findAll(n=>n.type==='input'&&n.props.value==='Séjour')[0];
+  const ligneSej=tr.root.findAll(n=>n.type==='tr'&&n.findAll(c=>c===xSej).length)[0];
+  TR.act(()=>{ligneSej.findAll(n=>n.type==='button'&&norm(texteInst(n))==='✕')[0].props.onClick()});
+  chk(/Les codes des articles nomment les pièces : Séjour\./.test(t())&&!/INTERTITRES DES PIÈCES — D'APRÈS LES CODES/.test(t()),
+    'intertitre du séjour retiré : le bandeau revient, pas l’ancien aperçu');
+  /* « servis seuls » coché, puis Retirer et Chiffrer un autre bordereau : les lignes se voient */
+  const caseServis=tr.root.findAll(n=>n.type==='input'&&n.props.type==='checkbox')[0];
+  TR.act(()=>{caseServis.props.onChange({target:{checked:true}})});
+  TR.act(()=>{btn(/^Retirer$/).props.onClick()});
+  const sel=tr.root.findAll(n=>n.type==='select')[0];
+  TR.act(()=>{sel.props.onChange({target:{value:'b2'}})});
+  TR.act(()=>{btn(/^Chiffrer$/).props.onClick()});
+  chk(tr.root.findAll(n=>n.type==='input'&&n.props['aria-label']==='Quantité — Article (fictif)').length===1,'après Retirer, le nouveau quantitatif montre ses lignes');
   TR.act(()=>{tr.unmount()});
 }
 

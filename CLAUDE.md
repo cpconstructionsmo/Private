@@ -334,24 +334,28 @@ qu'on ait à les redire.
   intertitres des pièces » (`titresPiecesProposes`) : aperçu d'abord (nom
   corrigeable, case à décocher ; liste recalculée sur les lignes du moment,
   seuls les choix sont gardés), puis `poserTitresPieces` ; rien d'autre ne
-  bouge (ordre, quantités, prix, montant). Un intertitre déjà là compte pour
-  la première pièce codée qui le suit, même avec une ligne entre les deux
-  (jamais deux intertitres pour une pièce) ; « Autres » avant les articles
-  codés hors pièce (le plan électrique ne les range pas dans la pièce
-  d'avant) ; une pièce qui revient plus loin est dite, jamais regroupée.
-  « Non merci » et les cases décochées s'écartent avec le quantitatif
-  (`q.piecesEcartees`, article d'ancrage ; « Reproposer les intertitres de
-  pièce écartés »). Un intertitre de pièce porte `piece:true` (aussi ceux
-  ajoutés à la main) ; imprimé, il sort « CUISINE : » sans répéter l'en-tête
-  des colonnes, et pas du tout s'il n'annonce ni article servi ni précision
-  (`lignesImprimees`, `titreVide` : un intertitre posé sur un autre les
-  chapeaute ; marché et chiffrage interne) ; un intertitre sans la marque
-  (d'avant, second corps d'état) s'imprime comme avant. « Servis seuls »
-  garde les pièces servies (`lignesServiesVues`) ; « + Intertitre dessus »
-  insère au-dessus ; liste de pièces proposée (`PIECES_PROPOSEES`). Plan
-  électrique : « CHAMBRES » sans numéro vise toutes les chambres du plan
-  (`elecTitreDQE` → `toutes`, répartition à valider), et un marché qui a reçu
-  des intertitres après la lecture du DQE est signalé « a changé ». Tests :
+  bouge (ordre, quantités, prix, montant). Un intertitre déjà là est adopté
+  par la première pièce codée qui le suit s'il la nomme (même avec une ligne
+  entre les deux), ou s'il ne nomme aucune pièce et la précède directement ;
+  jamais un intertitre général (« Autres », « Généralités ») ni celui d'une
+  autre pièce. « Autres » avant les articles codés hors pièce (le plan
+  électrique ne les range pas dans la pièce d'avant) ; une pièce qui revient
+  plus loin est dite, jamais regroupée. « Non merci » et les cases décochées
+  s'écartent avec le quantitatif, par pièce (`q.piecesEcartees` : EXT, CUI…,
+  AUTRES ; « Reproposer les intertitres de pièce écartés »). Un intertitre de
+  pièce porte `piece:true` (aussi ceux ajoutés à la main) ; imprimé, il sort
+  « CUISINE : » sans répéter l'en-tête des colonnes, et pas du tout s'il
+  n'annonce ni article servi ni précision (`lignesImprimees`, `titreVide` :
+  une pièce couvre ses zones jusqu'à la pièce suivante, un intertitre sans nom
+  de pièce posé sur une pièce — « Étage » — la chapeaute,
+  `titreNommePiece` ; marché et chiffrage interne) ; un intertitre sans la
+  marque (d'avant, second corps d'état) s'imprime comme avant. « Servis
+  seuls » garde les pièces servies (`lignesServiesVues`) ; « + Intertitre
+  dessus » insère au-dessus ; liste de pièces proposée (`PIECES_PROPOSEES`).
+  Plan électrique : « CHAMBRES » sans numéro vise les chambres du plan que les
+  autres intertitres ne réclament pas (`elecTitreDQE` → `toutes`, affectée en
+  dernier, répartition à valider), et un marché qui a reçu des intertitres
+  après la lecture du DQE est signalé « a changé » (`elecMemeDQE`). Tests :
   `t_quantitatif_pieces.js`.
 - **Fiche d'un lot** (Marchés) : le nom de l'entreprise (et « Modifier le
   lot › » / « ‹ Fermer le lot ») ouvre et ferme la fiche (`basculerLot`) ;
