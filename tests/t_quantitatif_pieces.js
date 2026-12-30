@@ -1,0 +1,233 @@
+/* Les intertitres de pièce du quantitatif (« Extérieur », « Entrée »,
+   « Cuisine »…) : demandés pour localiser chaque article d'un poste
+   ÉLECTRICITÉ posé depuis un bordereau, qui n'en apporte aucun. La pièce se
+   lit dans le code (D_17CUI_5P16 : la cuisine), l'aperçu les propose, rien
+   d'autre ne change (ordre, quantités, prix, montant) ; « + Intertitre
+   dessus » insère vraiment au-dessus ; en « servis seuls », une pièce garde
+   son intertitre ; le marché imprime « CUISINE : » sans répéter l'en-tête des
+   colonnes et n'imprime pas une pièce sans article servi ; le plan électrique
+   relit ces pièces. Bordereau, prospect et prix FICTIFS. */
+const {charger,texteInst,norm,verif}=require('./harness');
+const React=require('react');const TR=require('react-test-renderer');
+const {chk,fin}=verif();
+const M=charger(['Quantitatif','PostesChiffrage','EMPTY','ligneType','estArticle','quantitatifNet','pieceDuCode','titresPiecesProposes',
+  'poserTitresPieces','lignesImprimees','lignesServiesVues','estTitrePiece','titrePieceImprime','quantitatifMarche','elecLireDQE']);
+
+/* ---------- 1. la pièce lue dans le code ---------- */
+{
+  const p=c=>M.pieceDuCode(c);
+  chk(p('D_11EXT_2ASA').nom==='Extérieur'&&p('D_13EXT_5P16').cle==='EXT','D_11EXT et D_13EXT : l’extérieur, une seule pièce (le nombre ne la nomme pas)');
+  chk(p('D_13ENT_1CVV').nom==='Entrée'&&p('D_17CUI_5P16').nom==='Cuisine'&&p('D_23SEJ_5P16').nom==='Séjour','entrée, cuisine, séjour');
+  chk(p('D_15DG7_1CVV').nom==='Dégagement'&&p('D_15DG7_1CVV').cle==='DG7','D_15DG7 : dégagement');
+  chk(p('D_19BA1_1CSA').nom==='Salle de bains'&&p('D_25CH1_5P16').cle==='CH1'&&p('F_17GAR_1CVV').nom==='Garage','salle de bains, chambre, garage (préfixe F)');
+  chk(p('X_CUI_P16').nom==='Cuisine'&&p('d_23sej_5p16').nom==='Séjour','code sans nombre, code en minuscules');
+  chk(['B_1TYPE_5CEI','B_2TAB','L_17VR','M_12_7TV','Z_12_CONSU','B_1FF_5SEMEL','I_11HB*_5S18','J_B_VENT_3H','L_14CHAUD_A','',null].every(c=>p(c)===null),
+    'tableau, volets, TV, consuel, gros œuvre, ventilation, code vide : pas de pièce');
+}
+
+/* ---------- 2. les intertitres proposés, sur une liste posée depuis un bordereau ---------- */
+let n=0;
+const A=(code,libelle,pu,qt)=>({id:'l'+(n++),type:'article',ref:'r'+n,code,libelle,unite:'U',pu,qt:qt===undefined?'':qt});
+const T=(libelle,o)=>({id:'t'+(n++),type:'titre',libelle,...(o||{})});
+const BASE=()=>{n=0;return [
+  A('B_1TYPE_5CEI','Tableau et distribution (fictif)',1200,1),A('B_2TAB','Tableau communication (fictif)',400,1),
+  A('D_11EXT_2ASA','Applique extérieure SA (fictif)',73.5,2),A('D_11EXT_3ASA','Applique extérieure détecteur (fictif)',90),
+  A('D_13EXT_5P16','Prise extérieure étanche (fictif)',63,1),
+  A('D_13ENT_1CVV','Point lumineux entrée (fictif)',94.5),A('D_13ENT_5P16','Prise entrée (fictif)',52.5),
+  A('D_15DG7_1CVV','Point lumineux dégagement (fictif)',94.5,1),
+  A('D_17CUI_5P16','Prise cuisine (fictif)',52.5,7),A('D_19BA1_1CSA','Point lumineux salle de bains (fictif)',73.5,1),
+  A('D_23SEJ_5P16','Prise séjour (fictif)',52.5,10),A('D_25CH1_5P16','Prise chambres (fictif)',52.5,9),
+  A('L_17VR','Alimentation volet roulant (fictif)',52.5,6),A('M_12_7TV','Prise TV (fictif)',73.5,2),
+  A('','Ligne ajoutée à la main (fictif)',10,1)]};
+{
+  const L=BASE();
+  const r=M.titresPiecesProposes(L,['151 ELECTRICITE (fictif)']);
+  chk(r.ajouts.map(a=>a.libelle).join('|')==='Extérieur|Entrée|Dégagement|Cuisine|Salle de bains|Séjour|Chambres|Autres',
+    'pièces proposées dans l’ordre du bordereau, « Autres » avant le volet roulant et la TV : '+r.ajouts.map(a=>a.libelle).join(', '));
+  chk(r.ajouts[0].avant===L[2].id&&r.ajouts[0].articles===3&&r.ajouts[0].codes.join(',')==='D_11EXT,D_13EXT',
+    'Extérieur au-dessus de D_11EXT_2ASA, pour ses 3 articles (D_11EXT, D_13EXT)');
+  chk(!r.ajouts.some(a=>a.avant===L[0].id||a.avant===L[1].id),'rien au-dessus du tableau (B_), qui sert tout le logement');
+  chk(r.ajouts[7].articles===3,'« Autres » couvre aussi la ligne sans code, qui suit la pièce en cours');
+  chk(r.revient.length===0,'aucune pièce ne revient plus loin');
+
+  const avant=JSON.stringify(L);
+  const P=M.poserTitresPieces(L,r.ajouts);
+  chk(JSON.stringify(L)===avant,'la liste d’origine n’est pas modifiée');
+  chk(P.length===L.length+8&&P.filter(M.estArticle).map(l=>l.id).join()===L.map(l=>l.id).join(),
+    '8 intertitres ajoutés, les articles restent dans le même ordre');
+  chk(P.filter(M.estArticle).every((l,i)=>l===L[i]),'chaque article est repris tel quel (quantités, prix, codes)');
+  chk(M.quantitatifNet(P,0)===M.quantitatifNet(L,0),'le montant ne change pas ('+M.quantitatifNet(L,0)+' €)');
+  const iCui=P.findIndex(l=>l.code==='D_17CUI_5P16');
+  chk(P[iCui-1].type==='titre'&&P[iCui-1].piece===true&&P[iCui-1].libelle==='Cuisine','« Cuisine » juste au-dessus de la prise cuisine, marqué pièce');
+  const again=M.titresPiecesProposes(P,['151 ELECTRICITE (fictif)']);
+  chk(again&&again.ajouts.length===0,'une fois posés, plus rien à proposer (pas de doublon)');
+
+  /* libellés corrigés et cases décochées dans l'aperçu */
+  const choix=r.ajouts.map(a=>a.libelle==='Chambres'?{...a,libelle:'Chambres 1, 2 et 3'}:a).filter(a=>a.libelle!=='Autres');
+  const P2=M.poserTitresPieces(L,choix);
+  chk(P2.some(l=>l.libelle==='Chambres 1, 2 et 3')&&!P2.some(l=>l.libelle==='Autres')&&P2.length===L.length+7,'nom corrigé gardé, intertitre décoché non posé');
+}
+
+/* ---------- 3. ce qui est déjà là est gardé ---------- */
+{
+  const L=BASE();
+  /* un intertitre saisi à la main au-dessus de la cuisine, et un titre de lot en tête */
+  L.splice(8,0,T('Cuisine ouverte'));
+  L.unshift(T('151 ELECTRICITE (fictif)'));
+  const r=M.titresPiecesProposes(L,['151 ELECTRICITE (fictif)']);
+  chk(!r.ajouts.some(a=>a.libelle==='Cuisine'),'un intertitre saisi à la main reste seul au-dessus de sa pièce');
+  chk(r.ajouts[0].libelle==='Extérieur'&&r.ajouts.some(a=>a.libelle==='Salle de bains'),'les autres pièces sont toujours proposées');
+  /* un second corps d'état (intertitre au nom de son bordereau) : rien d'« Autres » sous lui */
+  const L2=[...BASE(),T('153 VENTILATION (fictif)'),A('H_3SANIT','VMC hygro (fictif)',835,1),T('Plomberie Fictive'),A('E_1ALIM_EF','Alimentation (fictif)',50,1)];
+  const r2=M.titresPiecesProposes(L2,['151 ELECTRICITE (fictif)','Plomberie Fictive']);
+  chk(r2.ajouts.filter(a=>a.libelle==='Autres').length===1,'sous un titre de lot ou de second corps d’état, rien n’est ajouté');
+  /* une pièce qui revient : dite, jamais regroupée en silence */
+  n=0;const L3=[A('D_11EXT_2ASA','a',1),A('D_13ENT_1CVV','b',1),A('D_13EXT_5P16','c',1)];
+  const r3=M.titresPiecesProposes(L3);
+  chk(r3.ajouts.length===3&&r3.revient.join()==='Extérieur','l’extérieur revient après l’entrée : signalé, l’ordre ne bouge pas');
+  /* chaque chambre son code : « Chambre 1 », « Chambre 2 » */
+  n=0;const L4=[A('D_25CH1_5P16','a',1),A('D_27CH2_5P16','b',1),A('D_29BA1_1CSA','c',1),A('D_31BA2_1CSA','d',1)];
+  chk(M.titresPiecesProposes(L4).ajouts.map(a=>a.libelle).join('|')==='Chambre 1|Chambre 2|Salle de bains 1|Salle de bains 2','chambres et salles de bains numérotées');
+  /* une seule pièce, ou des codes d'un autre corps d'état : rien à proposer */
+  n=0;
+  chk(M.titresPiecesProposes([A('D_17CUI_5P16','a',1),A('D_17CUI_1CVV','b',1)])===null,'une seule pièce : rien à proposer');
+  chk(M.titresPiecesProposes([A('B_1FF_BINDPERT','a',1),A('B_1FF_5SEMEL','b',1)])===null,'gros œuvre : rien à proposer');
+}
+
+/* ---------- 4. ce qui s'imprime, et ce qui se montre en « servis seuls » ---------- */
+{
+  const L=BASE();
+  const P=M.poserTitresPieces(L,M.titresPiecesProposes(L).ajouts);
+  /* une précision sous la prise cuisine, et un ancien intertitre (sans marque de pièce) */
+  const iCui=P.findIndex(l=>l.code==='D_17CUI_5P16');
+  P.splice(iCui+1,0,{id:'note1',type:'note',libelle:'Dont 4 sur plan de travail (fictif)'});
+  P.push(T('Ancien intertitre (fictif)'));
+  const I=M.lignesImprimees(P);
+  chk(!I.some(l=>l.libelle==='Entrée'),'l’entrée, sans article servi, n’est pas imprimée');
+  chk(I.some(l=>l.libelle==='Extérieur')&&I.some(l=>l.libelle==='Cuisine')&&I.some(l=>l.id==='note1'),'pièces servies et précision imprimées');
+  chk(I.some(l=>l.libelle==='Ancien intertitre (fictif)'),'un intertitre d’avant (sans marque) s’imprime comme avant, même vide');
+  chk(!I.some(l=>M.estArticle(l)&&!(+l.qt)),'aucun article non servi');
+  const V=M.lignesServiesVues(P);
+  chk(V.some(l=>l.libelle==='Cuisine')&&V.some(l=>l.id==='note1')&&!V.some(l=>l.libelle==='Entrée'),
+    'en « servis seuls » : la cuisine garde son intertitre et sa précision, l’entrée vide disparaît');
+  chk(!V.some(l=>l.code==='D_11EXT_3ASA'),'en « servis seuls », un article non servi reste caché');
+
+  /* le Word du marché : « CUISINE : », un seul en-tête de colonnes */
+  const xml=M.quantitatifMarche({lotDetail:'151 ELECTRICITE (fictif)',lignes:I,ht:M.quantitatifNet(I,0)});
+  const nbEntetes=(xml.match(/>Article</g)||[]).length;
+  chk(/>CUISINE :</.test(xml)&&/>EXTÉRIEUR :</.test(xml)&&/>AUTRES :</.test(xml),'les pièces s’impriment en capitales, terminées par « : »');
+  chk(!/>ENTRÉE :</.test(xml),'pas de pièce vide dans le marché');
+  chk(nbEntetes===2,'l’en-tête des colonnes n’est pas répété sous chaque pièce (une fois en tête, une fois sous l’ancien intertitre : '+nbEntetes+')');
+  const sansAncien=M.quantitatifMarche({lotDetail:'151 ELECTRICITE (fictif)',lignes:I.filter(l=>l.libelle!=='Ancien intertitre (fictif)'),ht:0});
+  chk((sansAncien.match(/>Article</g)||[]).length===1,'pièces seules : un seul en-tête de colonnes');
+  chk(M.titrePieceImprime('Cuisine :')==='CUISINE :'&&M.titrePieceImprime('salle d’eau')==='SALLE D’EAU :'&&M.titrePieceImprime('  ')==='',
+    '« Cuisine : » ne prend pas deux fois les deux-points');
+
+  /* le plan électrique relit ces pièces depuis le marché */
+  const D=M.elecLireDQE(I.filter(l=>l.libelle!=='Ancien intertitre (fictif)'),{nom:'Marché fictif'});
+  chk(D.pieces.map(p=>p.type).join('|')==='Extérieur|Dégagement|Cuisine|Salle de bains|Séjour|Chambre',
+    'le DQE électrique lit les pièces posées : '+D.pieces.map(p=>p.type).join(', '));
+  const vr=D.lignes.find(l=>l.article==='L_17VR');
+  chk(vr&&vr.pieceCle==='','« Autres » : le volet roulant reste au logement, pas dans les chambres');
+}
+
+/* ---------- 5. à l'écran : fiche prospect, poste ÉLECTRICITÉ ---------- */
+{
+  const art=(id,code,libelle,pu)=>({id,code,libelle,unite:'U',pu});
+  const BORD={id:'b151',nom:'151 ELECTRICITE (fictif)',corps:'Électricité',articles:[
+    art('a1','B_1TYPE_5CEI','Tableau et distribution (fictif)',1200),art('a2','D_11EXT_2ASA','Applique extérieure SA (fictif)',73.5),
+    art('a3','D_13EXT_5P16','Prise extérieure étanche (fictif)',63),art('a4','D_13ENT_1CVV','Point lumineux entrée (fictif)',94.5),
+    art('a5','D_15DG7_1CVV','Point lumineux dégagement (fictif)',94.5),art('a6','D_17CUI_5P16','Prise cuisine (fictif)',52.5),
+    art('a7','D_19BA1_1CSA','Point lumineux salle de bains (fictif)',73.5),art('a8','D_23SEJ_5P16','Prise séjour (fictif)',52.5),
+    art('a9','D_25CH1_5P16','Prise chambres (fictif)',52.5),art('a10','L_17VR','Alimentation volet roulant (fictif)',52.5)]};
+  const DATA={...M.EMPTY,bordereaux:[BORD]};
+  const P={id:'pA',nom:'Maison Fictive',client:'M. Fictif',statut:'demande',tva:20,margePct:10,visites:[],
+    postes:[{id:'po1',corps:'Électricité',libelle:'ÉLECTRICITÉ',montant:'',retroPct:''}]};
+  let L=P.postes, tr;
+  const rendre=()=>React.createElement(M.PostesChiffrage,{data:DATA,save(){},p:{...P,postes:L},postes:L,
+    onChange:v=>{L=v;TR.act(()=>{tr.update(rendre())})}});
+  TR.act(()=>{tr=TR.create(rendre())});
+  const t=()=>norm(texteInst(tr.root));
+  const btn=re=>tr.root.findAll(n=>n.type==='button').find(n=>re.test(norm(texteInst(n))));
+  const lignes=()=>L[0].quantitatif.lignes;
+  const rangee=lib=>tr.root.findAll(n=>n.type==='tr'&&norm(texteInst(n)).includes(lib))[0];
+  const plus=lib=>rangee(lib).findAll(n=>n.type==='button'&&n.props.title==='Modifier cette ligne')[0];
+  const qte=lib=>tr.root.findAll(n=>n.type==='input'&&n.props['aria-label']==='Quantité — '+lib)[0];
+  const champsTitre=()=>tr.root.findAll(n=>n.type==='input'&&n.props.placeholder==='Séjour, cuisine, chambre 1…');
+
+  const sel=tr.root.findAll(n=>n.type==='select'&&n.findAll(c=>c.type==='option'&&c.props.value==='b151').length)[0];
+  TR.act(()=>{sel.props.onChange({target:{value:'b151'}})});
+  TR.act(()=>{btn(/^Chiffrer$/).props.onClick()});
+  chk(lignes().length===10&&lignes().every(l=>M.ligneType(l)==='article'),'posé depuis le bordereau : rien n’est ajouté sans le demander');
+  TR.act(()=>{qte('Prise cuisine (fictif)').props.onChange({target:{value:'7'}})});
+  TR.act(()=>{qte('Prise séjour (fictif)').props.onChange({target:{value:'10'}})});
+  TR.act(()=>{qte('Applique extérieure SA (fictif)').props.onChange({target:{value:'2'}})});
+  const montant=L[0].montant;
+  chk(/3 articles servis sur 10(?!\d)/.test(t()),'le compte ne parle que des articles');
+  chk(/Les codes des articles nomment les pièces : Extérieur, Entrée, Dégagement, Cuisine, Salle de bains, Séjour, Chambres, Autres\./.test(t()),
+    'la proposition nomme les pièces lues dans les codes');
+
+  /* l'aperçu : nom corrigé, une case décochée */
+  TR.act(()=>{btn(/^Ajouter les intertitres des pièces$/).props.onClick()});
+  chk(/INTERTITRES DES PIÈCES — D'APRÈS LES CODES/.test(t())&&/Poser 8 intertitres/.test(t()),'l’aperçu s’ouvre, 8 intertitres prêts');
+  chk(lignes().length===10,'rien n’est posé avant le clic');
+  const champApercu=re=>tr.root.findAll(n=>n.type==='input'&&re.test(n.props['aria-label']||''))[0];
+  TR.act(()=>{champApercu(/^Intertitre proposé — D_25CH1$/).props.onChange({target:{value:'Chambres 1, 2 et 3'}})});
+  TR.act(()=>{champApercu(/^Garder l’intertitre — Autres$/).props.onChange({target:{checked:false}})});
+  chk(/Poser 7 intertitres/.test(t()),'une case décochée : 7 intertitres');
+  TR.act(()=>{btn(/^Poser 7 intertitres$/).props.onClick()});
+  const T7=lignes().filter(l=>l.type==='titre');
+  chk(T7.length===7&&T7.every(l=>l.piece===true),'7 intertitres de pièce posés');
+  chk(T7.some(l=>l.libelle==='Chambres 1, 2 et 3')&&!T7.some(l=>l.libelle==='Autres'),'le nom corrigé est gardé, « Autres » n’est pas posé');
+  chk(L[0].montant===montant&&lignes().filter(M.estArticle).length===10,'montant et articles inchangés ('+montant+' €)');
+  chk(!/Les codes des articles nomment les pièces/.test(t()),'plus de proposition une fois posés');
+  chk(/3 articles servis sur 10(?!\d)/.test(t()),'le compte ignore les intertitres');
+
+  /* « servis seuls » : les pièces servies gardent leur intertitre */
+  const caseServis=tr.root.findAll(n=>n.type==='input'&&n.props.type==='checkbox')[0];
+  TR.act(()=>{caseServis.props.onChange({target:{checked:true}})});
+  const vus=champsTitre().map(n=>n.props.value);
+  chk(vus.join('|')==='Extérieur|Cuisine|Séjour','en « servis seuls » : Extérieur, Cuisine, Séjour restent ('+vus.join(', ')+')');
+  TR.act(()=>{caseServis.props.onChange({target:{checked:false}})});
+
+  /* la liste des pièces sur le champ d'un intertitre */
+  const liste=tr.root.findAll(n=>n.type==='datalist')[0];
+  chk(liste&&champsTitre().every(c=>c.props.list===liste.props.id),'chaque intertitre propose la liste des pièces');
+  chk(liste.findAll(n=>n.type==='option').map(o=>o.props.value).filter(v=>['Cuisine','Chambre 1','Salle d’eau','Autres'].includes(v)).length===4,
+    'la liste propose cuisine, chambre 1, salle d’eau, autres…');
+
+  /* « + Intertitre dessus » : au-dessus de la ligne, marqué pièce */
+  TR.act(()=>{plus('Alimentation volet roulant (fictif)').props.onClick({stopPropagation(){}})});
+  TR.act(()=>{btn(/^\+ Intertitre dessus$/).props.onClick()});
+  const i=lignes().findIndex(l=>l.code==='L_17VR');
+  chk(lignes()[i-1].type==='titre'&&lignes()[i-1].piece===true&&lignes()[i-1].libelle==='','« + Intertitre dessus » insère au-dessus de la ligne');
+  chk(lignes()[i+1]===undefined||lignes()[i+1].type!=='titre','et plus dessous');
+  /* « + Intertitre » en bas : marqué pièce lui aussi */
+  TR.act(()=>{btn(/^\+ Intertitre$/).props.onClick()});
+  chk(lignes()[lignes().length-1].type==='titre'&&lignes()[lignes().length-1].piece===true,'« + Intertitre » pose un intertitre de pièce');
+  TR.act(()=>{tr.unmount()});
+}
+
+/* ---------- 6. « Non merci » : la proposition se retire ---------- */
+{
+  n=0;
+  const Q={bordereauId:'x',nom:'151 ELECTRICITE (fictif)',lignes:[A('D_11EXT_2ASA','Applique (fictif)',73.5,1),A('D_17CUI_5P16','Prise (fictif)',52.5,2)]};
+  let F={id:'po1',libelle:'ÉLECTRICITÉ',montant:M.quantitatifNet(Q.lignes,0),quantitatif:Q}, tr;
+  const Hote=()=>{const [x,setX]=React.useState(F);F=x;return React.createElement(M.Quantitatif,{data:M.EMPTY,f:x,setF:setX,save(){},champ:'montant'})};
+  TR.act(()=>{tr=TR.create(React.createElement(Hote))});
+  const t=()=>norm(texteInst(tr.root));
+  const btn=re=>tr.root.findAll(n=>n.type==='button').find(n=>re.test(norm(texteInst(n))));
+  chk(/Les codes des articles nomment les pièces : Extérieur, Cuisine\./.test(t()),'quantitatif enregistré, replié : la proposition se voit');
+  TR.act(()=>{btn(/^Non merci$/).props.onClick()});
+  chk(!/nomment les pièces/.test(t())&&F.quantitatif.lignes.length===2,'« Non merci » : la proposition se retire, rien n’est ajouté');
+  TR.act(()=>{tr.unmount()});
+  /* rouvert plus tard : les pièces posées, seul « Autres » reste — rien n'est reproposé */
+  const L=BASE(), r=M.titresPiecesProposes(L);
+  F={id:'po1',libelle:'ÉLECTRICITÉ',montant:M.quantitatifNet(L,0),
+    quantitatif:{bordereauId:'x',nom:'151 ELECTRICITE (fictif)',lignes:M.poserTitresPieces(L,r.ajouts.filter(a=>a.libelle!=='Autres'))}};
+  TR.act(()=>{tr=TR.create(React.createElement(Hote))});
+  chk(!/nomment les pièces/.test(t()),'seul « Autres » à poser : rien n’est reproposé');
+  TR.act(()=>{tr.unmount()});
+}
+
+fin();

@@ -327,6 +327,22 @@ qu'on ait à les redire.
   pour un lot engagé comme un marché (`lotVersAchatBlocages` : marché signé,
   avenant, PV, facture répartie, avoir déduit) ; un poste passé en achat
   reste « repris » pour la reprise du chiffrage. Tests : `t_lot_vers_achat.js`.
+- **Intertitres des pièces du quantitatif** (lot, commande, poste de
+  prospect : `Quantitatif`) : la pièce se lit dans le code de l'article
+  (`pieceDuCode`, `PIECES_CODE` : D_17CUI_… la cuisine, D_11EXT_… et
+  D_13EXT_… l'extérieur — les lettres comptent, pas le nombre). « Ajouter les
+  intertitres des pièces » (`titresPiecesProposes`) : aperçu d'abord (nom
+  corrigeable, case à décocher), puis `poserTitresPieces` ; rien d'autre ne
+  bouge (ordre, quantités, prix, montant), un intertitre déjà là est gardé,
+  « Autres » avant les articles codés hors pièce (le plan électrique ne les
+  range pas dans la pièce d'avant), une pièce qui revient plus loin est dite,
+  jamais regroupée. Un intertitre de pièce porte `piece:true` (aussi ceux
+  ajoutés à la main) ; imprimé, il sort « CUISINE : » sans répéter l'en-tête
+  des colonnes, et pas du tout sans article servi (`lignesImprimees`, marché
+  et chiffrage interne) ; un intertitre sans la marque (d'avant, second corps
+  d'état) s'imprime comme avant. « Servis seuls » garde les pièces servies
+  (`lignesServiesVues`) ; « + Intertitre dessus » insère au-dessus ; liste
+  de pièces proposée (`PIECES_PROPOSEES`). Tests : `t_quantitatif_pieces.js`.
 - **Fiche d'un lot** (Marchés) : le nom de l'entreprise (et « Modifier le
   lot › » / « ‹ Fermer le lot ») ouvre et ferme la fiche (`basculerLot`) ;
   fermer une fiche modifiée demande d'enregistrer, sinon elle reste ouverte

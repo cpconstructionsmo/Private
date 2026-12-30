@@ -283,7 +283,7 @@ const GOOGLE_CLIENT_ID='587680123573-hcqogjqntf39rflu3bmme0oqvj91scmi.apps.googl
 /* Affiché dans l'onglet Données. À monter à chaque changement visible, pour
    qu'on puisse dire « vous devez voir tel numéro » au lieu de deviner si la
    page servie est à jour ou sortie du cache du navigateur. */
-const VERSION='2026-12-15 · Prospects : un deuxième chiffrage pour le même client';
+const VERSION='2026-12-30 · Quantitatif : intertitres des pièces (Extérieur, Entrée, Cuisine…) proposés d’après les codes';
 /* les corps d'état s'écrivent en majuscules partout — sur les marchés comme
    sur les documents imprimés — à la façon des bordereaux fournisseurs
    (« 033 FACADES », « 058 GOUTTIERES ALU »…) : .toUpperCase() plutôt que de
@@ -2320,6 +2320,114 @@ const LIGNE_TYPES=[['article','Article'],['titre','Intertitre'],['note','Précis
 const ligneQt=l=>estArticle(l)?(+(l&&l.qt)||0):0;
 const lignePU=l=>estArticle(l)?(+(l&&l.pu)||0):0;
 const lignePT=l=>Math.round(ligneQt(l)*lignePU(l)*100)/100;
+/* ---------- les intertitres de pièce ----------
+   Un intertitre de pièce (« Extérieur », « Cuisine »…) porte la marque piece :
+   posé à la main depuis le quantitatif, ou proposé d'après les codes. Imprimé,
+   il ne paraît que s'il annonce au moins un article servi, et sans répéter
+   l'en-tête des colonnes : douze pièces ne font pas douze tableaux. Un
+   intertitre sans la marque (ceux d'avant, et celui d'un second corps d'état)
+   s'imprime comme avant. */
+const estTitrePiece=l=>ligneType(l)==='titre'&&!!(l&&l.piece);
+/* aucun article servi entre cet intertitre et le suivant */
+const titreSansArticleServi=(L,i)=>{
+  for(let j=i+1;j<L.length;j++){const l=L[j];if(ligneType(l)==='titre')return true;if(estArticle(l)&&ligneQt(l)!==0)return false}
+  return true;
+};
+/* les lignes d'un quantitatif telles qu'elles s'impriment : les articles servis,
+   les précisions et les intertitres — sauf un intertitre de pièce resté vide */
+const lignesImprimees=L=>(L||[]).filter((l,i,T)=>estArticle(l)?ligneQt(l)!==0:!(estTitrePiece(l)&&titreSansArticleServi(T,i)));
+/* les lignes montrées quand on n'affiche que les articles servis : chaque
+   intertitre reste là où il annonce encore un article servi (un intertitre sans
+   la marque de pièce reste toujours, comme à l'impression), une précision suit
+   l'article qu'elle décrit */
+const lignesServiesVues=L=>{
+  const out=[];let garde=false;
+  (L||[]).forEach((l,i)=>{const t=ligneType(l);
+    if(t==='note'){if(garde)out.push(l);return}
+    garde=t==='titre'?!(estTitrePiece(l)&&titreSansArticleServi(L,i)):ligneQt(l)!==0;
+    if(garde)out.push(l);
+  });
+  return out;
+};
+/* La pièce lue dans le code d'un article. Les grilles des marchés CP codent la
+   pièce : D_17CUI_5P16 est une prise de la cuisine, D_11EXT_2ASA une applique
+   extérieure. Le nombre range les pièces sans les nommer (13 porte l'extérieur
+   et l'entrée) : seules les lettres comptent, et le chiffre qui les suit
+   distingue deux chambres ou deux salles de bains. Un code hors de ce
+   dictionnaire (B_1TYPE_5CEI, L_17VR, B_1FF_5SEMEL…) n'a pas de pièce. « DG » se
+   lit dégagement : l'aperçu montre le code, le nom se corrige avant d'ajouter. */
+const PIECES_CODE={EXT:'Extérieur',ENT:'Entrée',SEJ:'Séjour',CUI:'Cuisine',CH:'Chambre',BA:'Salle de bains',
+  SDB:'Salle de bains',SDE:'Salle d’eau',WC:'WC',DG:'Dégagement',DEG:'Dégagement',GAR:'Garage',CEL:'Cellier',
+  BUA:'Buanderie',BUR:'Bureau',MEZ:'Mezzanine',PAL:'Palier',ESC:'Escalier'};
+function pieceDuCode(code){
+  const m=String(code||'').trim().toUpperCase().match(/^[A-Z]_(?:\d{1,2})?([A-Z]{2,3})(\d)?_[A-Z0-9]/);
+  if(!m||!PIECES_CODE[m[1]])return null;
+  return {lettres:m[1],num:m[2]||'',cle:m[1]+(m[2]||''),nom:PIECES_CODE[m[1]]};
+}
+/* un intertitre de lot (« 151 ÉLECTRICITÉ », ou le nom d'un bordereau : celui
+   d'un second corps d'état posé sur le même marché) n'est pas une pièce */
+const titreDeLot=(l,nomsLot)=>{const t=String((l&&l.libelle)||'').trim().toLowerCase();
+  return /^\d{2,4}\b/.test(t)||[].concat(nomsLot||[]).some(n=>!!n&&t===String(n).trim().toLowerCase())};
+/* Les intertitres de pièce à poser au-dessus des articles, d'après leurs codes.
+   Rien ne bouge : ni l'ordre, ni les quantités, ni les prix ; un intertitre déjà
+   là (saisi à la main) est gardé et rien ne s'ajoute à sa place. Un article
+   sans code suit la pièce en cours ; un article codé hors pièce, après une
+   pièce, s'annonce « Autres » — sinon le plan électrique le rangerait dans la
+   pièce d'avant. Une pièce qui revient plus loin est dite, pas regroupée.
+   null : moins de deux pièces lues, rien à proposer. */
+function titresPiecesProposes(L,nomsLot){
+  L=L||[];
+  const lues=L.filter(estArticle).map(l=>pieceDuCode(l.code)).filter(Boolean);
+  if(new Set(lues.map(p=>p.cle)).size<2)return null;
+  const cles={};lues.forEach(p=>{(cles[p.lettres]=cles[p.lettres]||new Set()).add(p.cle)});
+  /* « Chambres » quand un seul code couvre les chambres (D_25CH1 pour les trois),
+     « Chambre 1 », « Chambre 2 » quand chacune a le sien */
+  const nomDe=p=>cles[p.lettres].size>1?p.nom+(p.num?' '+p.num:''):(p.lettres==='CH'?'Chambres':p.nom);
+  /* courante : la pièce lue dans les codes (sa clé), '' hors pièce après une
+     pièce, 'titre:…' sous un intertitre saisi à la main, null au début ou
+     juste après un intertitre de lot */
+  const ajouts=[];let courante=null;
+  const titreAuDessus=i=>{for(let j=i-1;j>=0&&ligneType(L[j])==='titre';j--)if(!titreDeLot(L[j],nomsLot))return true;return false};
+  L.forEach((l,i)=>{
+    const t=ligneType(l);
+    if(t==='titre'){courante=titreDeLot(l,nomsLot)?null:'titre:'+l.id;return}
+    if(t!=='article')return;
+    const p=pieceDuCode(l.code);
+    if(p){if(p.cle===courante)return;courante=p.cle}
+    else{
+      /* sans code (ligne ajoutée à la main) : elle suit la pièce en cours */
+      if(!String(l.code||'').trim())return;
+      /* codé hors pièce : rien à annoncer au début, sous un intertitre de lot ou
+         sous un intertitre saisi à la main */
+      if(courante===null||courante===''||/^titre:/.test(courante))return;
+      courante='';
+    }
+    if(titreAuDessus(i))return;
+    ajouts.push({avant:l.id,cle:courante,libelle:p?nomDe(p):'Autres'});
+  });
+  /* pour l'aperçu : combien d'articles chaque intertitre annoncera, et leurs codes */
+  const rang={};L.forEach((l,i)=>{rang[l.id]=i});
+  ajouts.forEach((a,k)=>{
+    const fin=k+1<ajouts.length?rang[ajouts[k+1].avant]:L.length;
+    const bloc=[];for(let j=rang[a.avant];j<fin;j++){if(j>rang[a.avant]&&ligneType(L[j])==='titre')break;if(estArticle(L[j]))bloc.push(L[j])}
+    a.articles=bloc.length;
+    a.codes=[...new Set(bloc.map(l=>String(l.code||'').trim().toUpperCase().split('_').slice(0,2).join('_')).filter(Boolean))].slice(0,4);
+  });
+  const vus={}, revient=[];
+  ajouts.forEach(a=>{if(a.cle&&vus[a.cle]&&revient.indexOf(a.libelle)<0)revient.push(a.libelle);vus[a.cle]=true});
+  return {ajouts,revient};
+}
+/* l'intertitre de pièce tel qu'il s'imprime : « Cuisine » → « CUISINE : » */
+const titrePieceImprime=lib=>{const t=String(lib||'').replace(/\s*:\s*$/,'').trim();return t?t.toLocaleUpperCase('fr-FR')+' :':''};
+/* pose les intertitres retenus (libellés éventuellement corrigés dans l'aperçu) */
+const poserTitresPieces=(L,ajouts)=>{
+  const parId={};(ajouts||[]).forEach(a=>{const lib=String(a.libelle||'').trim();if(lib)parId[a.avant]=lib});
+  const out=[];(L||[]).forEach(l=>{if(parId[l.id])out.push({id:uid(),type:'titre',piece:true,libelle:parId[l.id]});out.push(l)});
+  return out;
+};
+/* les pièces proposées dans le champ d'un intertitre */
+const PIECES_PROPOSEES=['Extérieur','Entrée','Séjour','Cuisine','Chambres','Chambre 1','Chambre 2','Chambre 3',
+  'Salle de bains','Salle d’eau','WC','Dégagement','Garage','Cellier','Buanderie','Bureau','Mezzanine','Palier','Escalier','Autres'];
 /* le total du lot s'arrondit une seule fois, à la fin : c'est la règle des marchés
    déjà signés, où la colonne PT est arrondie pour l'affichage mais pas pour la somme. */
 const quantitatifHT=lignes=>Math.round((lignes||[]).reduce((s,l)=>s+ligneQt(l)*lignePU(l),0)*100)/100;
@@ -3303,6 +3411,17 @@ function quantitatifMarche(d){
        Même habillage que le bandeau du lot en tête de tableau, pour qu'un corps
        d'état ajouté se lise aussi clairement que le premier : gras, fond beige,
        cadre complet — suivi d'un en-tête de colonnes qui lui est propre. */
+    /* un intertitre de pièce, lui, se lit sous les colonnes déjà posées : un
+       sous-titre en capitales, terminé par « : » comme dans les marchés CP
+       (« CUISINE : »), sans fond ni nouvel en-tête — et ainsi relu comme une
+       pièce si ce marché revient en DQE (elecDqeDepuisTexte) */
+    if(estTitrePiece(l)){
+      rows.push(tr([tc(large,par(titrePieceImprime(l.libelle),{b:true,sz:18,c:DOC_TERRA,caps:false,ap:0}),
+        {fusion:G.length,mg:100,
+         bords:'<w:tcBorders><w:top '+bord(DOC_BRUN,4)+'/><w:left '+bord(DOC_BRUN,4)+'/>'
+          +'<w:bottom w:val="nil"/><w:right '+bord(DOC_BRUN,4)+'/></w:tcBorders>'})]));
+      return;
+    }
     if(ligneType(l)==='titre'){
       rows.push(tr([tc(large,par(l.libelle||'',{b:true,sz:20,c:DOC_BRUN,caps:false,ap:0}),
         {fusion:G.length,fond:DOC_SABLE,mg:120,
@@ -7599,7 +7718,7 @@ function chiffrageInterneDocumentXml(p,px,majTarifs,sansRetro){
      du poste article par article, pas seulement en croire le total. Un poste
      saisi en un seul montant, sans bordereau, n'a rien à détailler. */
   const detailQuantitatif=x=>{
-    const lignes=((x.quantitatif&&x.quantitatif.lignes)||[]).filter(l=>!estArticle(l)||ligneQt(l)!==0);
+    const lignes=lignesImprimees((x.quantitatif&&x.quantitatif.lignes)||[]);
     if(!lignes.length)return '';
     return [vide(80),
       quantitatifMarche({lotDetail:majCorps((x.quantitatif&&x.quantitatif.nom)||x.libelle||''),lignes,
@@ -12470,6 +12589,11 @@ function Quantitatif({data,f,setF,save,champ,plan}){
   const [servisSeuls,setServisSeuls]=useState(false);
   const [detail,setDetail]=useState('');
   const [verse,setVerse]=useState('');
+  /* les intertitres de pièce proposés d'après les codes : l'aperçu ouvert
+     (libellés corrigeables, cases à décocher), ou la proposition écartée */
+  const [apercuPieces,setApercuPieces]=useState(null);
+  const [sansPieces,setSansPieces]=useState(false);
+  const [idListe]=useState(()=>'pieces-'+uid());
   const B=data.bordereaux||[];
   const q=f.quantitatif;
   /* un bordereau donne les prix de l'artisan : si une rétrocession a déjà
@@ -12506,9 +12630,11 @@ function Quantitatif({data,f,setF,save,champ,plan}){
   const suivrePlan=()=>setF(p=>recale(p,appliquerPlanLignes(p.quantitatif.lignes,plan)));
   const majRemise=v=>setF(p=>({...p,remisePct:v===''?'':+v,
     montantHT:quantitatifNet((p.quantitatif||{}).lignes,v===''?0:+v)}));
+  /* un intertitre ajouté ici annonce une pièce ou une zone : il porte la
+     marque de pièce (imprimé en sous-titre, effacé du marché s'il reste vide) */
   const neuveLigne=type=>type==='article'
     ?{id:uid(),type:'article',ref:'',code:'',libelle:'',unite:'U',pu:'',qt:''}
-    :{id:uid(),type,libelle:''};
+    :{id:uid(),type,libelle:'',...(type==='titre'?{piece:true}:{})};
   const ajouterLigne=type=>setF(p=>recale(p,[...p.quantitatif.lignes,neuveLigne(type||'article')]));
   /* insérer juste sous une ligne : c'est là qu'on précise une pièce ou une pose */
   const insererApres=(id,type)=>setF(p=>{
@@ -12517,6 +12643,22 @@ function Quantitatif({data,f,setF,save,champ,plan}){
     L.splice(i<0?L.length:i+1,0,neuveLigne(type));
     return recale(p,L);
   });
+  /* insérer juste au-dessus : un intertitre annonce les lignes qui le suivent */
+  const insererAvant=(id,type)=>setF(p=>{
+    const L=[...p.quantitatif.lignes];
+    const i=L.findIndex(l=>l.id===id);
+    L.splice(i<0?L.length:i,0,neuveLigne(type));
+    return recale(p,L);
+  });
+  /* les intertitres de pièce retenus dans l'aperçu : seules les lignes
+     changent — ni l'ordre, ni les quantités, ni les prix, ni le montant */
+  const appliquerPieces=()=>{
+    const A=((apercuPieces&&apercuPieces.ajouts)||[]).filter(a=>a.garde&&String(a.libelle||'').trim());
+    if(A.length)setF(p=>({...p,quantitatif:{...p.quantitatif,lignes:poserTitresPieces(p.quantitatif.lignes,A)}}));
+    /* le choix est fait : ce qui a été décoché n'est plus reproposé */
+    setApercuPieces(null);setSansPieces(true);setOuvert(true);
+  };
+  const majApercu=(k,o)=>setApercuPieces(x=>({...x,ajouts:x.ajouts.map((a,j)=>j===k?{...a,...o}:a)}));
   const retirerLigne=id=>setF(p=>recale(p,p.quantitatif.lignes.filter(l=>l.id!==id)));
   const ordonner=(de,vers)=>setF(p=>recale(p,deplacer(p.quantitatif.lignes,de,vers)));
   /* sur un lot, un prix de base gardé d'avant le quantitatif ne vaut plus :
@@ -12567,7 +12709,9 @@ function Quantitatif({data,f,setF,save,champ,plan}){
      Ces trois listes et le glisser se calculent avant toute sortie anticipée :
      un hook doit être appelé au même rang à chaque rendu. */
   const lignes=(q&&q.lignes)||[];
-  const vues=servisSeuls?lignes.filter(l=>ligneQt(l)!==0):lignes;
+  /* en « servis seuls », chaque pièce garde son intertitre tant qu'un article
+     servi la suit : on sait encore où se trouve chaque prise */
+  const vues=servisSeuls?lignesServiesVues(lignes):lignes;
   const glisse=useGlisser(vues.length,(de,vers)=>{if(!servisSeuls)ordonner(de,vers)});
   /* quand une rétrocession a relevé les prix de ce lot, chaque prix unitaire
      saisi ici est déjà « avec rétrocession » — le prix qui revient réellement
@@ -12590,9 +12734,15 @@ function Quantitatif({data,f,setF,save,champ,plan}){
   </Fld>;
   const servies=lignes.filter(l=>ligneQt(l)!==0);
   const brut=quantitatifHT(lignes), r=remisePct(f), net=quantitatifNet(lignes,r);
+  /* les pièces que nomment les codes (D_17CUI_… : la cuisine), à poser en intertitres */
+  const propPieces=titresPiecesProposes(lignes,[q.nom,...B.map(b=>b.nom)]);
+  /* proposé tant qu'une vraie pièce reste à annoncer (« Autres » seul ne suffit pas) */
+  const nomsPieces=((propPieces&&propPieces.ajouts)||[]).some(a=>a.cle)?[...new Set(propPieces.ajouts.map(a=>a.libelle))]:[];
+  const piecesListe=[...new Set([...PIECES_PROPOSEES,...((plan&&plan.pieces)||[]).map(x=>x.nom).filter(Boolean)])];
+  const retenus=apercuPieces?apercuPieces.ajouts.filter(a=>a.garde&&String(a.libelle||'').trim()).length:0;
   return <Fld label={'QUANTITATIF — '+eur(net)+' HT'}>
     <div className="sp xs" style={{flexWrap:'wrap',gap:8,marginBottom:6}}>
-      <span className="mut">{q.nom} — {servies.length} article{servies.length>1?'s':''} servi{servies.length>1?'s':''} sur {lignes.length}</span>
+      <span className="mut">{q.nom} — {servies.length} article{servies.length>1?'s':''} servi{servies.length>1?'s':''} sur {lignes.filter(estArticle).length}</span>
       <div className="row" style={{gap:10}}>
         <button className="btn gh s" onClick={()=>setOuvert(!ouvert)}>{ouvert?'Replier':'Saisir les quantités'}</button>
         <button className="btn dg s" onClick={retirer}>Retirer</button>
@@ -12613,6 +12763,43 @@ function Quantitatif({data,f,setF,save,champ,plan}){
         return n?<button className="btn acc s" style={{marginLeft:6}} onClick={suivrePlan}>
           Mettre à jour depuis le plan ({n} ligne{n>1?'s':''})</button>:null})()}
     </div>}
+    <datalist id={idListe}>{piecesListe.map(n=><option key={n} value={n}/>)}</datalist>
+    {nomsPieces.length>0&&!apercuPieces&&!sansPieces&&<div className="xs pieces-codes" style={{marginBottom:8,padding:'6px 10px',
+      borderRadius:6,background:NAVY+'10',lineHeight:1.5}}>
+      🏠 Les codes des articles nomment les pièces : {nomsPieces.join(', ')}.
+      <span className="row" style={{gap:6,marginTop:4,flexWrap:'wrap'}}>
+        <button className="btn acc s" onClick={()=>setApercuPieces({ajouts:propPieces.ajouts.map(a=>({...a,garde:true})),revient:propPieces.revient})}>
+          Ajouter les intertitres des pièces</button>
+        <button className="btn gh s" onClick={()=>setSansPieces(true)}>Non merci</button>
+      </span>
+    </div>}
+    {apercuPieces&&<div className="pieces-apercu" style={{marginBottom:10,padding:'8px 10px',background:'#F4F1EB',borderRadius:6,
+      borderLeft:'3px solid '+TERRA}}>
+      <div className="lbl">INTERTITRES DES PIÈCES — D'APRÈS LES CODES</div>
+      <div className="xs mut" style={{lineHeight:1.5,marginBottom:6}}>
+        Chaque intertitre se pose au-dessus du premier article de sa pièce. Rien d'autre ne change : ni l'ordre
+        des lignes, ni les quantités, ni les prix. Corrigez un nom, décochez ce qui ne convient pas.</div>
+      {apercuPieces.ajouts.map((a,k)=><div key={a.avant} className="row" style={{gap:8,alignItems:'center',marginBottom:4,flexWrap:'wrap'}}>
+        <input type="checkbox" checked={!!a.garde} aria-label={'Garder l’intertitre — '+a.libelle}
+          onChange={e=>majApercu(k,{garde:e.target.checked})}/>
+        <input className="in" style={{padding:'3px 6px',fontSize:12,flex:'1 1 150px',minWidth:0,
+          color:NAVY,letterSpacing:'.04em',textTransform:'uppercase'}} list={idListe} value={a.libelle}
+          aria-label={'Intertitre proposé — '+(a.codes.join(', ')||a.libelle)} onChange={e=>majApercu(k,{libelle:e.target.value})}/>
+        <span className="xs mut" style={{flex:'1 1 170px'}}>
+          {a.articles} article{a.articles>1?'s':''}{a.codes.length?' — '+a.codes.join(', '):''}</span>
+      </div>)}
+      {apercuPieces.revient.length>0&&<div className="xs" style={{color:TERRA,lineHeight:1.5,marginTop:4}}>
+        {apercuPieces.revient.join(', ')} : revient plus loin dans la liste, et aura donc deux intertitres. Les articles ne sont
+        pas regroupés : déplacez-les à la poignée <b>⠿</b> si vous préférez une seule fois la pièce.</div>}
+      {apercuPieces.ajouts.some(a=>a.garde&&/^chambres$/i.test(String(a.libelle||'').trim()))&&<div className="xs mut" style={{lineHeight:1.5,marginTop:4}}>
+        « Chambres » : si ces articles servent plusieurs chambres, écrivez « Chambres 1, 2 et 3 » — le plan électrique
+        compte les chambres d'après cet intertitre.</div>}
+      <div className="row" style={{gap:8,marginTop:8,flexWrap:'wrap'}}>
+        <button className="btn acc s" disabled={!retenus} onClick={appliquerPieces}>
+          Poser {retenus} intertitre{retenus>1?'s':''}</button>
+        <button className="btn gh s" onClick={()=>setApercuPieces(null)}>Annuler</button>
+      </div>
+    </div>}
     {ouvert&&<div>
       {servies.length>0&&<label className="xs mut row" style={{gap:6,marginBottom:6,alignItems:'center'}}>
         <input type="checkbox" checked={servisSeuls} onChange={e=>setServisSeuls(e.target.checked)}/>
@@ -12629,7 +12816,7 @@ function Quantitatif({data,f,setF,save,champ,plan}){
               {!servisSeuls&&<Poignee onPointerDown={e=>glisse.saisir(i,e)} titre="Déplacer cet intertitre"/>}
               <input className="in b" style={{padding:'4px 6px',fontSize:12,flex:1,minWidth:0,
                 color:NAVY,letterSpacing:'.04em',textTransform:'uppercase'}}
-                placeholder="Séjour, cuisine, chambre 1…" value={l.libelle||''}
+                placeholder="Séjour, cuisine, chambre 1…" value={l.libelle||''} list={idListe}
                 onChange={e=>majL(l.id,'libelle',e.target.value)}/>
               <button className="xs" style={{color:MUTED,background:'none',border:'none',padding:'0 4px'}}
                 onClick={()=>retirerLigne(l.id)}>✕</button>
@@ -12727,7 +12914,7 @@ function Quantitatif({data,f,setF,save,champ,plan}){
               </div>}
               <div className="row" style={{gap:8,marginTop:8,alignItems:'center',flexWrap:'wrap'}}>
                 <button className="btn gh s" onClick={()=>{setDetail('');insererApres(l.id,'note')}}>+ Précision dessous</button>
-                <button className="btn gh s" onClick={()=>{setDetail('');insererApres(l.id,'titre')}}>+ Intertitre dessus</button>
+                <button className="btn gh s" onClick={()=>{setDetail('');insererAvant(l.id,'titre')}}>+ Intertitre dessus</button>
               </div>
               <div className="row" style={{gap:12,marginTop:8,alignItems:'center',flexWrap:'wrap'}}>
                 {save&&q.bordereauId&&<button className="btn gh s" onClick={()=>verserAuBordereau(l)}>
@@ -12763,7 +12950,8 @@ function Quantitatif({data,f,setF,save,champ,plan}){
         Le « + » d'une ligne ouvre son libellé, son code, son unité et son prix : tout se corrige ici,
         sans quitter le lot. La poignée <b>⠿</b> à gauche déplace la ligne — appuyez dessus et glissez.
         Un <b>intertitre</b> annonce une pièce ou une zone, une <b>précision</b> décrit l'article qu'elle suit :
-        ni l'un ni l'autre ne se chiffrent, mais tous deux figurent sur le marché.</div>
+        ni l'un ni l'autre ne se chiffrent, mais tous deux figurent sur le marché — une pièce sans article
+        servi n'y est pas imprimée.</div>
       {B.length>0&&<div style={{marginTop:14,paddingTop:12,borderTop:'1px solid '+RULE}}>
         <div className="lbl">AJOUTER UN AUTRE CORPS D'ÉTAT SUR CE MÊME MARCHÉ</div>
         <div className="row" style={{gap:8,flexWrap:'wrap',alignItems:'center',marginTop:4}}>
@@ -13860,8 +14048,9 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
          intertitre ou une précision n'a pas de quantité propre (ligneQt vaut
          toujours 0 pour eux) : les filtrer sur ce seul critère les effaçait
          tous, et avec eux la séparation entre plusieurs corps d'état posés
-         sur un même marché (« ajouter un autre corps d'état »). */
-      lignes:((f.quantitatif||{}).lignes||[]).filter(l=>!estArticle(l)||ligneQt(l)!==0),
+         sur un même marché (« ajouter un autre corps d'état »). Un intertitre
+         de pièce sans aucun article servi dessous s'efface aussi. */
+      lignes:lignesImprimees((f.quantitatif||{}).lignes),
     };
   };
   /* la signature et le cachet de l'entreprise (son accord noté sur le lot),
