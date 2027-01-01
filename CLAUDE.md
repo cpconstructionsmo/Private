@@ -449,9 +449,18 @@ qu'on ait à les redire.
   provision, objectif, exercice ; catégories `DAF_CATEGORIES`) : solde réel
   (`soldeAu`), trésorerie par mois, résultat estimé, TVA sur les
   encaissements. Reprise du classeur Excel une fois (`dafDepuisClasseur` : lu
-  par ses titres de colonnes ; `appliquerImportDaf` : aperçu d'abord, rien de
-  saisi remplacé, second import sans doublon, recettes déjà saisies comme
-  factures rapprochées et non recopiées, `rapprocherRecettesDaf`). Réservé aux
+  par ses titres de colonnes, feuilles par `workbook.xml.rels` ; ligne reconnue
+  à son contenu, `src` ; `appliquerImportDaf` : aperçu d'abord, rien de
+  saisi remplacé, second import sans doublon — lignes rapprochées retenues
+  dans `daf.rapprochees`, `dafDejaRepris` —, recettes déjà saisies comme
+  factures rapprochées et non recopiées, `analyserRecettesDaf` : numéro cité,
+  sinon montant pour une recette d'honoraires ou de rétrocession ; deux
+  factures possibles ou un montant qui ne colle pas = `ambigus`, rien
+  d'office : la facture se choisit, sinon la recette n'est pas importée ;
+  recettes d'honoraires sans facture dites, `sansFacture`). Dates saisies par
+  `ChampDate` (seulement une date plausible, 2000–2099). L'export CSV du
+  suivi des chantiers reste (`suiviChantiersCsvLignes`). `save` accepte une
+  fonction (données du moment, après un envoi au Drive). Réservé aux
   comptes qui voient les rétrocessions (`voitRetro`) : les autres n'ont que
   les factures d'honoraires. Les chiffres réels du classeur ne vont jamais
   dans le dépôt (tests fictifs). Tests : `t_finances.js`,
