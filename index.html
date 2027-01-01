@@ -35,6 +35,8 @@
   .row{display:flex}.sp{display:flex;justify-content:space-between;align-items:center}
   .g2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   .g3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+  /* FINANCES : une colonne peut rétrécir sous la largeur d'un champ date (iPhone) */
+  .fin-g>*{min-width:0}
 
   .card{background:var(--surface);border:1px solid var(--rule);border-radius:var(--r);
         padding:14px;margin-bottom:10px;width:100%;text-align:left;display:block;
@@ -283,7 +285,7 @@ const GOOGLE_CLIENT_ID='587680123573-hcqogjqntf39rflu3bmme0oqvj91scmi.apps.googl
 /* Affiché dans l'onglet Données. À monter à chaque changement visible, pour
    qu'on puisse dire « vous devez voir tel numéro » au lieu de deviner si la
    page servie est à jour ou sortie du cache du navigateur. */
-const VERSION='2026-12-31 · Options : annexe en plusieurs corps d’état (garage indépendant), quantités tirées de ses dimensions';
+const VERSION='2027-01-01 · FINANCES : factures émises (honoraires, rétrocessions), prévisionnel et solde, tableau DAF dans l’application';
 /* les corps d'état s'écrivent en majuscules partout — sur les marchés comme
    sur les documents imprimés — à la façon des bordereaux fournisseurs
    (« 033 FACADES », « 058 GOUTTIERES ALU »…) : .toUpperCase() plutôt que de
@@ -2575,14 +2577,20 @@ function xlsxChaines(xml){
 /* la feuille rendue en tableau de lignes, chaque ligne un tableau de cellules */
 function xlsxGrille(xml,chaines){
   const lignes=[];
-  const reL=/<row\b[^>]*\br="(\d+)"[^>]*>([\s\S]*?)<\/row>/g;
+  /* une ligne ou une cellule vide mais mise en forme s'écrit fermée sur
+     elle-même (<row r="7"/>, <c r="D5" s="12"/>) : la forme fermée se teste
+     en premier, sinon « [^>]* » avale le « / » et la cellule vide prend la
+     valeur de sa voisine (l'index d'une chaîne partagée, par exemple) */
+  const reL=/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g;
   let m;
   while((m=reL.exec(xml))){
-    const y=+m[1]-1, cells=[];
-    const reC=/<c\b([^>]*)>([\s\S]*?)<\/c>|<c\b([^>]*)\/>/g;
+    const rl=(m[1].match(/\br="(\d+)"/)||[])[1];
+    if(!rl)continue;
+    const y=+rl-1, cells=[];
+    const reC=/<c\b([^>]*?)\/>|<c\b([^>]*)>([\s\S]*?)<\/c>/g;
     let c;
-    while((c=reC.exec(m[2]))){
-      const attrs=c[1]||c[3]||'', corps=c[2]||'';
+    while((c=reC.exec(m[2]||''))){
+      const attrs=c[1]!==undefined?c[1]:(c[2]||''), corps=c[3]||'';
       const ref=(attrs.match(/\br="([A-Z]+\d+)"/)||[])[1];
       const type=(attrs.match(/\bt="([^"]+)"/)||[])[1]||'n';
       let v='';
@@ -2613,7 +2621,33 @@ async function lireXlsx(file){
     noms=(wb.match(/<sheet\b[^>]*\bname="([^"]*)"/g)||[]).map(x=>dexml((x.match(/name="([^"]*)"/)||[])[1]||''));
   }catch(e){}
   const feuilles=[];
-  for(let i=1;i<=12;i++){
+  /* chaque feuille nommée suit son lien (workbook.xml.rels) : une feuille de
+     graphique intercalée, ou un classeur réordonné dans Excel, ne décale plus
+     les noms ; sans liens lisibles, l'ancienne lecture sheet1, sheet2… */
+  let cibles=[];
+  try{
+    const wb=new TextDecoder().decode(await zipEntree(buf,'xl/workbook.xml'));
+    const rels=new TextDecoder().decode(await zipEntree(buf,'xl/_rels/workbook.xml.rels'));
+    const R={};
+    for(const t of (rels.match(/<Relationship\b[^>]*>/g)||[])){
+      const id=(t.match(/\bId="([^"]*)"/)||[])[1], cible=(t.match(/\bTarget="([^"]*)"/)||[])[1], type=(t.match(/\bType="([^"]*)"/)||[])[1]||'';
+      if(id&&cible)R[id]={cible,type};
+    }
+    for(const t of (wb.match(/<sheet\b[^>]*>/g)||[])){
+      const r=R[(t.match(/\br:id="([^"]*)"/)||[])[1]];
+      if(!r||!/\/worksheet$/.test(r.type))continue;
+      const chemin=r.cible.startsWith('/')?r.cible.slice(1):'xl/'+r.cible.replace(/^\.\//,'');
+      cibles.push({nom:dexml((t.match(/\bname="([^"]*)"/)||[])[1]||''),chemin});
+    }
+  }catch(e){cibles=[]}
+  if(cibles.length){
+    for(const c of cibles.slice(0,30)){
+      let xml;
+      try{xml=new TextDecoder().decode(await zipEntree(buf,c.chemin))}catch(e){continue}
+      feuilles.push({nom:c.nom||('Feuille '+(feuilles.length+1)),lignes:xlsxGrille(xml,chaines)});
+    }
+  }
+  if(!feuilles.length)for(let i=1;i<=12;i++){
     let xml;
     try{xml=new TextDecoder().decode(await zipEntree(buf,'xl/worksheets/sheet'+i+'.xml'))}
     catch(e){break}
@@ -10118,6 +10152,10 @@ function App({session}){
   utilisateurConnecte((session&&session.user&&session.user.email)||'');
   useEffect(()=>{driveReconnexionAuto()},[]);
   const [data,setData]=useState(load);
+  /* les données du moment, pour un enregistrement qui arrive après un
+     envoi (Drive…) : save(d=>…) part de celles-ci, pas d'une copie
+     gardée par un écran qu'on a peut-être quitté entre-temps */
+  const courant=useRef(data);courant.current=data;
   /* on arrive sur le tableau de bord : ce qui appelle une action se voit avant
      d'avoir à le chercher dossier par dossier — sauf si l'on vient de relancer
      la page, qui rouvre alors l'écran où l'on était */
@@ -10351,7 +10389,8 @@ function App({session}){
       setErr("Vos données ne sont pas encore chargées depuis le serveur — modification annulée pour ne pas écraser le contenu enregistré. Rechargez la page une fois la connexion revenue.");
       return;
     }
-    const next=nettoyer(brut);
+    const next=nettoyer(typeof brut==='function'?brut(courant.current):brut);
+    courant.current=next;
     setData(next);
     cacheLocal(next);
     attente.current=next;
@@ -10416,7 +10455,7 @@ function App({session}){
       :view==='designer'?<DesignerAccueil data={data}/>
       :view==='artisans'?<Artisans data={data} save={save} cible={cible&&cible.type==='artisan'?cible.id:null}/>
       :view==='cmd'?<CommandesGlob data={data} open={setOpen}/>
-      :view==='bilan'?<Bilan data={data} open={setOpen}/>
+      :view==='bilan'?<Bilan data={data} save={save} open={setOpen}/>
       :<Donnees data={data} save={save} session={session}/>}
       </Secours>
     </main>
@@ -11659,7 +11698,19 @@ function Chantiers({data,save,open}){
       </Fld>
       <Fld label="PHASE"><select className="in" value={f.statut} onChange={e=>setF({...f,statut:e.target.value})}>
         {Object.entries(PHASE).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></Fld>
-      <Acts onSave={ok} onCancel={()=>setF(null)} onDel={f.id?()=>{save({...data,chantiers:data.chantiers.filter(c=>c.id!==f.id),marches:data.marches.filter(m=>m.chantierId!==f.id),photos:data.photos.filter(p=>p.chantierId!==f.id),commandes:data.commandes.filter(c=>c.chantierId!==f.id)});setF(null)}:null}/>
+      <Acts onSave={ok} onCancel={()=>setF(null)} onDel={f.id?()=>{
+        /* ses factures d'honoraires et de rétrocession partent avec lui : le
+           solde, le chiffre d'affaires et la TVA de FINANCES changeraient */
+        /* comptées : toute facture qui pèse dans FINANCES (datée, encaissée ou
+           d'un montant) ; les rétrocessions seulement pour qui les voit */
+        const vr=voitRetro(data);
+        const nF=facturesEmisesCP(data,true).filter(fe=>fe.chantierId===f.id&&(dateIso(fe.date)||dateIso(fe.payeeLe)||Math.abs(+fe.ht||0)>0)).length;
+        /* un compte qui ne voit pas les rétrocessions : la question est
+           toujours posée, sans chiffre (elle ne dit pas s'il y en a) */
+        if(vr?(nF&&!confirm('Supprimer le chantier « '+(f.nom||'sans nom')+' » ? Ses '+nF+' facture'+(nF>1?'s':'')
+            +' d’honoraires et de rétrocession sortiront aussi du suivi financier (encaissements, solde, chiffre d’affaires).'))
+          :!confirm('Supprimer le chantier « '+(f.nom||'sans nom')+' » ? Ses lots, achats, photos et les factures suivies dans FINANCES partiront avec lui.'))return;
+        save({...data,chantiers:data.chantiers.filter(c=>c.id!==f.id),marches:data.marches.filter(m=>m.chantierId!==f.id),photos:data.photos.filter(p=>p.chantierId!==f.id),commandes:data.commandes.filter(c=>c.chantierId!==f.id)});setF(null)}:null}/>
     </div>}
     {!data.chantiers.length&&!f&&<Empty>Aucun chantier. Ajoutez le premier avec « + Chantier ».</Empty>}
     {data.chantiers.length>1&&<div className="row" style={{gap:6,marginBottom:12,flexWrap:'wrap',alignItems:'center'}}>
@@ -13879,6 +13930,10 @@ function achatDepuisLot(data,m){
     ...(+m.prixBase>0?{prixBase:+m.prixBase}:{}),
     lot:'',statut:'a_commander',dateCommande:'',livrPrevue:'',livrReelle:'',notes:m.notes||'',devis:[],
     factures:(m.factures||[]).map(x=>({...x})),facture:facturesTotal(m.factures||[]),
+    /* la rétrocession déjà facturée suit le lot : rien ne se perd au passage */
+    ...(Array.isArray(m.retroFactures)?{retroFactures:m.retroFactures.map(x=>({...x}))}:{}),
+    ...(saisi(m.retroFacture)?{retroFacture:m.retroFacture}:{}),
+    ...(m.retroLien?{retroLien:m.retroLien}:{}),
     ...(m.depuisProspect?{depuisProspect:{...m.depuisProspect}}:{})};
 }
 function lotVersAchatBlocages(ch,m){
@@ -13896,7 +13951,15 @@ function lotVersAchat(data,ch,m){
   const R=lotVersAchatBlocages(ch,m);
   if(R.length)throw new Error('Ce lot ne peut pas passer en achat : '+R.join(' ; ')+'.');
   const c={...achatDepuisLot(data,m),id:uid(),chantierId:m.chantierId||ch.id,depuisLot:{id:m.id,le:today()}};
-  return {data:{...data,marches:((data&&data.marches)||[]).filter(x=>x.id!==m.id),commandes:[...((data&&data.commandes)||[]),c]},commande:c};
+  /* la date de facturation de la rétrocession choisie au prévisionnel suit
+     le lot dans son nouvel identifiant */
+  const chId=c.chantierId;
+  const chantiers=((data&&data.chantiers)||[]).map(x=>{
+    const D=x&&x.id===chId&&x.facturationDates;
+    if(!D||!D['r:'+m.id])return x;
+    const {['r:'+m.id]:dt,...reste}=D;return {...x,facturationDates:{...reste,['r:'+c.id]:dt}};
+  });
+  return {data:{...data,chantiers,marches:((data&&data.marches)||[]).filter(x=>x.id!==m.id),commandes:[...((data&&data.commandes)||[]),c]},commande:c};
 }
 function lotsDepuisChiffrage(data,ch,p){
   const ms=((data&&data.marches)||[]).filter(m=>m.chantierId===ch.id);
@@ -15353,7 +15416,13 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
       </Fld>
       </RubriqueLot>
       <DriveStatus/>
-      <Acts onSave={ok} onCancel={()=>setF(null)} onDel={f.id?()=>{save({...data,marches:data.marches.filter(m=>m.id!==f.id)});setF(null)}:null}/>
+      <Acts onSave={ok} onCancel={()=>setF(null)} onDel={f.id?()=>{
+        /* un compte qui ne voit pas les rétrocessions (réservées) : la
+           question est toujours posée, sans chiffre (elle ne dit pas s'il y en a) */
+        const nF=retroFacturesDe((data.marches||[]).find(m=>m.id===f.id)||{}).filter(x=>dateIso(x.date)||dateIso(x.payeeLe)||Math.abs(+x.montant||0)>0).length;
+        if(voitRetro(data)?(nF&&!confirm('Supprimer ce lot ? Ses '+nF+' facture'+(nF>1?'s':'')+' de rétrocession sortiront aussi du suivi financier (encaissements, solde, chiffre d’affaires).'))
+          :!confirm('Supprimer ce lot ? Sa fiche et ce qui y est suivi partiront avec.'))return;
+        save({...data,marches:data.marches.filter(m=>m.id!==f.id)});setF(null)}:null}/>
     </div>:null;
   return <div>
     {envoi&&<div className="xs" style={{color:NAVY,marginBottom:8}}>Envoi de « {envoi} » sur le Drive…</div>}
@@ -16953,7 +17022,13 @@ function Commandes({data,ch,save,ouvrir,onOuvert}){
         </div>
       </Fld>
       <DriveStatus/>
-      <Acts onSave={ok} onCancel={()=>{setF(null);setLuFact(null);setEstimatif(false)}} onDel={f.id?()=>{save({...data,commandes:data.commandes.filter(c=>c.id!==f.id)});setF(null)}:null}/>
+      <Acts onSave={ok} onCancel={()=>{setF(null);setLuFact(null);setEstimatif(false)}} onDel={f.id?()=>{
+        /* un compte qui ne voit pas les rétrocessions (réservées) : la
+           question est toujours posée, sans chiffre (elle ne dit pas s'il y en a) */
+        const nF=retroFacturesDe((data.commandes||[]).find(c=>c.id===f.id)||{}).filter(x=>dateIso(x.date)||dateIso(x.payeeLe)||Math.abs(+x.montant||0)>0).length;
+        if(voitRetro(data)?(nF&&!confirm('Supprimer cet achat ? Ses '+nF+' facture'+(nF>1?'s':'')+' de rétrocession sortiront aussi du suivi financier (encaissements, solde, chiffre d’affaires).'))
+          :!confirm('Supprimer cet achat ? Sa fiche et ce qui y est suivi partiront avec.'))return;
+        save({...data,commandes:data.commandes.filter(c=>c.id!==f.id)});setF(null)}:null}/>
     </div>:null;
   return <div>
     <div className="sp" style={{marginBottom:12}}>
@@ -25213,7 +25288,9 @@ function Honoraires({data,ch,save}){
   ].filter(g=>g.lignes.length);
   const toutes=[...ms,...cmds];
   const retroDu=toutes.reduce((s,x)=>s+retroMontant(x),0);
-  const retroFac=toutes.reduce((s,x)=>s+(+x.retroFacture||0),0);
+  /* facturée : la somme des factures du lot quand elles sont suivies une à
+     une (FINANCES), sinon le montant saisi d'avant */
+  const retroFac=toutes.reduce((s,x)=>s+retroFactureHT(x),0);
   const upHono=list=>save({...data,chantiers:data.chantiers.map(x=>x.id===ch.id?{...x,honoFactures:list}:x)});
   const upCh=patch=>save({...data,chantiers:data.chantiers.map(x=>x.id===ch.id?{...x,...patch}:x)});
   /* le devis d'honoraires : on le range dans Drive › Honoraires et on le lit au
@@ -25260,7 +25337,11 @@ function Honoraires({data,ch,save}){
   };
   const [luHono,setLuHono]=useState(null);
   const upd=(id,patch)=>upHono(hf.map(x=>x.id===id?{...x,...patch}:x));
-  const del=id=>upHono(hf.filter(x=>x.id!==id));
+  /* la facture sort aussi du suivi des encaissements et de la trésorerie */
+  const del=id=>{const x=hf.find(f=>f.id===id)||{};
+    if((+x.montant||x.numero||dateIso(x.date))&&!confirm('Supprimer la facture d’honoraires'+(x.numero?' n° '+x.numero:'')
+      +(+x.montant?' ('+eurc(+x.montant)+' HT)':'')+' ? Elle sort aussi du suivi des encaissements (FINANCES). Le fichier reste sur le Drive.'))return;
+    upHono(hf.filter(x=>x.id!==id))};
   const updRetro=(type,id,patch)=>save(type==='marche'
     ?{...data,marches:data.marches.map(m=>m.id===id?{...m,...patch}:m)}
     :{...data,commandes:data.commandes.map(c=>c.id===id?{...c,...patch}:c)});
@@ -25388,7 +25469,7 @@ function Honoraires({data,ch,save}){
     {retroDu>0&&voitRetro(data)&&<div className="card" style={{marginTop:8,borderLeft:'3px solid '+NAVY}}>
       <div className="xs mut">Recette totale du chantier — honoraires + rétrocessions</div>
       <div className="b" style={{fontSize:20,marginTop:2,color:NAVY}}>{eur(total+retroDu)} HT</div>
-      <div className="xs mut" style={{marginTop:6}}>Encaissé : <b>{eur(facture+retroFac)}</b> · Reste à facturer : <b style={{color:(total+retroDu-facture-retroFac)>0?TERRA:GREEN}}>{eur(total+retroDu-facture-retroFac)}</b></div>
+      <div className="xs mut" style={{marginTop:6}}>Facturé : <b>{eur(facture+retroFac)}</b> · Reste à facturer : <b style={{color:(total+retroDu-facture-retroFac)>0?TERRA:GREEN}}>{eur(total+retroDu-facture-retroFac)}</b></div>
     </div>}
     {reste<0&&<div className="xs" style={{background:'#F6E2DC',color:'#8A2E14',borderLeft:'3px solid '+TERRA,padding:8,marginTop:8}}>
       Vous avez facturé {eur(-reste)} HT de plus que le montant d'honoraires prévu.</div>}
@@ -25410,6 +25491,14 @@ function Honoraires({data,ch,save}){
         <input className="in" type="number" step="0.1" placeholder={'Honoraires : '+honoTva(ch)+' %'}
           value={x.tva===undefined||x.tva===null?'':x.tva} onChange={e=>upd(x.id,{tva:e.target.value})}/>
       </Fld>
+      {/* échéance (à 15 jours d'office, article 6 du contrat) et encaissement :
+          ils font la trésorerie de l'onglet FINANCES */}
+      <div className="g2">
+        <Fld label={'ÉCHÉANCE'+(dateIso(x.echeanceLe)?'':' (À '+HONO_DELAI_PAIEMENT+' JOURS)')}>
+          <ChampDate value={dateIso(x.echeanceLe)?x.echeanceLe:factureEcheance(x,HONO_DELAI_PAIEMENT)}
+            onChange={v=>upd(x.id,{echeanceLe:v})}/></Fld>
+        <Fld label="ENCAISSÉE LE"><ChampDate value={x.payeeLe||''} onChange={v=>upd(x.id,{payeeLe:v})}/></Fld>
+      </div>
       <div className="sp" style={{flexWrap:'wrap',gap:8}}>
         <span className="xs mut">{eur((+x.montant||0)*(1+honoFactTva(x,ch)/100))} TTC · TVA {honoFactTva(x,ch)} %</span>
         <div className="row" style={{gap:14,alignItems:'center',flexWrap:'wrap'}}>
@@ -25456,7 +25545,7 @@ function Honoraires({data,ch,save}){
                   <td colSpan="5" className="xs b" style={{padding:'5px 4px',color:NAVY,letterSpacing:'.04em'}}>{g.titre}</td>
                 </tr>,
                 ...g.lignes.map(({src,label,sous})=>{
-                  const du=retroMontant(src), fac=+src.retroFacture||0;
+                  const du=retroMontant(src), fac=retroFactureHT(src);
                   return <tr key={g.type+src.id} style={{borderBottom:'1px solid '+RULE}}>
                     <td style={{padding:'6px 4px'}}>
                       <div className={du>0?'b':''}>{label}</div>
@@ -25469,13 +25558,26 @@ function Honoraires({data,ch,save}){
                     </td>
                     <td style={{padding:'6px 4px',textAlign:'right',whiteSpace:'nowrap'}} className={du>0?'b':'mut'}>{du>0?eur(du):'—'}</td>
                     <td style={{padding:'6px 4px'}}>
-                      <input className="in" type="number" placeholder="—" style={{padding:'5px 4px',fontSize:13,textAlign:'right'}}
+                      {/* facturée facture par facture (FINANCES) : le total se lit, il ne se retape pas */}
+                      {Array.isArray(src.retroFactures)
+                        ?<div style={{textAlign:'right',whiteSpace:'nowrap'}} title="Détail dans FINANCES › Factures émises">
+                          <b>{eur(retroFactureHT(src))}</b><div className="mut">{src.retroFactures.filter(Boolean).length} facture{src.retroFactures.filter(Boolean).length>1?'s':''}</div></div>
+                        :<input className="in" type="number" placeholder="—" style={{padding:'5px 4px',fontSize:13,textAlign:'right'}}
                         value={src.retroFacture===undefined||src.retroFacture===null?'':src.retroFacture}
-                        onChange={e=>updRetro(g.type,src.id,{retroFacture:e.target.value===''?'':+e.target.value})}/>
+                        onChange={e=>updRetro(g.type,src.id,{retroFacture:e.target.value===''?'':+e.target.value})}/>}
                       {du>0&&fac>0&&fac<du&&<div className="mut" style={{textAlign:'right',marginTop:2}}>reste {eur(du-fac)}</div>}
                     </td>
                     <td style={{padding:'6px 4px',textAlign:'right',whiteSpace:'nowrap'}}>
-                      {src.retroLien
+                      {Array.isArray(src.retroFactures)
+                        /* suivies une à une : chaque facture porte son fichier, joint depuis FINANCES */
+                        /* le fichier joint avant le suivi une à une (sans montant saisi) reste lisible */
+                        ?(()=>{const T=[...src.retroFactures.filter(f=>f&&f.lien).map(f=>({id:f.id,lien:f.lien})),
+                            ...(src.retroLien&&!src.retroFactures.some(f=>f&&f.lien===src.retroLien)?[{id:'avant',lien:src.retroLien,avant:true}]:[])];
+                          return T.length
+                            ?T.map((f,k)=><a key={f.id} href={f.lien} target="_blank" rel="noreferrer" title={f.avant?'Fichier joint avant le suivi facture par facture':undefined}
+                              style={{color:TERRA,marginLeft:k?6:0}}>{T.length>1?'Voir '+(k+1):'Voir'}</a>)
+                            :<span className="mut" title="Joindre le fichier depuis FINANCES › Factures émises">dans FINANCES</span>})()
+                        :src.retroLien
                         ?<a href={src.retroLien} target="_blank" rel="noreferrer" style={{color:TERRA}}>Voir</a>
                         :<label style={{color:NAVY}}>{busyRetro===src.id?'Envoi…':'Joindre'}
                           <input type="file" accept="application/pdf,image/*" style={{display:'none'}} disabled={busyRetro===src.id}
@@ -33240,100 +33342,1814 @@ function PiecesProspect({p,maj,dossier}){
   </div>;
 }
 
-/* ---------------- BILAN ---------------- */
-function Bilan({data,open}){
-  const L=data.chantiers.map(c=>{
-    const ms=data.marches.filter(m=>m.chantierId===c.id);
+/* ---------------- FINANCES : les factures émises par CP Constructions ----------------
+   L'onglet FINANCES ne suit plus les chantiers (budget, engagé, coût de
+   l'ouvrage : ils restent sur chaque fiche) mais ce que CP Constructions
+   facture elle-même — ses honoraires de maîtrise d'œuvre et ses
+   rétrocessions (apport d'affaires) — facture par facture, jusqu'à
+   l'encaissement. S'y ajoute la trésorerie de la société, tenue jusqu'ici
+   dans le tableau DAF sous Excel : solde du compte, journal des opérations,
+   frais fixes, échéances fiscales, et le prévisionnel mois par mois.
+   Tout cela est réservé aux comptes qui voient les rétrocessions
+   (voitRetro) ; les autres ne voient que les factures d'honoraires. */
+const HONO_DELAI_PAIEMENT=15;   /* contrat de MOE, article 6 : 15 jours à réception */
+const RETRO_DELAI_PAIEMENT=30;  /* convention d'apport d'affaires, article 4 : 30 jours après l'émission */
+const RETRO_TVA_DEFAUT=20;      /* « TVA en sus au taux en vigueur » */
+const DAF_PROVISION_DEFAUT=25;  /* taux de provision sociale et fiscale du tableau DAF */
+const MOIS_COURTS=['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'];
+const dateIso=s=>/^\d{4}-\d{2}-\d{2}$/.test(String(s||''));
+const plusJours=(iso,n)=>dateIso(iso)?decalerJour(iso,n):'';
+const moisLibelle=cle=>{const[y,m]=String(cle).split('-').map(Number);return (MOIS_COURTS[m-1]||'')+' '+y};
+const moisSuivant=(cle,n)=>{const[y,m]=String(cle).split('-').map(Number);const d=new Date(y,m-1+n,1);
+  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')};
+const finDeMois=cle=>{const[y,m]=String(cle).split('-').map(Number);return isoDate(new Date(y,m,0))};
+const joursEntre=(a,b)=>{const p=s=>{const[y,m,d]=s.split('-').map(Number);return Date.UTC(y,m-1,d)};return Math.round((p(a)-p(b))/86400000)};
+const r2=v=>Math.round((+v||0)*100)/100;
+/* une somme au centime près : pas de 0,30000000000000004 dans un total */
+const sommeC=(L,f)=>(L||[]).reduce((s,x)=>s+centimes(f(x)),0)/100;
+
+/* ---------- les factures de rétrocession d'un lot ----------
+   Un marché (ou une commande) portait un seul montant « facturé », sans
+   date ni numéro. Il reste lisible : une ligne « saisie d'avant », non
+   datée, qui ne compte ni en créance ni en encaissement (on ne sait pas si
+   elle est réglée). Les nouvelles factures vont dans retroFactures ;
+   retroFacture en garde le total, que lisent les autres écrans. */
+const retroFacturesDe=x=>{
+  if(Array.isArray(x&&x.retroFactures))return x.retroFactures.filter(Boolean);
+  const v=+(x&&x.retroFacture)||0;
+  return v?[{id:'avant-'+x.id,montant:v,date:'',numero:'',lien:(x&&x.retroLien)||'',avant:true}]:[];
+};
+const retroFactureHT=x=>Array.isArray(x&&x.retroFactures)?r2(facturesTotal(x.retroFactures)):(+(x&&x.retroFacture)||0);
+const avecRetroFactures=(x,liste)=>({...x,retroFactures:liste,retroFacture:r2(facturesTotal(liste))});
+const retroFactTva=f=>saisi(f&&f.tva)?+f.tva:RETRO_TVA_DEFAUT;
+const tiersDuLot=(data,x,type)=>type==='marche'
+  ?((((data&&data.artisans)||[]).find(a=>a.id===x.artisanId)||{}).nom||'')
+  :((x&&x.fournisseur)||'');
+const nomDuLot=(x,type)=>type==='marche'?((x&&x.lot)||'Lot'):((x&&x.designation)||'Achat de matériaux');
+
+/* ---------- statut d'une facture émise ----------
+   Échéance : celle saisie, sinon la date de la facture plus le délai du
+   contrat (honoraires) ou de la convention (rétrocession). */
+const factureEcheance=(f,delai)=>dateIso(f&&f.echeanceLe)?f.echeanceLe:plusJours(f&&f.date,delai);
+const factureStatut=(f,delai,jour)=>{
+  if(dateIso(f&&f.payeeLe))return 'encaissee';
+  if(!dateIso(f&&f.date))return 'nondatee';
+  return factureEcheance(f,delai)<(jour||today())?'retard':'attente';
+};
+/* toutes les factures émises par CP : honoraires de chaque chantier et,
+   pour les comptes qui les voient, rétrocessions de chaque lot */
+function facturesEmisesCP(data,avecRetro){
+  const L=[], CH=(data&&data.chantiers)||[];
+  for(const ch of CH)for(const f of (ch.honoFactures||[])){
+    if(!f)continue;
+    const ht=+f.montant||0, taux=honoFactTva(f,ch);
+    L.push({cle:'h:'+ch.id+':'+f.id,nature:'honoraires',id:f.id,chantierId:ch.id,chantier:ch.nom||'',client:ch.client||'',
+      numero:f.numero||'',date:f.date||'',libelle:f.libelle||'',ht,taux,ttc:r2(ht*(1+taux/100)),
+      delai:HONO_DELAI_PAIEMENT,echeance:factureEcheance(f,HONO_DELAI_PAIEMENT),payeeLe:f.payeeLe||'',lien:f.lien||'',f});
+  }
+  if(avecRetro)for(const [type,liste] of [['marche',(data&&data.marches)||[]],['commande',(data&&data.commandes)||[]]])
+    for(const x of liste){
+      if(!x)continue;
+      const ch=CH.find(c=>c.id===x.chantierId)||{};
+      for(const f of retroFacturesDe(x)){
+        const ht=+f.montant||0, taux=retroFactTva(f);
+        L.push({cle:'r:'+type+':'+x.id+':'+f.id,nature:'retro',type,lotId:x.id,id:f.id,chantierId:x.chantierId||'',
+          chantier:ch.nom||'',client:ch.client||'',lot:nomDuLot(x,type),tiers:tiersDuLot(data,x,type),
+          numero:f.numero||'',date:f.date||'',libelle:f.libelle||'',ht,taux,ttc:r2(ht*(1+taux/100)),
+          delai:RETRO_DELAI_PAIEMENT,echeance:factureEcheance(f,RETRO_DELAI_PAIEMENT),payeeLe:f.payeeLe||'',
+          lien:f.lien||'',avant:!!f.avant,f});
+      }
+    }
+  /* la plus récente d'abord ; les saisies non datées à la fin */
+  return L.sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+}
+/* modifier, ajouter, retirer une facture émise là où elle est rangée :
+   honoraires du chantier, ou rétrocessions du lot */
+function majFactureEmise(data,fe,patch){
+  if(fe.nature==='honoraires')return {...data,chantiers:(data.chantiers||[]).map(c=>c.id!==fe.chantierId?c
+    :{...c,honoFactures:(c.honoFactures||[]).map(f=>f&&f.id===fe.id?{...f,...patch}:f)})};
+  const cle=fe.type==='marche'?'marches':'commandes';
+  return {...data,[cle]:(data[cle]||[]).map(x=>x.id!==fe.lotId?x
+    :avecRetroFactures(x,retroFacturesDe(x).map(f=>f.id===fe.id?{...f,...patch}:f)))};
+}
+function retirerFactureEmise(data,fe){
+  if(fe.nature==='honoraires')return {...data,chantiers:(data.chantiers||[]).map(c=>c.id!==fe.chantierId?c
+    :{...c,honoFactures:(c.honoFactures||[]).filter(f=>!(f&&f.id===fe.id))})};
+  const cle=fe.type==='marche'?'marches':'commandes';
+  return {...data,[cle]:(data[cle]||[]).map(x=>x.id!==fe.lotId?x
+    :avecRetroFactures(x,retroFacturesDe(x).filter(f=>f.id!==fe.id)))};
+}
+function ajouterFactureHono(data,chId,f){
+  return {...data,chantiers:(data.chantiers||[]).map(c=>c.id!==chId?c
+    :{...c,honoFactures:[...(c.honoFactures||[]),{id:uid(),montant:'',date:'',libelle:'',lien:'',numero:'',tva:'',...f}]})};
+}
+function ajouterFactureRetro(data,type,lotId,f){
+  const cle=type==='marche'?'marches':'commandes';
+  return {...data,[cle]:(data[cle]||[]).map(x=>x.id!==lotId?x
+    :avecRetroFactures(x,[...retroFacturesDe(x),{id:uid(),montant:'',date:'',numero:'',lien:'',...f}]))};
+}
+
+/* ---------- la rétrocession d'un lot : due, exigible, facturée ----------
+   Due : le taux sur le HT du marché. Exigible : le taux sur ce que
+   l'entreprise a déjà facturé (la rétrocession suit l'avancement, elle
+   n'est due que sur les travaux exécutés). Le reste vient à la fin du lot. */
+function retroSituation(x){
+  const pct=+(x&&x.retroPct)||0;
+  const du=r2(retroMontant(x||{})), fac=retroFactureHT(x);
+  const baseFac=Array.isArray(x&&x.factures)&&x.factures.length?facturesTotal(x.factures):(+(x&&x.facture)||0);
+  const exigible=Math.max(0,Math.min(du,r2(baseFac*pct/100)));
+  return {pct,du,fac,baseFac,exigible,
+    maintenant:Math.max(0,r2(exigible-fac)),
+    aVenir:Math.max(0,r2(du-Math.max(exigible,fac))),
+    reste:Math.max(0,r2(du-fac))};
+}
+
+/* ---------- quand facturer : l'échéancier du contrat et le planning ----------
+   Les dates viennent du planning du chantier (jalons), à défaut des pièces
+   cochées ; rien n'est inventé : une échéance sans date reste « à dater ». */
+const jalonTrouve=(ch,re)=>{const L=((ch&&ch.jalons)||[]).filter(j=>j&&re.test(rechercheNorme(j.label)));return L[L.length-1]||null};
+const jalonDebut=(ch,re)=>{const j=jalonTrouve(ch,re);return !j?'':dateIso(j.reelle)?j.reelle:dateIso(j.prevue)?j.prevue:''};
+const jalonFin=(ch,re)=>{const j=jalonTrouve(ch,re);if(!j)return '';if(dateIso(j.reelle))return j.reelle;
+  const p=dateIso(j.prevue)?j.prevue:'';return finPrevue(p,j.duree||1)||p};
+const pieceDate=(ch,id)=>{const d=((ch&&ch.docs)||{})[id];return d&&d.fait&&dateIso(d.date)?d.date:''};
+const dateOuvertureChantier=ch=>jalonDebut(ch,/ouverture de chantier/)||(dateIso(ch.dateOuverture)?ch.dateOuverture:'')
+  ||(dateIso(ch.planningDebut)?ch.planningDebut:'')||pieceDate(ch,'doc');
+/* ouverture + délai seulement si le délai a été saisi : le délai par défaut
+   (DELAI_DEFAUT, un an) n'est pas une date connue */
+const dateFinTravaux=ch=>jalonFin(ch,/nettoyage de fin/)||jalonFin(ch,/finitions electriques|peinture|carrelage/)
+  ||(dateIso(ch.dateOuverture)&&+ch.delaiPrevu>0?plusJours(ch.dateOuverture,+ch.delaiPrevu):'');
+const dateReceptionChantier=ch=>{
+  const j=jalonDebut(ch,/reception des travaux/);if(j)return j;
+  const pv=Object.values(ch.pvs||{}).map(p=>p&&p.dateEffet).filter(dateIso).sort();
+  return pv[pv.length-1]||dateFinTravaux(ch);
+};
+/* la fin d'un lot : le dernier jalon de son corps d'état (« Électricité »
+   pour le lot ÉLECTRICITÉ), sinon rien */
+const dateFinLot=(ch,lot)=>{
+  const n=rechercheNorme(lot).trim();if(!n)return '';
+  const ds=((ch&&ch.jalons)||[]).filter(j=>{const c=rechercheNorme(j&&j.corps).trim();return c&&(n.includes(c)||c.includes(n))})
+    .map(j=>dateIso(j.reelle)?j.reelle:(finPrevue(dateIso(j.prevue)?j.prevue:'',j.duree||1)||'')).filter(dateIso).sort();
+  return ds[ds.length-1]||'';
+};
+const echeancierHono=(ch,data)=>estReno(ch,data)?HONO_ECHEANCIER_RENO:HONO_ECHEANCIER;
+function dateEcheanceHono(ch,data,e,jour){
+  const S=(date,source)=>({date:date||'',source:date?source:''});
+  const k=rechercheNorme(e&&e.echeance).trim();
+  switch(k){
+    case 'signature':{
+      const d=pieceDate(ch,'contrat_moe');
+      /* le chantier existe : le contrat est signé, l'échéance est passée */
+      return d?S(d,'contrat de maîtrise d’œuvre'):S(jour,'contrat signé');
+    }
+    case 'arrete pc':{
+      const j=jalonDebut(ch,/obtention du permis/);if(j)return S(j,'planning : obtention du permis');
+      return S(pieceDate(ch,'pc_arrete')||pieceDate(ch,'dp_arrete'),'pièce : autorisation obtenue');
+    }
+    case 'os de demarrage':return S(dateOuvertureChantier(ch),'ouverture de chantier');
+    case 'fin maconnerie':return S(jalonFin(ch,/elevation des murs/),'planning : élévation des murs');
+    case "hors d'eau":return S(jalonFin(ch,/hors d'eau/),'planning : hors d’eau');
+    case "a l'achevement des travaux de cloisonnement":return S(jalonFin(ch,/cloisons/),'planning : cloisons');
+    case "a l'achevement des travaux":return S(dateFinTravaux(ch)||dateReceptionChantier(ch),'fin des travaux');
+    case 'a la reception':return S(dateReceptionChantier(ch),'réception des travaux');
+    case "remise de l'avant-projet":return S(pieceDate(ch,'plans_apd')||pieceDate(ch,'dqe'),'pièce : avant-projet');
+    case 'depot du dossier':return S(jalonDebut(ch,/depot du permis/)||pieceDate(ch,'dp_depot')||pieceDate(ch,'pc_depot'),'dépôt du dossier');
+    case 'signature des marches':{
+      const j=jalonDebut(ch,/signature des marches/);if(j)return S(j,'planning : signature des marchés');
+      const ds=((data&&data.marches)||[]).filter(m=>m.chantierId===ch.id).map(m=>m.dateSignature).filter(dateIso).sort();
+      return S(ds[0]||'','premier marché signé');
+    }
+    default:return S('','');
+  }
+}
+const estProrata=e=>/prorata/.test(rechercheNorme(e&&e.echeance));
+/* les honoraires restant à facturer, échéance par échéance du contrat. Les
+   factures ne disent pas à quelle phase elles répondent : le déjà facturé
+   couvre les premières échéances, dans l'ordre du contrat ; les honoraires
+   d'avenant (dus dès la validation) prennent place après la dernière phase
+   déjà échue. Une date choisie à la main (ch.facturationDates) l'emporte sur
+   celle du planning ; au prorata, chaque mois a la sienne. */
+function facturationHonoPrevue(ch,data,jour){
+  const out=[];
+  const du=r2(honoAmount(ch));if(!(du>0))return out;
+  const E=echeancierHono(ch,data), tx=honoTva(ch), av=r2(honoAvenantsHT(ch));
+  /* une moins-value d'avenant baisse toutes les phases au prorata */
+  const base=r2(du-Math.max(av,0));
+  const choix=ch.facturationDates||{};
+  const parts=[];let cumul=0;
+  E.forEach((e,i)=>{const mt=i===E.length-1?r2(base-cumul):r2(base*e.pct/100);cumul=r2(cumul+mt);
+    const choisi=choix['h'+i];
+    const d=dateIso(choisi)?{date:choisi,source:'date choisie'}
+      :estProrata(e)?{date:dateOuvertureChantier(ch),source:''}:dateEcheanceHono(ch,data,e,jour);
+    parts.push({e,i,mt,...d})});
+  /* les honoraires d'avenant. Une facture ne dit pas toujours ce qu'elle
+     règle (« Lire des factures » laisse le libellé vide) : on s'en tient à ce
+     qui est sûr.
+     - Une facture qui nomme l'avenant (« Honoraires des avenants validés »,
+       proposé par l'application, « avenant n° 1 », « AV-001 ») le couvre.
+     - Une facture antérieure au report de l'avenant ne peut pas le régler :
+       elle solde les phases, dans l'ordre (non datée : de même).
+     - Les autres factures règlent d'abord l'avenant, là où le contrat en
+       était à son report, puis la suite des phases.
+     Rien n'est couvert au-delà du facturé net (un avoir l'annule). */
+  const total=r2(honoFactureHT(ch));
+  let couvert=total, avReste=0, avDu=0, avInjecte=true, reliquat=0;
+  if(av>0){
+    const reports=((ch.avenantsClient)||[]).filter(a=>avStatut(a)==='valide'&&a.hono&&a.hono.reporteLe)
+      .map(a=>String(a.hono.reporteLe).slice(0,10)).filter(dateIso).sort();
+    const depuis=reports[0]||'';
+    const nommeAv=f=>/avenant|\bav[ -]?\d/.test(rechercheNorme([f.libelle,f.numero].join(' ')));
+    const F=((ch.honoFactures)||[]).filter(Boolean);
+    const nomme=r2(F.filter(nommeAv).reduce((s2,f)=>s2+(+f.montant||0),0));
+    const avant=r2(F.filter(f=>!nommeAv(f)&&(!dateIso(f.date)||!depuis||f.date<depuis)).reduce((s2,f)=>s2+(+f.montant||0),0));
+    const c=Math.min(Math.max(nomme,0),av,Math.max(total,0));
+    avReste=r2(av-c);
+    couvert=r2(Math.min(Math.max(avant,0),Math.max(total-c,0)));
+    reliquat=r2(Math.max(total-c-couvert,0));
+    avInjecte=!(avReste>=SOLDE_ARRONDI);
+    if(avInjecte)couvert=r2(couvert+reliquat);
+  }
+  /* l'avenant prend sa place quand les factures d'avant son report sont épuisées */
+  const injecter=()=>{if(avInjecte)return;avInjecte=true;
+    const cAv=Math.min(reliquat,avReste);avDu=r2(avReste-cAv);couvert=r2(couvert+reliquat-cAv)};
+  const prendre=mt=>{
+    if(couvert<=0)injecter();
+    let c=Math.min(Math.max(couvert,0),mt);couvert=r2(couvert-c);
+    if(c<mt&&!avInjecte){injecter();const c2=Math.min(Math.max(couvert,0),mt-c);couvert=r2(couvert-c2);c=r2(c+c2)}
+    return c;
+  };
+  const item=(p,ht,date,source,suffixe,choixCle)=>({cle:'h:'+ch.id+':'+p.i+(suffixe?':'+suffixe:''),
+    choixCle:choixCle===undefined?'h'+p.i:choixCle,nature:'honoraires',chantierId:ch.id,chantier:ch.nom||'',
+    libelle:(p.i==='av'?p.e.phase:'Phase '+(p.i+1)+'/'+E.length+' — '+p.e.phase+' ('+String(p.e.pct).replace('.',',')+' %)')
+      +(suffixe==='acquis'?' — avancement déjà acquis':''),
+    ht,taux:tx,ttc:r2(ht*(1+tx/100)),date:date||'',source:date?source:'',delai:HONO_DELAI_PAIEMENT});
+  for(const p of parts){
+    if(estProrata(p.e)&&!dateIso(choix['h'+p.i])){
+      /* au prorata de l'avancement : réparti à parts égales sur les mois de
+         l'ouverture à la réception ; le déjà facturé couvre les premiers mois,
+         les mois écoulés non facturés sont dus maintenant (en retard) */
+      const a=dateOuvertureChantier(ch), b=dateReceptionChantier(ch);
+      if(!a||!b||b<a){const c=prendre(p.mt);
+        const ht=r2(p.mt-c);if(ht>=SOLDE_ARRONDI)out.push(item(p,ht,'',''));continue}
+      const mois=[];for(let m=a.slice(0,7);m<=b.slice(0,7);m=moisSuivant(m,1))mois.push(m);
+      let reste=p.mt, acquis=0, report=0;const courant=jour.slice(0,7), pos=out.length;
+      mois.forEach((m,k)=>{
+        const part=k===mois.length-1?r2(reste):r2(p.mt/mois.length);reste=r2(reste-part);
+        const c=prendre(part);
+        /* quelques centimes non couverts (facture arrondie) passent au mois
+           suivant : jamais une ligne « 0,07 € à facturer » */
+        const ht=r2(part-c+report);report=0;if(!(ht>0))return;
+        if(ht<SOLDE_ARRONDI){if(k<mois.length-1)report=ht;return}
+        const choisi=choix['h'+p.i+':'+m];
+        if(dateIso(choisi)){out.push(item(p,ht,choisi,'date choisie',m,'h'+p.i+':'+m));return}
+        if(m<courant){acquis=r2(acquis+ht);return}
+        const fm=finDeMois(m);
+        out.push(item(p,ht,fm>b?b:fm,'avancement des travaux',m,'h'+p.i+':'+m));
+      });
+      /* à sa place dans l'ordre du contrat (après les phases d'avant encore dues) */
+      if(acquis>=SOLDE_ARRONDI){const choisi=choix['h'+p.i+':acquis'];
+        out.splice(pos,0,item(p,acquis,dateIso(choisi)?choisi:finDeMois(moisSuivant(courant,-1)),
+          dateIso(choisi)?'date choisie':'avancement des mois écoulés','acquis','h'+p.i+':acquis'))}
+      continue;
+    }
+    const c=prendre(p.mt);
+    const ht=r2(p.mt-c);if(ht<SOLDE_ARRONDI)continue;
+    out.push(item(p,ht,p.date,p.source));
+  }
+  injecter();
+  if(avDu>=SOLDE_ARRONDI){const choisi=choix.hav;
+    out.push(item({e:{phase:'Honoraires des avenants validés'},i:'av'},avDu,dateIso(choisi)?choisi:jour,dateIso(choisi)?'date choisie':'avenants validés'))}
+  /* l'avenant dû se montre (et se propose) avant ce qui vient plus tard */
+  const j=out.findIndex(x=>x.choixCle==='hav');
+  if(j>0){const [x]=out.splice(j,1);const k=out.findIndex(y=>!dateIso(y.date)||y.date>x.date);out.splice(k<0?out.length:k,0,x)}
+  return out;
+}
+/* les rétrocessions restant à facturer : l'exigible tout de suite, le reste
+   à la fin du lot (planning), sinon à la réception du chantier */
+function facturationRetroPrevue(data,jour){
+  const out=[], CH=(data&&data.chantiers)||[];
+  for(const [type,liste] of [['marche',(data&&data.marches)||[]],['commande',(data&&data.commandes)||[]]])
+    for(const x of liste){
+      if(!x||!(+x.retroPct>0))continue;
+      const ch=CH.find(c=>c.id===x.chantierId);if(!ch)continue;
+      const s=retroSituation(x), lot=nomDuLot(x,type), tiers=tiersDuLot(data,x,type);
+      const base={nature:'retro',type,lotId:x.id,chantierId:ch.id,chantier:ch.nom||'',lot,tiers,
+        taux:RETRO_TVA_DEFAUT,delai:RETRO_DELAI_PAIEMENT,choixCle:'r:'+x.id};
+      if(s.maintenant>=SOLDE_ARRONDI)out.push({...base,cle:'rx:'+x.id,choixCle:'',exigible:true,
+        libelle:'Rétrocession exigible — '+lot+(tiers?' ('+tiers+')':''),ht:s.maintenant,ttc:r2(s.maintenant*(1+RETRO_TVA_DEFAUT/100)),
+        date:jour,source:'l’entreprise a facturé '+eur(s.baseFac)+' HT'});
+      if(s.aVenir>=SOLDE_ARRONDI){
+        const choisi=(ch.facturationDates||{})['r:'+x.id];
+        const fl=dateFinLot(ch,lot), rc=dateReceptionChantier(ch);
+        const date=dateIso(choisi)?choisi:(fl||rc);
+        out.push({...base,cle:'rv:'+x.id,libelle:'Rétrocession — '+lot+(tiers?' ('+tiers+')':''),ht:s.aVenir,ttc:r2(s.aVenir*(1+RETRO_TVA_DEFAUT/100)),
+          date,source:dateIso(choisi)?'date choisie':fl?'planning : fin du lot':rc?'réception du chantier':''});
+      }
+    }
+  return out;
+}
+function choisirDateFacturation(data,chId,cle,date){
+  return {...data,chantiers:(data.chantiers||[]).map(c=>{
+    if(c.id!==chId)return c;
+    const D={...(c.facturationDates||{})};
+    if(dateIso(date))D[cle]=date;else delete D[cle];
+    return {...c,facturationDates:D};
+  })};
+}
+
+/* ---------- le tableau DAF, tenu dans l'application ----------
+   Les catégories du journal, reprises des référentiels du tableau DAF
+   (compte du plan comptable, nature de la charge). Un mouvement interne
+   (apport, remboursement, TVA reversée…) n'entre pas dans le résultat. */
+const DAF_CATEGORIES=[
+  ...['Acompte signature','Phase ESQ','Phase APS','Phase APD','Phase PRO/DCE','Phase ACT','Phase DET','Phase AOR','Mission CCMI','TMA']
+    .map(p=>({nom:'Honoraires MOE - '+p,type:'recette',compte:'706'})),
+  {nom:"Apport d'affaires - Constructeur CCMI",type:'recette',compte:'7088'},
+  {nom:"Apport d'affaires - Artisan / Entreprise",type:'recette',compte:'7088'},
+  {nom:'Rétrocession honoraires confrère',type:'recette',compte:'7088'},
+  {nom:'Portage commercial',type:'recette',compte:'706'},
+  {nom:"Indemnité d'assurance perçue",type:'recette',compte:'791'},
+  {nom:'Subvention',type:'recette',compte:'74'},
+  {nom:'Produit financier',type:'recette',compte:'76'},
+  {nom:'Pénalité encaissée sous-traitant',type:'recette',compte:'7717'},
+  {nom:'Refacturation frais',type:'recette',compte:'7088'},
+  {nom:'Cession de matériel (reprise)',type:'recette',compte:'757'},
+  ...[['Assurance RC Pro / Décennale','616'],['Assurance multirisque pro','616'],['Mutuelle santé dirigeant','6452'],
+    ['Logiciel - Cedreo / dessin','6516'],['Logiciel - Bureautique','6516'],['Logiciel - Hébergement web','6516'],
+    ['Logiciel - Antivirus / sauvegarde','6516'],['Loyer bureau','613'],['Charges locatives / Électricité','606'],
+    ['Téléphone mobile pro','626'],['Internet / Fibre','626'],['Honoraires comptable / EC','6226'],['Frais bancaires fixes','627'],
+    ['Cotisations professionnelles','6281'],['Salaire dirigeant','641'],['Charges sociales patronales','6451'],
+    ['Charges sociales TNS','646'],['Adhésion plateforme commerciale','623']]
+    .map(([nom,compte])=>({nom,type:'depense',nature:'Frais fixe',compte})),
+  ...[['Fournitures de bureau','6064'],['Petit matériel et outillage','6063'],['Carburant ponctuel','6061'],
+    ['Restauration professionnelle','6257'],['Hébergement déplacement','6251'],['Péages / Parkings / Transports','6251'],
+    ['Marketing / Communication','623'],['Formation','6333'],['Documentation technique','6181'],['Cadeaux clients','6234'],
+    ['Frais postaux','626'],['Réparations / Entretien matériel','6155'],['Divers','6288'],["Intérêts d'emprunt",'6611']]
+    .map(([nom,compte])=>({nom,type:'depense',nature:'Charge variable',compte})),
+  ...[["Sous-traitance bureau d'études",'604'],['Sous-traitance dessinateur','604'],['Étude thermique RE2020','604'],
+    ['Étude de sol G2','604'],['Étude structure','604'],['Étude ANC / SPANC','604'],['Diagnostics réglementaires','604'],
+    ['Géomètre / Bornage','604'],['Honoraires architecte sous-traité','604'],['Frais dossier urbanisme','6261']]
+    .map(([nom,compte])=>({nom,type:'depense',nature:'Achat direct',compte})),
+  ...[['Indemnités kilométriques','6251'],['Note de frais - Repas','6251'],['Note de frais - Parking / Péage','6251'],
+    ['Note de frais - Représentation','6257'],['Frais de création / Greffe','6227']]
+    .map(([nom,compte])=>({nom,type:'depense',nature:'Indemnité (frais)',compte})),
+  {nom:'Apport en capital social',type:'interne',nature:'Mouvement interne',compte:'101',sens:'entree'},
+  {nom:'Apport compte courant associé',type:'interne',nature:'Mouvement interne',compte:'4551',sens:'entree'},
+  ...[['Remboursement compte courant','4551'],['Versement dividendes','457'],['Remboursement emprunt - capital','164'],
+    ['Acompte IS','444'],["TVA reversée à l'État",'44551']]
+    .map(([nom,compte])=>({nom,type:'interne',nature:'Mouvement interne',compte,sens:'sortie'})),
+  {nom:'Immobilisation - Informatique / Téléphonie',type:'depense',nature:'Investissement',compte:'2183'},
+];
+const DAF_TYPES=[{id:'recette',l:'Recette'},{id:'depense',l:'Dépense'},{id:'interne',l:'Mouvement interne'}];
+const DAF_NATURES=['Frais fixe','Charge variable','Achat direct','Indemnité (frais)','Investissement','Mouvement interne'];
+const dafCategorie=nom=>{const n=rechercheNorme(nom).trim();return n?DAF_CATEGORIES.find(c=>rechercheNorme(c.nom)===n)||null:null};
+/* les catégories qui sont des factures émises de l'application : les
+   saisir aussi au journal les compterait deux fois */
+/* « Rétrocession honoraires confrère » est un reversement reçu d'un confrère,
+   pas une facture de l'application */
+const categorieFactureCP=nom=>/^(honoraires moe|apport d'affaires - artisan|retrocession(?! honoraires confrere))/.test(rechercheNorme(nom));
+const dafDe=data=>{const d=(data&&data.daf)||{};
+  return {...d,operations:(d.operations||[]).filter(Boolean),fraisFixes:(d.fraisFixes||[]).filter(Boolean),echeances:(d.echeances||[]).filter(Boolean),
+    rapprochees:(d.rapprochees||[]).filter(Boolean),ecartees:(d.ecartees||[]).filter(Boolean)}};
+/* les lignes du classeur déjà reprises : versées au journal, ou rapprochées
+   d'une facture de l'application (elles ne doivent pas y revenir au
+   second import) */
+const dafDejaRepris=d=>new Set([...d.operations.map(o=>o.src),...d.rapprochees].filter(Boolean));
+/* une ligne du classeur corrigée dans Excel après un premier import change
+   de clé (la clé tient au contenu) : elle reviendrait en double. Une ligne
+   nouvelle qui ressemble à une opération importée dont la clé n'est plus
+   dans le classeur est signalée, jamais ajoutée d'office : même date et même
+   montant (catégorie, tiers ou texte corrigés), sinon même date et même
+   catégorie (montant corrigé), sinon même contenu à une semaine près (date
+   corrigée). Les plus sûres d'abord, une opération pour une ligne. */
+function dafLignesModifiees(d,opsClasseur,nouvelles){
+  const dans=new Set((opsClasseur||[]).map(o=>o.src).filter(Boolean));
+  const orphelines=d.operations.filter(o=>/^daf:/.test(o.src||'')&&!dans.has(o.src));
+  if(!orphelines.length)return [];
+  const txt=o=>[o.categorie,o.tiers,o.description].map(normEntete).join('|');
+  const criteres=[
+    (x,o)=>x.date===o.date&&Math.abs(opTTC(x)-opTTC(o))<=0.01,
+    (x,o)=>x.date===o.date&&normEntete(x.categorie)&&normEntete(x.categorie)===normEntete(o.categorie),
+    (x,o)=>dateIso(x.date)&&dateIso(o.date)&&Math.abs(joursEntre(x.date,o.date))<=7&&Math.abs(opTTC(x)-opTTC(o))<=0.01&&txt(x)===txt(o)];
+  const prises=new Set(), trouvees=new Map();
+  for(const crit of criteres)for(const o of (nouvelles||[])){
+    if(trouvees.has(o.id))continue;
+    const a=orphelines.find(x=>!prises.has(x.id)&&crit(x,o));
+    if(a){prises.add(a.id);trouvees.set(o.id,a)}
+  }
+  return (nouvelles||[]).filter(o=>trouvees.has(o.id)).map(o=>({op:o,ancienne:trouvees.get(o.id)}));
+}
+const dafProvision=d=>saisi(d&&d.provisionPct)?(+d.provisionPct||0):DAF_PROVISION_DEFAUT;
+const majDaf=(data,patch)=>({...data,daf:{...((data&&data.daf)||{}),...patch}});
+
+/* une opération du journal : HT, taux de TVA, ou TVA réelle d'un ticket à
+   plusieurs taux ; le TTC se calcule, sauf s'il a été saisi */
+const opTVA=o=>saisi(o&&o.tvaMontant)?(+o.tvaMontant||0):(+(o&&o.ht)||0)*(+(o&&o.tva)||0)/100;
+const opTTC=o=>saisi(o&&o.ttc)?r2(o.ttc):r2((+(o&&o.ht)||0)+opTVA(o));
+const opInterne=o=>o.type==='interne'||((dafCategorie(o.categorie)||{}).type==='interne');
+const opSens=o=>{
+  if(o.type==='recette')return 1;
+  if(o.type==='depense')return -1;
+  if(o.sens==='entree')return 1;
+  if(o.sens==='sortie')return -1;
+  return (dafCategorie(o.categorie)||{}).sens==='entree'?1:-1;
+};
+const opNature=o=>o.nature||((dafCategorie(o.categorie)||{}).nature)||(o.type==='interne'?'Mouvement interne':'');
+const opEcheance=o=>dateIso(o&&o.echeanceLe)?o.echeanceLe:(dateIso(o&&o.date)?o.date:'');
+const opEstCA=o=>o.type==='recette'&&!opInterne(o);
+const opEstCharge=o=>o.type==='depense'&&!opInterne(o)&&!['Investissement','Mouvement interne'].includes(opNature(o));
+
+/* ---------- frais fixes : les mois où ils tombent ---------- */
+const FRAIS_PERIODICITES=[{id:'mensuelle',l:'Mensuelle',pas:1},{id:'trimestrielle',l:'Trimestrielle',pas:3},
+  {id:'semestrielle',l:'Semestrielle',pas:6},{id:'annuelle',l:'Annuelle',pas:12}];
+const moisPeriodicite=(per,depart)=>{
+  const p=(FRAIS_PERIODICITES.find(x=>x.id===per)||FRAIS_PERIODICITES[0]).pas;
+  const d=Math.min(12,Math.max(1,Math.round(+depart)||1)), L=[];
+  for(let m=d;m<d+12;m+=p)L.push(((m-1)%12)+1);
+  return L.sort((a,b)=>a-b);
+};
+/* une liste de mois, même vide (tous décochés : aucun prélèvement), est la
+   saisie ; sans liste, les mois suivent la périodicité */
+const fraisMois=f=>Array.isArray(f&&f.mois)
+  ?[...new Set(f.mois.map(Number).filter(m=>m>=1&&m<=12))].sort((a,b)=>a-b)
+  :moisPeriodicite(f&&f.periodicite,f&&f.moisDepart);
+const fraisCoutAnnuel=f=>r2((+(f&&f.montant)||0)*fraisMois(f).length);
+/* les prélèvements d'un frais fixe après le jour « apres », jusqu'au jour « jusqua » compris */
+function occurrencesFrais(f,apres,jusqua){
+  const out=[];
+  if(!(+(f&&f.montant))||!dateIso(apres)||!dateIso(jusqua))return out;
+  const M=new Set(fraisMois(f)), j=Math.min(31,Math.max(1,Math.round(+f.jour)||1));
+  let[y,m]=apres.split('-').map(Number);const[yf,mf]=jusqua.split('-').map(Number);
+  while(y<yf||(y===yf&&m<=mf)){
+    if(M.has(m)){
+      const d=y+'-'+String(m).padStart(2,'0')+'-'+String(Math.min(j,new Date(y,m,0).getDate())).padStart(2,'0');
+      if(d>apres&&d<=jusqua&&(!dateIso(f.debut)||d>=f.debut)&&(!dateIso(f.fin)||d<=f.fin))out.push({date:d,montant:+f.montant||0});
+    }
+    m++;if(m>12){m=1;y++}
+  }
+  return out;
+}
+
+/* ---------- l'argent réellement entré ou sorti ----------
+   Factures émises encaissées (à la date d'encaissement) et opérations du
+   journal réglées. TVA collectée sur les recettes encaissées, déductible
+   sur les dépenses payées (prestations de services : exigible à
+   l'encaissement) ; un mouvement interne n'en porte pas. */
+function fluxReels(data,avecRetro){
+  const F=[];
+  for(const fe of facturesEmisesCP(data,avecRetro!==false))if(dateIso(fe.payeeLe))
+    F.push({date:fe.payeeLe,montant:fe.ttc,tva:r2(fe.ttc-fe.ht),source:'facture',nature:fe.nature,
+      libelle:(fe.nature==='honoraires'?'Honoraires':'Rétrocession')+' — '+fe.chantier+(fe.numero?' (n° '+fe.numero+')':'')});
+  for(const o of dafDe(data).operations)if(dateIso(o.payeLe)){
+    const s=opSens(o);
+    F.push({date:o.payeLe,montant:r2(s*opTTC(o)),tva:opInterne(o)?0:r2(s*opTVA(o)),source:'journal',
+      nature:opNature(o),categorie:o.categorie||'',libelle:o.description||o.categorie||'Opération',op:o});
+  }
+  return F;
+}
+/* le solde du compte à un jour donné : celui saisi à sa date, plus tout ce
+   qui est entré ou sorti depuis (ce jour-là compris) ; null sans solde saisi */
+function soldeAu(data,jour,avecRetro){
+  const d=dafDe(data);
+  if(!saisi(d.soldeOuverture)||!dateIso(d.soldeLe)||!dateIso(jour)||jour<d.soldeLe)return null;
+  return r2((+d.soldeOuverture||0)+sommeC(fluxReels(data,avecRetro).filter(f=>f.date>=d.soldeLe&&f.date<=jour),f=>f.montant));
+}
+/* chiffre d'affaires HT facturé entre deux dates : factures émises (date de
+   facture) et recettes du journal, hors mouvements internes */
+function caFactureHT(data,debut,fin,avecRetro){
+  const dans=d=>dateIso(d)&&d>=debut&&d<=fin;
+  return r2(sommeC(facturesEmisesCP(data,avecRetro!==false).filter(fe=>dans(fe.date)),fe=>fe.ht)
+    +sommeC(dafDe(data).operations.filter(o=>opEstCA(o)&&dans(o.date)),o=>+o.ht||0));
+}
+function tresorerieMois(data,annee){
+  const F=fluxReels(data,true);
+  return Array.from({length:12},(_,i)=>{
+    const cle=annee+'-'+String(i+1).padStart(2,'0'), fin=finDeMois(cle), L=F.filter(f=>f.date.slice(0,7)===cle);
+    const entrees=sommeC(L.filter(f=>f.montant>0),f=>f.montant), sorties=sommeC(L.filter(f=>f.montant<0),f=>-f.montant);
+    return {cle,entrees,sorties,net:r2(entrees-sorties),solde:soldeAu(data,fin,true),
+      ca:caFactureHT(data,cle+'-01',fin,true),
+      tvaCollectee:sommeC(L.filter(f=>f.tva>0),f=>f.tva),tvaDeductible:sommeC(L.filter(f=>f.tva<0),f=>-f.tva),
+      tvaReversee:sommeC(L.filter(f=>f.source==='journal'&&rechercheNorme(f.categorie).startsWith('tva reversee')),f=>-f.montant)};
+  });
+}
+/* créances (factures et recettes en attente), dettes (dépenses en attente) */
+function creancesDettes(data,jour){
+  const fe=facturesEmisesCP(data,true).map(x=>({...x,st:factureStatut(x.f,x.delai,jour)})).filter(x=>x.st==='attente'||x.st==='retard');
+  const ops=dafDe(data).operations.filter(o=>!dateIso(o.payeLe));
+  const rec=ops.filter(o=>opSens(o)>0), dep=ops.filter(o=>opSens(o)<0);
+  const creances=r2(sommeC(fe,x=>x.ttc)+sommeC(rec,opTTC));
+  const retard=r2(sommeC(fe.filter(x=>x.st==='retard'),x=>x.ttc)+sommeC(rec.filter(o=>opEcheance(o)&&opEcheance(o)<jour),opTTC));
+  const dettes=sommeC(dep,opTTC);
+  return {creances,retard,dettes,bfr:r2(creances-dettes)};
+}
+/* compte de résultat simplifié, comme la synthèse du tableau DAF */
+function syntheseDaf(data,debut,fin){
+  const d=dafDe(data);
+  const ca=caFactureHT(data,debut,fin,true);
+  const ops=d.operations.filter(o=>dateIso(o.date)&&o.date>=debut&&o.date<=fin&&opEstCharge(o));
+  const par=n=>sommeC(ops.filter(o=>opNature(o)===n),o=>+o.ht||0);
+  const achats=par('Achat direct'), fixes=par('Frais fixe'), indemnites=par('Indemnité (frais)');
+  const variables=sommeC(ops.filter(o=>!['Achat direct','Frais fixe','Indemnité (frais)'].includes(opNature(o))),o=>+o.ht||0);
+  const charges=r2(achats+fixes+variables+indemnites), resultat=r2(ca-charges);
+  const provision=r2(Math.max(0,resultat)*dafProvision(d)/100);
+  return {ca,achats,fixes,variables,indemnites,charges,resultat,provision,net:r2(resultat-provision),objectif:+d.objectifCA||0};
+}
+
+/* ---------- le prévisionnel, mois par mois ----------
+   Part du solde d'aujourd'hui. Entrées : factures émises en attente (à leur
+   échéance), honoraires et rétrocessions à facturer (à la date prévue, plus
+   le délai de paiement), recettes du journal en attente. Sorties : dépenses
+   du journal en attente, frais fixes, échéances fiscales non réglées. Ce qui
+   est en retard tombe ce mois-ci, signalé. */
+function previsionnel(data,jour,nbMois){
+  const d=dafDe(data), debut=jour.slice(0,7), fin=finDeMois(moisSuivant(debut,(nbMois||12)-1));
+  const items=[], nonDates=[];let auDela=0;
+  const place=it=>{const dt=it.date<jour?jour:it.date;if(dt>fin){auDela++;return}
+    items.push({...it,mois:dt.slice(0,7),dateEffet:dt,retard:it.date<jour})};
+  for(const fe of facturesEmisesCP(data,true)){
+    const st=factureStatut(fe.f,fe.delai,jour);
+    const lib='Facture '+(fe.numero?'n° '+fe.numero+' ':'')+(fe.nature==='honoraires'?'d’honoraires':'de rétrocession')+' — '+fe.chantier;
+    if(st==='attente'||st==='retard')place({genre:'encaissement',montant:fe.ttc,date:fe.echeance,libelle:lib,fe});
+    /* encaissement noté à une date à venir (virement annoncé) : à cette date,
+       le solde d'aujourd'hui ne le compte pas encore */
+    else if(st==='encaissee'&&fe.payeeLe>jour&&dateIso(fe.date))place({genre:'encaissement',montant:fe.ttc,date:fe.payeeLe,libelle:lib,fe});
+  }
+  const prevues=[...((data&&data.chantiers)||[]).flatMap(ch=>facturationHonoPrevue(ch,data,jour)),...facturationRetroPrevue(data,jour)];
+  for(const it of prevues){
+    if(!dateIso(it.date)){nonDates.push(it);continue}
+    const fact=it.date<jour?jour:it.date;
+    /* une facturation n'est pas un mouvement d'argent : seul son encaissement
+       compte dans « au-delà de l'horizon » */
+    if(fact<=fin)items.push({genre:'facturation',montant:it.ht,date:it.date,dateEffet:fact,mois:fact.slice(0,7),retard:it.date<jour,
+      libelle:(it.nature==='honoraires'?'Honoraires':'Rétrocession')+' — '+it.chantier+' : '+it.libelle,prev:it});
+    place({genre:'encaissement',montant:it.ttc,date:plusJours(fact,it.delai),
+      libelle:'Encaissement prévu — '+it.chantier+' : '+it.libelle,prev:it});
+  }
+  for(const o of d.operations){
+    /* en attente : à son échéance ; payée à une date à venir : à cette date */
+    const date=!dateIso(o.payeLe)?opEcheance(o):o.payeLe>jour?o.payeLe:'';
+    if(!date)continue;
+    place({genre:opSens(o)>0?'encaissement':'decaissement',montant:opTTC(o),date,libelle:o.description||o.categorie||'Opération du journal',op:o});
+  }
+  for(const f of d.fraisFixes)for(const oc of occurrencesFrais(f,jour,fin))
+    place({genre:'decaissement',montant:oc.montant,date:oc.date,libelle:f.libelle||'Frais fixe',frais:f});
+  for(const e of d.echeances)if(!dateIso(e.regleLe)&&e.statut!=='regle'&&+e.montant>0&&dateIso(e.date))
+    place({genre:'decaissement',montant:+e.montant,date:e.date,libelle:(e.obligation||'Échéance fiscale')+(e.formulaire?' ('+e.formulaire+')':''),ech:e});
+  const s0=soldeAu(data,jour,true);
+  let solde=s0;
+  const mois=Array.from({length:nbMois||12},(_,i)=>{
+    const cle=moisSuivant(debut,i), L=items.filter(x=>x.mois===cle).sort((a,b)=>a.dateEffet.localeCompare(b.dateEffet));
+    const facturation=sommeC(L.filter(x=>x.genre==='facturation'),x=>x.montant);
+    const entrees=sommeC(L.filter(x=>x.genre==='encaissement'),x=>x.montant);
+    const sorties=sommeC(L.filter(x=>x.genre==='decaissement'),x=>x.montant);
+    if(solde!==null)solde=r2(solde+entrees-sorties);
+    return {cle,facturation,entrees,sorties,net:r2(entrees-sorties),solde,items:L};
+  });
+  return {mois,nonDates,auDela,soldeActuel:s0,fin};
+}
+
+/* ---------- reprendre le tableau DAF (Excel) une fois pour toutes ----------
+   Le classeur se lit par les titres de ses colonnes, pas par leur place :
+   journal, frais fixes, échéancier fiscal, solde d'ouverture, taux de
+   provision, objectif de CA, dates d'exercice. Rien n'est écrit avant le
+   clic, et rien de ce qui est déjà saisi n'est remplacé. */
+const normEntete=s=>rechercheNorme(s==null?'':String(s)).replace(/\s+/g,' ').trim();
+const dateCellule=v=>{
+  const s=String(v==null?'':v).trim();if(!s)return '';
+  if(/^\d{4}-\d{2}-\d{2}/.test(s))return s.slice(0,10);
+  const m=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ T]\d{1,2}[:h]\d{2}(?::\d{2})?)?$/);
+  if(m)return m[3]+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0');
+  const n=+s;
+  /* un jour Excel (système 1900) : compté en UTC, sans décalage d'un jour */
+  /* floor : une date avec heure (46402,6 = 15/01 à 14 h 24) reste le 15 ;
+     le petit écart absorbe un résidu de virgule flottante (46401,9999999) */
+  if(isFinite(n)&&n>59&&n<2958466)return new Date(Date.UTC(1899,11,30)+Math.floor(n+1e-6)*86400000).toISOString().slice(0,10);
+  return '';
+};
+const nombreCellule=v=>{
+  const s=String(v==null?'':v).replace(/[\s\u00a0\u202f€]/g,'').replace(',','.');
+  if(s===''||s==='-')return null;
+  const n=parseFloat(s);return isFinite(n)?n:null;
+};
+/* 0,2 dans Excel (format %) = 20 % */
+const tauxCellule=v=>{const n=nombreCellule(v);if(n===null)return '';return n>0&&n<1?Math.round(n*10000)/100:n};
+const texteCellule=v=>nettoieCell(v);
+const feuilleDaf=(feuilles,re)=>(feuilles||[]).find(f=>re.test(normEntete(f.nom)));
+/* Array.from, pas map : une ligne lue a des trous (colonnes vides sans
+   cellule), que map laisserait vides au lieu de les normaliser */
+const ligneEntete=(lignes,exiges)=>(lignes||[]).findIndex(L=>{const N=Array.from(L||[],normEntete);
+  return exiges.every(e=>N.some(x=>x===e||x.startsWith(e)))});
+const colonneDe=(entetes,...cles)=>{
+  const N=Array.from(entetes||[],normEntete);
+  for(const c of cles){const i=N.indexOf(c);if(i>=0)return i}
+  for(const c of cles){const i=N.findIndex(x=>x.startsWith(c));if(i>=0)return i}
+  return -1;
+};
+const valeurApres=(lignes,re)=>{
+  for(const L of (lignes||[])){if(!L)continue;
+    for(let i=0;i<L.length;i++)if(re.test(normEntete(L[i])))
+      for(let j=i+1;j<L.length;j++)if(String(L[j]==null?'':L[j]).trim()!=='')return L[j];}
+  return null;
+};
+function dafDepuisClasseur(feuilles){
+  const lu={operations:[],fraisFixes:[],echeances:[],reglages:{},alertes:[],feuilles:[]};
+  const J=feuilleDaf(feuilles,/^journal/);
+  if(J){
+    const h=ligneEntete(J.lignes,['date','type','categorie']);
+    if(h>=0){
+      lu.feuilles.push(J.nom);
+      const E=J.lignes[h];
+      const c={id:colonneDe(E,'id'),date:colonneDe(E,'date'),tiers:colonneDe(E,'client','fournisseur'),projet:colonneDe(E,'projet'),
+        type:colonneDe(E,'type'),cat:colonneDe(E,'categorie'),desc:colonneDe(E,'description'),ht:colonneDe(E,'montant ht'),
+        taux:colonneDe(E,'taux tva','taux'),tvaM:colonneDe(E,'montant tva'),ttc:colonneDe(E,'montant ttc'),
+        ech:colonneDe(E,"date d'echeance",'echeance'),statut:colonneDe(E,'statut'),reel:colonneDe(E,'date encaissement','date reelle'),
+        nature:colonneDe(E,'nature'),tvaR:colonneDe(E,'tva reelle')};
+      const v=(L,i)=>i>=0?L[i]:undefined, vus={}, aujourdhui=today();
+      for(let r=h+1;r<J.lignes.length;r++){
+        const L=J.lignes[r]||[];
+        const date=dateCellule(v(L,c.date));if(!date)continue;
+        const ht=nombreCellule(v(L,c.ht)), ttc=nombreCellule(v(L,c.ttc));
+        if(!ht&&!ttc)continue;
+        const tt=normEntete(v(L,c.type)), cat=dafCategorie(texteCellule(v(L,c.cat)));
+        let type=tt.startsWith('recette')?'recette':tt.startsWith('mouvement')?'interne':tt.startsWith('depense')?'depense':'';
+        /* type vide ou inconnu : celui de la catégorie, sinon dépense — dit */
+        if(!type){type=cat?cat.type:'depense';
+          lu.alertes.push('Journal, ligne '+(r+1)+' : type '+(tt?'« '+texteCellule(v(L,c.type))+' » non reconnu':'vide')
+            +(cat?', repris de la catégorie ('+(type==='recette'?'recette':type==='interne'?'mouvement interne':'dépense')+')':', compté en dépense')+' — à vérifier.')}
+        const ech=dateCellule(v(L,c.ech)), reel=dateCellule(v(L,c.reel));
+        const paye=/^(paye|regle|encaisse|fait|solde)/.test(normEntete(v(L,c.statut)));
+        const taux=tauxCellule(v(L,c.taux)), tvaR=nombreCellule(v(L,c.tvaR)), tvaM=nombreCellule(v(L,c.tvaM));
+        /* « Payé » sans date réelle : l'échéance si elle est passée, sinon la
+           date de la ligne — jamais une date à venir pour un paiement fait */
+        const payeLe=reel||(paye?(ech&&ech<=aujourdhui?ech:date):'');
+        const o={id:uid(),date,tiers:texteCellule(v(L,c.tiers)),projet:texteCellule(v(L,c.projet)),
+          type,categorie:texteCellule(v(L,c.cat)),description:texteCellule(v(L,c.desc)),
+          ht:r2(ht!==null?ht:ttc),tva:taux===''?0:taux,echeanceLe:ech,payeLe,
+          nature:texteCellule(v(L,c.nature))};
+        /* la clé de la ligne tient à son contenu, pas à sa place ni à son n° :
+           une ligne insérée ou une colonne ID renumérotée ne double rien au
+           second import ; deux lignes identiques se numérotent */
+        const k=ptrEmpreinte([date,type,normEntete(o.categorie),normEntete(o.tiers),o.ht,ttc===null?'':r2(ttc),normEntete(o.description)].join('|'));
+        vus[k]=(vus[k]||0)+1;o.src='daf:'+k+(vus[k]>1?'#'+vus[k]:'');
+        if(ht===null)o.tva=0;
+        if(tvaR!==null)o.tvaMontant=r2(tvaR);
+        else if(taux===''&&tvaM)o.tvaMontant=r2(tvaM);
+        if(ttc!==null&&Math.abs(opTTC(o)-ttc)>0.01)o.ttc=r2(ttc);
+        lu.operations.push(o);
+      }
+    }
+  }
+  const FI=feuilleDaf(feuilles,/^frais/);
+  if(FI){
+    const h=ligneEntete(FI.lignes,['libelle','periodicite']);
+    if(h>=0){
+      lu.feuilles.push(FI.nom);
+      const E=FI.lignes[h];
+      const c={lib:colonneDe(E,'libelle'),cat:colonneDe(E,'categorie'),per:colonneDe(E,'periodicite'),jour:colonneDe(E,'jour'),
+        mt:colonneDe(E,'montant'),nb:colonneDe(E,'nb')};
+      for(let r=h+1;r<FI.lignes.length;r++){
+        const L=FI.lignes[r]||[], lib=texteCellule(L[c.lib]);
+        if(!lib)continue;
+        if(/^total/.test(normEntete(lib))||/^\d+\s*[—–-]/.test(lib))break;
+        const p=normEntete(L[c.per]);
+        const per=p.startsWith('trim')?'trimestrielle':p.startsWith('sem')?'semestrielle':p.startsWith('ann')?'annuelle':'mensuelle';
+        const nb=c.nb>=0?nombreCellule(L[c.nb]):null;
+        let mois=moisPeriodicite(per,1);
+        if(per==='mensuelle'&&nb&&nb>=1&&nb<12){
+          mois=Array.from({length:Math.round(nb)},(_,i)=>i+1);
+          lu.alertes.push(lib+' : '+Math.round(nb)+' prélèvements par an — mois retenus de janvier à '+MOIS_NOMS[Math.round(nb)-1].toLowerCase()+', à vérifier.');
+        }else if(per!=='mensuelle')lu.alertes.push(lib+' : périodicité '+per+' — premier prélèvement en janvier retenu, à vérifier.');
+        const mt=nombreCellule(L[c.mt]);
+        lu.fraisFixes.push({id:uid(),libelle:lib,categorie:c.cat>=0?texteCellule(L[c.cat]):'',periodicite:per,
+          jour:Math.min(31,Math.max(1,Math.round(nombreCellule(L[c.jour])||1))),montant:mt===null?'':r2(mt),mois});
+      }
+    }
+  }
+  const EF=feuilleDaf(feuilles,/^echeancier/);
+  if(EF){
+    const h=ligneEntete(EF.lignes,['date limite','obligation']);
+    if(h>=0){
+      lu.feuilles.push(EF.nom);
+      const E=EF.lignes[h];
+      const c={date:colonneDe(E,'date limite'),obl:colonneDe(E,'obligation'),form:colonneDe(E,'formulaire'),per:colonneDe(E,'periode'),
+        mt:colonneDe(E,'montant'),st:colonneDe(E,'statut'),regle:colonneDe(E,'date reglement','date de reglement'),notes:colonneDe(E,'notes')};
+      const v=(L,i)=>i>=0?L[i]:undefined;
+      for(let r=h+1;r<EF.lignes.length;r++){
+        const L=EF.lignes[r]||[], date=dateCellule(v(L,c.date)), obl=texteCellule(v(L,c.obl));
+        if(!date||!obl)continue;
+        const mt=nombreCellule(v(L,c.mt)), regleLe=dateCellule(v(L,c.regle));
+        const st=/^(fait|paye|regle|depose)/.test(normEntete(v(L,c.st)))||!!regleLe?'regle':'a_faire';
+        lu.echeances.push({id:uid(),date,obligation:obl,formulaire:texteCellule(v(L,c.form)),periode:texteCellule(v(L,c.per)),
+          montant:mt===null?'':r2(mt),statut:st,regleLe,notes:texteCellule(v(L,c.notes))});
+      }
+    }
+  }
+  const T=feuilleDaf(feuilles,/^suivi de tresorerie/);
+  if(T){
+    const so=nombreCellule(valeurApres(T.lignes,/^solde bancaire d'ouverture/)), an=nombreCellule(valeurApres(T.lignes,/^annee/));
+    if(so!==null&&an>2000&&an<2100){lu.reglages.soldeOuverture=r2(so);lu.reglages.soldeLe=Math.round(an)+'-01-01';lu.feuilles.push(T.nom)}
+  }
+  const S=feuilleDaf(feuilles,/^synthese/);
+  if(S){
+    const p=nombreCellule(valeurApres(S.lignes,/^taux (de )?provision/));
+    if(p!==null)lu.reglages.provisionPct=p>0&&p<=1?Math.round(p*10000)/100:p;
+    const o=nombreCellule(valeurApres(S.lignes,/^objectif ca/));
+    if(o)lu.reglages.objectifCA=r2(o);
+  }
+  const TV=feuilleDaf(feuilles,/^tva/);
+  if(TV)for(const L of TV.lignes){
+    const i=(L||[]).findIndex(x=>/^exercice du/.test(normEntete(x)));
+    if(i<0)continue;
+    const ds=L.slice(i+1).map(dateCellule).filter(Boolean);
+    if(ds.length>=2&&ds[0]<ds[1]){lu.reglages.exerciceDebut=ds[0];lu.reglages.exerciceFin=ds[1]}
+    break;
+  }
+  return lu;
+}
+/* les recettes du classeur qui sont des factures déjà saisies dans
+   l'application (honoraires, rétrocessions) : rapprochées, elles ne vont pas
+   au journal (elles compteraient deux fois) ; la facture prend seulement la
+   date d'encaissement, si elle n'en a pas.
+   - un numéro de facture cité dans la ligne : cette facture, si le montant
+     concorde ; sinon rien d'office (« à vérifier ») ;
+   - sans numéro, pour une recette d'honoraires ou de rétrocession (ou sans
+     catégorie) : même montant HT (ou TTC quand la ligne a de la TVA) à un
+     mois près, départagé au besoin par le chantier ou le client cités ;
+   - une facture déjà encaissée à une autre date n'est pas candidate.
+   Plusieurs candidates : rien d'office, la ligne attend un choix
+   (ambigus) ; une recette d'honoraires sans facture correspondante est dite
+   (sansFacture) : elle peut venir d'avant l'application. */
+const normNumero=s=>rechercheNorme(s).replace(/[^a-z0-9]/g,'');
+function analyserRecettesDaf(data,ops){
+  const F=facturesEmisesCP(data,true).filter(fe=>!fe.avant||dateIso(fe.date));
+  const pris=new Set(), rapprochements=[], ambigus=[], sansFacture=[];
+  for(const o of (ops||[])){
+    if(o.type!=='recette'||opInterne(o))continue;
+    const texte=rechercheNorme([o.description,o.projet,o.tiers].join(' '));
+    const jetons=new Set((texte.match(/[a-z0-9]+(?:[-\/_.][a-z0-9]+)*/g)||[]).map(normNumero));
+    const htO=r2(o.ht), tvaO=opTVA(o), ttcO=opTTC(o);
+    const libre=fe=>!pris.has(fe.cle)&&(!dateIso(fe.payeeLe)||(dateIso(o.payeLe)&&Math.abs(joursEntre(fe.payeeLe,o.payeLe))<=5));
+    const cite=F.filter(fe=>normNumero(fe.numero).length>=3&&jetons.has(normNumero(fe.numero)));
+    if(cite.length){
+      const c=cite.filter(fe=>libre(fe)&&(Math.abs(fe.ht-htO)<=1||(tvaO>0&&Math.abs(fe.ttc-ttcO)<=1)));
+      if(c.length===1){pris.add(c[0].cle);rapprochements.push({op:o,fe:c[0],mode:'numero'});continue}
+      const cand=cite.filter(libre);
+      ambigus.push({op:o,candidats:cand.length?cand:cite,
+        raison:c.length>1?'plusieurs factures portent ce numéro':'facture '+cite.map(fe=>fe.numero).join(', ')+' citée, montant ou encaissement différent'});
+      continue;
+    }
+    const facture=categorieFactureCP(o.categorie);
+    if(!facture&&normEntete(o.categorie))continue;
+    const memeMontant=F.filter(fe=>!pris.has(fe.cle)&&(Math.abs(fe.ht-htO)<=0.5||(tvaO>0&&Math.abs(fe.ttc-ttcO)<=0.5))
+      &&dateIso(fe.date)&&dateIso(o.date)&&Math.abs(joursEntre(fe.date,o.date))<=31);
+    let c=memeMontant.filter(libre);
+    if(c.length>1){
+      /* départage par le chantier ou le client cité, en mots entiers :
+         « Maison Roux » ne désigne pas « Maison Rouxel » */
+      const mots=' '+(texte.match(/[a-z0-9]+/g)||[]).join(' ')+' ';
+      const d=c.filter(fe=>[fe.chantier,fe.client].some(n=>{const k=(rechercheNorme(n).match(/[a-z0-9]+/g)||[]).join(' ');
+        return k.length>=3&&mots.includes(' '+k+' ')}));
+      if(d.length)c=d;
+    }
+    if(c.length===1){pris.add(c[0].cle);rapprochements.push({op:o,fe:c[0],mode:'montant'})}
+    else if(c.length>1)ambigus.push({op:o,candidats:c,raison:'plusieurs factures du même montant'});
+    /* la facture de ce montant est déjà notée encaissée (à une autre date, ou
+       la ligne du classeur n'est pas réglée) : c'est peut-être elle — à
+       dire, jamais versé au journal d'office */
+    else if(memeMontant.length)ambigus.push({op:o,candidats:memeMontant,
+      raison:'facture du même montant déjà notée encaissée'+(memeMontant.length===1&&dateIso(memeMontant[0].payeeLe)?' le '+fd(memeMontant[0].payeeLe):'')});
+    else if(facture)sansFacture.push({op:o});
+  }
+  return {rapprochements,ambigus,sansFacture};
+}
+const rapprocherRecettesDaf=(data,ops)=>analyserRecettesDaf(data,ops).rapprochements;
+/* choix : {operations, frais, echeances, reglages, rapprocher : Set des
+   opérations rapprochées gardées, ambigus : {id d'opération : clé de la
+   facture choisie | 'journal' | '' (pas importée)}, sansFacture : Set des
+   recettes sans facture à verser au journal (si absent : toutes, sauf celles
+   écartées à un import précédent), modifiees : Set des lignes signalées
+   « modifiées depuis le premier import » à ajouter quand même (aucune si
+   absent)} */
+function appliquerImportDaf(data,lu,choix){
+  let d=data;
+  const daf=dafDe(d), bilan={operations:0,rapprochees:0,encaissees:0,ecartees:0,frais:0,echeances:0,reglages:[],gardes:[]};
+  const srcs=dafDejaRepris(daf);
+  /* journal décoché : rien du journal, pas même les rapprochements */
+  const rapp=!choix.operations?[]:(lu.rapprochements||[]).filter(r=>choix.rapprocher&&choix.rapprocher.has(r.op.id)&&!srcs.has(r.op.src));
+  const sortis=new Set(rapp.map(r=>r.op.id)), versJournal=new Set();
+  if(choix.operations)for(const m of (lu.modifiees||[]))
+    if(!(choix.modifiees&&choix.modifiees.has(m.op.id))){sortis.add(m.op.id);bilan.modifiees=(bilan.modifiees||0)+1}
+  if(choix.operations)for(const a of (lu.ambigus||[])){
+    const v=(choix.ambigus||{})[a.op.id]||'';
+    if(srcs.has(a.op.src)){sortis.add(a.op.id);continue}
+    const fe=v&&v!=='journal'?a.candidats.find(x=>x.cle===v):null;
+    if(fe&&!rapp.some(r=>r.fe.cle===fe.cle))rapp.push({op:a.op,fe,mode:'choisi'});
+    else if(v==='journal'){versJournal.add(a.op.id);continue}
+    else bilan.ecartees++;
+    sortis.add(a.op.id);
+  }
+  /* une recette sans facture décochée est retenue : le prochain import la
+     repropose décochée, au lieu de la verser au journal */
+  const ecartees=new Set(daf.ecartees);
+  if(choix.operations)for(const x of (lu.sansFacture||[])){
+    const garder=choix.sansFacture?choix.sansFacture.has(x.op.id):!ecartees.has(x.op.src);
+    if(garder){ecartees.delete(x.op.src);continue}
+    sortis.add(x.op.id);bilan.ecartees++;if(x.op.src)ecartees.add(x.op.src);
+  }
+  for(const r of rapp){
+    bilan.rapprochees++;
+    const patch={};
+    if(!dateIso(r.fe.payeeLe)&&dateIso(r.op.payeLe))patch.payeeLe=r.op.payeLe;
+    if(!dateIso(r.fe.f&&r.fe.f.echeanceLe)&&dateIso(r.op.echeanceLe))patch.echeanceLe=r.op.echeanceLe;
+    if(patch.payeeLe)bilan.encaissees++;
+    if(Object.keys(patch).length)d=majFactureEmise(d,r.fe,patch);
+  }
+  const nouvelles=choix.operations?lu.operations.filter(o=>(!sortis.has(o.id)||versJournal.has(o.id))&&!srcs.has(o.src)):[];
+  bilan.operations=nouvelles.length;
+  const dejaFrais=new Set(daf.fraisFixes.map(f=>normEntete(f.libelle)));
+  const frais=choix.frais?lu.fraisFixes.filter(f=>!dejaFrais.has(normEntete(f.libelle))):[];
+  bilan.frais=frais.length;
+  const dejaEch=new Set(daf.echeances.map(e=>e.date+'|'+normEntete(e.obligation)));
+  const ech=choix.echeances?lu.echeances.filter(e=>!dejaEch.has(e.date+'|'+normEntete(e.obligation))):[];
+  bilan.echeances=ech.length;
+  const reg={};
+  if(choix.reglages){
+    const R=lu.reglages||{};
+    if(saisi(R.soldeOuverture)){
+      if(saisi(daf.soldeOuverture)||dateIso(daf.soldeLe))bilan.gardes.push('solde du compte');
+      else{reg.soldeOuverture=R.soldeOuverture;reg.soldeLe=R.soldeLe;bilan.reglages.push('solde du compte')}
+    }
+    for(const [k,l] of [['provisionPct','taux de provision'],['objectifCA','objectif de chiffre d’affaires']])
+      if(saisi(R[k])){if(saisi(daf[k]))bilan.gardes.push(l);else{reg[k]=R[k];bilan.reglages.push(l)}}
+    if(dateIso(R.exerciceDebut)){
+      if(dateIso(daf.exerciceDebut))bilan.gardes.push('dates d’exercice');
+      else{reg.exerciceDebut=R.exerciceDebut;reg.exerciceFin=R.exerciceFin;bilan.reglages.push('dates d’exercice')}
+    }
+  }
+  d=majDaf(d,{...reg,operations:[...daf.operations,...nouvelles],fraisFixes:[...daf.fraisFixes,...frais],echeances:[...daf.echeances,...ech],
+    rapprochees:[...daf.rapprochees,...rapp.map(r=>r.op.src).filter(Boolean)],ecartees:[...ecartees],importeLe:today()});
+  return {data:d,bilan};
+}
+
+/* ---------- l'export CSV du suivi des chantiers ----------
+   Repris tel quel de l'ancien onglet (budget client, engagé, facturé au
+   client, rétrocessions) : les chiffres ne s'affichent plus dans FINANCES,
+   mais le tableau pour le comptable se sort toujours. Rétrocessions
+   retirées pour les comptes qui ne les voient pas. */
+function suiviChantiersCsvLignes(data,vr){
+  const L=(data.chantiers||[]).map(c=>{
+    const ms=(data.marches||[]).filter(m=>m.chantierId===c.id);
     const eng=ms.reduce((s,m)=>s+(m.montantHT||0),0);
     const fac=ms.reduce((s,m)=>s+(m.facture||0),0);
-    const cs=data.commandes.filter(x=>x.chantierId===c.id);
+    const cs=(data.commandes||[]).filter(x=>x.chantierId===c.id);
     const mat=cs.reduce((s,x)=>s+(x.montant||0),0);
-    const hono=honoAmount(c), honoFac=sumMontants(c.honoFactures);
+    const hono=honoAmount(c);
     const retroSrc=[...ms,...cs];
     const retro=retroSrc.reduce((s,x)=>s+retroMontant(x),0);
-    const retroFac=retroSrc.reduce((s,x)=>s+(+x.retroFacture||0),0);
+    const retroFac=retroSrc.reduce((s,x)=>s+retroFactureHT(x),0);
     const av=(eng||budgetTravauxHT(c))?Math.round(fac/(eng||budgetTravauxHT(c))*100):0;
-    /* le coût de l'opération, c'est les marchés, les matériaux achetés en direct
-       ET les honoraires : c'est exactement ce que couvre le budget annoncé. */
     const co=coutOperation(c,ms,cs);
     const bc=budgetClient(c)?budgetActualise(c):0;
     const F=facturesChantier(c,ms,cs), ventF=ventileFactures(F);
     const htFac=F.reduce((s,f)=>s+f.ht,0), tvaFac=ventF.reduce((s,v)=>s+v.tva,0);
-    return {...c,eng,fac,mat,hono,honoFac,retro,retroFac,av,
-      ouvHT:co.travHT+co.matHT,ouvTTC:co.travTTC+co.matTTC,
-      totalHT:co.totalHT,totalTTC:co.totalTTC,budgetClientTTC:bc,
-      factureHT:htFac,factureTVA:tvaFac,factureTTC:htFac+tvaFac,
-      honoTTC:co.honoTTC,ecart:bc-co.totalTTC};
+    return {...c,eng,mat,hono,retro,retroFac,av,totalTTC:co.totalTTC,budgetClientTTC:bc,
+      factureHT:htFac,factureTVA:tvaFac,factureTTC:htFac+tvaFac,ecart:bc-co.totalTTC};
   });
   const T=k=>L.reduce((s,l)=>s+(l[k]||0),0);
-  const te=T('eng'),tf=T('fac'),th=T('hono'),tm=T('mat');
-  const tbTTC=T('budgetClientTTC'),thTTC=T('honoTTC'),thFac=T('honoFac');
-  const tOuvTTC=T('ouvTTC'),tTotTTC=T('totalTTC');
-  const tFacHT=T('factureHT'),tFacTVA=T('factureTVA'),tFacTTC=T('factureTTC');
-  const tr=T('retro'),trFac=T('retroFac');
-  /* réservées à certains comptes : ni à l'écran ni dans l'export pour les autres */
-  const vr=voitRetro(data);
-  const csv=()=>{
-    const rows=[['Chantier','Client','Phase','Avancement %','Budget client TTC (avenants validés compris)','Marchés HT','Matériaux HT','Honoraires HT','Total engagé TTC','Écart TTC','Facturé HT','TVA facturée','Facturé TTC','Reste à facturer TTC','Rétrocessions dues HT','Rétrocessions facturées HT'],
-      ...L.map(l=>[l.nom,l.client,PHASE[l.statut]||'',l.av,Math.round(l.budgetClientTTC),l.eng,l.mat,Math.round(l.hono),Math.round(l.totalTTC),Math.round(l.ecart),Math.round(l.factureHT),Math.round(l.factureTVA),Math.round(l.factureTTC),Math.round((l.budgetClientTTC||l.totalTTC)-l.factureTTC),Math.round(l.retro),Math.round(l.retroFac)]),
-      ['TOTAL','','','',Math.round(tbTTC),te,tm,Math.round(th),Math.round(tTotTTC),Math.round(tbTTC-tTotTTC),Math.round(tFacHT),Math.round(tFacTVA),Math.round(tFacTTC),Math.round((tbTTC||tTotTTC)-tFacTTC),Math.round(tr),Math.round(trFac)]]
-      .map(r=>vr?r:r.slice(0,-2));
-    const a=document.createElement('a');
-    a.href='data:text/csv;charset=utf-8,﻿'+encodeURIComponent(rows.map(r=>r.map(v=>'"'+v+'"').join(';')).join('\n'));
-    a.download='CP-suivi-financier-'+today()+'.csv';a.click();
+  const tbTTC=T('budgetClientTTC'),tTotTTC=T('totalTTC'),tFacTTC=T('factureTTC');
+  return [['Chantier','Client','Phase','Avancement %','Budget client TTC (avenants validés compris)','Marchés HT','Matériaux HT','Honoraires HT','Total engagé TTC','Écart TTC','Facturé HT','TVA facturée','Facturé TTC','Reste à facturer TTC','Rétrocessions dues HT','Rétrocessions facturées HT'],
+    ...L.map(l=>[l.nom,l.client,PHASE[l.statut]||'',l.av,Math.round(l.budgetClientTTC),l.eng,l.mat,Math.round(l.hono),Math.round(l.totalTTC),Math.round(l.ecart),Math.round(l.factureHT),Math.round(l.factureTVA),Math.round(l.factureTTC),Math.round((l.budgetClientTTC||l.totalTTC)-l.factureTTC),Math.round(l.retro),Math.round(l.retroFac)]),
+    ['TOTAL','','','',Math.round(tbTTC),T('eng'),T('mat'),Math.round(T('hono')),Math.round(tTotTTC),Math.round(tbTTC-tTotTTC),Math.round(T('factureHT')),Math.round(T('factureTVA')),Math.round(tFacTTC),Math.round((tbTTC||tTotTTC)-tFacTTC),Math.round(T('retro')),Math.round(T('retroFac'))]]
+    .map(r=>vr?r:r.slice(0,-2));
+}
+function exporterSuiviChantiersCsv(data,vr){
+  const rows=suiviChantiersCsvLignes(data,vr);
+  const a=document.createElement('a');
+  a.href='data:text/csv;charset=utf-8,\ufeff'+encodeURIComponent(rows.map(r=>r.map(v=>'"'+v+'"').join(';')).join('\n'));
+  a.download='CP-suivi-financier-'+today()+'.csv';a.click();
+}
+
+/* ---------- exports Excel ---------- */
+const FIN_STATUTS={encaissee:{l:'Encaissée',c:GREEN},attente:{l:'En attente',c:AMBER},retard:{l:'En retard',c:TERRA},
+  nondatee:{l:'Saisie d’avant, non datée',c:MUTED}};
+function facturesEmisesXlsx(L,jour){
+  return xlsxOctets('Factures émises',[
+    ['Date','N°','Nature','Chantier','Client','Lot / entreprise','Libellé','Montant HT','TVA %','Montant TTC','Échéance','Statut','Encaissée le'],
+    ...L.map(fe=>[fe.date?fd(fe.date):'',fe.numero,fe.nature==='honoraires'?'Honoraires MOE':'Rétrocession',fe.chantier,fe.client,
+      fe.nature==='retro'?fe.lot+(fe.tiers?' — '+fe.tiers:''):'',fe.libelle,r2(fe.ht),fe.taux,fe.ttc,fe.echeance?fd(fe.echeance):'',
+      FIN_STATUTS[factureStatut(fe.f,fe.delai,jour)].l,fe.payeeLe?fd(fe.payeeLe):''])],
+    [11,12,14,26,22,28,26,12,7,12,11,16,12]);
+}
+function journalDafXlsx(ops){
+  const T={recette:'Recette',depense:'Dépense',interne:'Mouvement interne'};
+  return xlsxOctets('Journal',[
+    ['Date','Tiers','Projet','Type','Catégorie','Description','Montant HT','TVA %','Montant TVA','Montant TTC','Échéance','Payé le','Nature'],
+    ...ops.map(o=>[o.date?fd(o.date):'',o.tiers||'',o.projet||'',T[o.type]||'',o.categorie||'',o.description||'',r2(o.ht),
+      saisi(o.tvaMontant)?'':(+o.tva||0),r2(opTVA(o)),opTTC(o),o.echeanceLe?fd(o.echeanceLe):'',o.payeLe?fd(o.payeLe):'',opNature(o)])],
+    [11,20,20,14,30,34,12,7,11,12,11,11,16]);
+}
+
+/* ---------------- FINANCES (l'onglet) ---------------- */
+/* un champ date qui n'enregistre qu'en sortant du champ (ou à Entrée), et
+   seulement une date plausible ou le champ vraiment vidé. À chaque frappe,
+   le navigateur donne un état intermédiaire : l'année 0002, 0020, 0202…, le
+   20/01 en route vers le 20/11, ou rien du tout tant qu'une partie est
+   incomplète. Enregistrés au vol, ils déplaçaient la ligne (la suite de la
+   saisie se perdait) et laissaient une fausse date, ou l'effaçaient. Rien
+   n'est écrit sans frappe : une date arrivée d'un autre appareil pendant
+   qu'on est dans le champ n'est pas remplacée par l'ancienne. Rien n'est
+   écrit non plus quand le champ disparaît en pleine saisie sans qu'on en
+   soit sorti (la ligne retirée par une mise à jour d'un autre appareil) : ce
+   serait sur des données dépassées (une facture ajoutée ailleurs, perdue). */
+const datePlausible=x=>x===''||(dateIso(x)&&x>='2000-01-01'&&x<='2099-12-31');
+/* sortir d'un champ en cliquant un bouton de la même carte : l'écriture
+   attend la fin du clic, sinon la carte, retriée par date, bouge entre
+   l'appui et le relâchement et le clic tombe à côté (« Réglée » non cochée) */
+let pointeurEnfonce=false;
+if(typeof document!=='undefined'&&document&&typeof document.addEventListener==='function'){
+  document.addEventListener('pointerdown',()=>{pointeurEnfonce=true},true);
+  const relache=()=>{pointeurEnfonce=false};
+  document.addEventListener('pointerup',relache,true);document.addEventListener('pointercancel',relache,true);
+}
+const apresLeClic=f=>{
+  if(!pointeurEnfonce||typeof document==='undefined'){setTimeout(f,0);return}
+  let fait=false;const une=()=>{if(fait)return;fait=true;document.removeEventListener('pointerup',suite,true);setTimeout(f,0)};
+  const suite=()=>une();document.addEventListener('pointerup',suite,true);setTimeout(une,2000);
+};
+function ChampDate({value,onChange,className,style,...reste}){
+  const [v,setV]=useState(value||'');
+  /* tour : relance le recalage après une écriture, même quand la valeur reçue
+     ne change pas (échéance vidée : celle d'office revient à l'écran) */
+  const [tour,setTour]=useState(0);
+  const touche=useRef(false), rappel=useRef(onChange);rappel.current=onChange;
+  const val=useRef(value||'');val.current=value||'';
+  const monte=useRef(true);useEffect(()=>()=>{monte.current=false},[]);
+  useEffect(()=>{if(!touche.current)setV(value||'')},[value,tour]);
+  const valider=(el,attendre)=>{
+    if(!touche.current)return;
+    const x=el?el.value:v, incomplet=!!(el&&el.validity&&el.validity.badInput);
+    /* sorti du champ d'un clic qui ferme l'écran (un onglet) : la date
+       s'écrit quand même, avec le dernier état connu de l'écran */
+    const ecrire=()=>{
+      touche.current=false;
+      if(!incomplet&&datePlausible(x)&&x!==val.current)rappel.current(x);
+      if(monte.current)setTour(t=>t+1);
+    };
+    if(attendre)apresLeClic(ecrire);else ecrire();
   };
+  return <input {...reste} type="date" className={className===undefined?'in':className} style={style} value={v}
+    onChange={e=>{touche.current=true;setV(e.target.value)}}
+    onKeyDown={e=>{if(e.key==='Enter')valider(e.target,false)}}
+    onBlur={e=>valider(e.target,true)}/>;
+}
+const PastilleStatut=({st})=>{const s=FIN_STATUTS[st]||FIN_STATUTS.attente;
+  return <span className="pill" style={{background:s.c+'1A',color:s.c,whiteSpace:'nowrap'}}>{s.l}</span>};
+const FIN_ONGLETS=[['factures','Factures émises'],['prev','Prévisionnel'],['treso','Trésorerie'],
+  ['journal','Journal'],['frais','Frais fixes'],['fiscal','Échéances fiscales']];
+const champDate={display:'inline-block',width:'auto',padding:'3px 6px',fontSize:12};
+function Bilan({data,open,save}){
+  const vr=voitRetro(data);
+  const [onglet,setOnglet]=useState('factures');
+  /* les autres comptes : les factures d'honoraires seulement, ni rétrocessions,
+     ni solde, ni prévisionnel, ni tableau DAF */
+  if(!vr)return <div>
+    <H2>SUIVI FINANCIER</H2>
+    <FacturesEmises data={data} save={save} open={open} avecRetro={false}/>
+  </div>;
   return <div>
-    <H2 action={<button className="btn gh s" onClick={csv}>Export CSV</button>}>SUIVI FINANCIER</H2>
-    <div className="g2">
-      <Stat l="Budget client TTC — tous chantiers" v={eur(tbTTC)} c={NAVY}/>
-      <Stat l="Total engagé TTC — honoraires inclus" v={eur(tTotTTC)} c={tTotTTC>tbTTC?TERRA:GREEN}/>
-      <Stat l="Facturé au client TTC" v={eur(tFacTTC)}/>
-      <Stat l="Reste à facturer TTC" v={(tbTTC||tTotTTC)-tFacTTC>0?eur((tbTTC||tTotTTC)-tFacTTC):'soldé'} c={(tbTTC||tTotTTC)-tFacTTC>0?TERRA:GREEN}/>
-      <Stat l="Coût de l’ouvrage TTC — hors honoraires" v={eur(tOuvTTC)}/>
-      <Stat l="Engagé auprès des artisans" v={eur(te)}/>
-      <Stat l="Matériaux commandés" v={eur(tm)}/>
-      <Stat l="Déjà facturé par les artisans" v={eur(tf)}/>
+    <H2>SUIVI FINANCIER — CP CONSTRUCTIONS</H2>
+    <div role="tablist" style={{display:'flex',gap:6,overflowX:'auto',paddingBottom:6,marginBottom:10}}>
+      {FIN_ONGLETS.map(([id,l])=><button key={id} role="tab" aria-selected={onglet===id}
+        className={'btn s'+(onglet===id?'':' gh')} style={{flex:'0 0 auto'}} onClick={()=>setOnglet(id)}>{l}</button>)}
     </div>
-    <div className="card" style={{marginTop:8,borderLeft:'3px solid '+NAVY}}>
-      <div className="xs mut">Facturation au client — tous chantiers</div>
-      <div className="b" style={{fontSize:20,marginTop:2,color:NAVY}}>{eur(tFacTTC)} TTC</div>
-      <div className="xs mut" style={{marginTop:2}}>{eur(tFacHT)} HT + {eur(tFacTVA)} de TVA</div>
-      <div className="xs mut" style={{marginTop:8,lineHeight:1.5}}>Le détail facture par facture, avec la ventilation de TVA, se trouve sur l'onglet FACTURATION de chaque chantier.</div>
+    {onglet==='factures'&&<FacturesEmises data={data} save={save} open={open} avecRetro/>}
+    {onglet==='prev'&&<Previsionnel data={data} save={save}/>}
+    {onglet==='treso'&&<Tresorerie data={data} save={save}/>}
+    {onglet==='journal'&&<JournalDaf data={data} save={save}/>}
+    {onglet==='frais'&&<FraisFixes data={data} save={save}/>}
+    {onglet==='fiscal'&&<EcheancesFiscales data={data} save={save}/>}
+  </div>;
+}
+
+/* ---------- les factures émises par CP, jusqu'à l'encaissement ---------- */
+function FacturesEmises({data,save,open,avecRetro}){
+  const jour=today();
+  const dataRef=useRef(data);dataRef.current=data;
+  const [filtre,setFiltre]=useState('attente');
+  const [annee,setAnnee]=useState(jour.slice(0,4));
+  const [detail,setDetail]=useState(null);
+  const [ajout,setAjout]=useState(null);
+  const [toutes,setToutes]=useState(false);
+  const [busy,setBusy]=useState(null);
+  const CH=data.chantiers||[];
+  const L=facturesEmisesCP(data,avecRetro).map(fe=>({...fe,st:factureStatut(fe.f,fe.delai,jour)}));
+  const annees=[...new Set([jour.slice(0,4),...L.map(fe=>fe.date.slice(0,4)).filter(Boolean)])].sort().reverse();
+  const dansAnnee=d=>annee==='toutes'||String(d||'').slice(0,4)===annee;
+  const factHT=sommeC(L.filter(fe=>annee==='toutes'||dansAnnee(fe.date)),fe=>fe.ht);
+  const encTTC=sommeC(L.filter(fe=>fe.st==='encaissee'&&dansAnnee(fe.payeeLe)),fe=>fe.ttc);
+  const attente=L.filter(fe=>fe.st==='attente'||fe.st==='retard'), retard=L.filter(fe=>fe.st==='retard');
+  const attTTC=sommeC(attente,fe=>fe.ttc), retTTC=sommeC(retard,fe=>fe.ttc);
+  const lotsDe=chId=>[...(data.marches||[]).filter(m=>m&&m.chantierId===chId).map(x=>({x,type:'marche'})),
+    ...(data.commandes||[]).filter(c=>c&&c.chantierId===chId).map(x=>({x,type:'commande'}))];
+  const lignesCh=CH.map(ch=>{
+    const du=r2(honoAmount(ch)), fac=r2(honoFactureHT(ch));
+    const S=avecRetro?lotsDe(ch.id).map(l=>retroSituation(l.x)):[];
+    return {ch,du,fac,reste:Math.max(0,r2(du-fac)),rDu:sommeC(S,s=>s.du),rFac:sommeC(S,s=>s.fac),
+      rReste:sommeC(S,s=>s.reste),rMaint:sommeC(S,s=>s.maintenant)};
+  }).filter(l=>l.du>0||l.fac>0||l.rDu>0||l.rFac>0);
+  const T=k=>sommeC(lignesCh,l=>l[k]);
+  const filtrer=fe=>{
+    if(filtre==='attente')return fe.st==='attente'||fe.st==='retard';
+    if(filtre==='retard')return fe.st==='retard';
+    if(filtre==='encaissee')return fe.st==='encaissee'&&dansAnnee(fe.date||fe.payeeLe);
+    return annee==='toutes'||dansAnnee(fe.date);
+  };
+  /* la facture dont le détail est ouvert reste là quand son statut change ;
+     un autre filtre ou une autre année referment le détail, et l'export ne
+     prend que la sélection */
+  const selection=L.filter(filtrer);
+  const vues=L.filter(fe=>fe.cle===detail||filtrer(fe));
+  const maj=(fe,patch)=>save(majFactureEmise(dataRef.current,fe,patch));
+  const retirer=fe=>{
+    if(!confirm('Supprimer cette facture '+(fe.nature==='honoraires'?'d’honoraires':'de rétrocession')
+      +(fe.numero?' n° '+fe.numero:'')+' ('+eurc(fe.ht)+' HT) ? Le fichier reste sur le Drive.'))return;
+    setDetail(null);save(retirerFactureEmise(dataRef.current,fe));
+  };
+  const joindre=async(fe,file)=>{
+    setBusy(fe.cle);
+    try{
+      const token=await getDriveToken();
+      const ch=CH.find(c=>c.id===fe.chantierId)||{};
+      const dossier=fe.nature==='retro'?await driveRetroFolder(token,ch.id,ch.nom):await driveHonoFolder(token,ch.id,ch.nom);
+      const {webViewLink}=await uploadToDrive(file,dossier);
+      /* l'envoi a pu durer : on écrit sur les données du moment, pas sur
+         celles de l'écran (peut-être quitté entre-temps) */
+      save(d=>majFactureEmise(d,fe,{lien:webViewLink}));
+    }catch(e){
+      alert(e&&e.error==='auth_required'?'Connectez d’abord Google Drive (bouton en bas de page).':(e&&e.message)||'Dépôt de la facture impossible.');
+    }
+    setBusy(null);
+  };
+  const toutEncaisser=()=>{
+    let d=dataRef.current;
+    for(const fe of retard)d=majFactureEmise(d,fe,{payeeLe:fe.echeance&&fe.echeance<=jour?fe.echeance:jour});
+    save(d);setToutes(false);
+  };
+  /* une nouvelle facture : le montant proposé est la prochaine échéance du
+     contrat (honoraires) ou la rétrocession exigible, à vérifier */
+  const propositionHono=chId=>{const ch=CH.find(c=>c.id===chId);const p=ch?facturationHonoPrevue(ch,data,jour)[0]:null;
+    return p?{montant:String(p.ht),libelle:p.libelle}:{montant:'',libelle:''}};
+  const propositionRetro=cle=>{const [type,id]=String(cle||'').split(':');
+    const x=((type==='marche'?data.marches:data.commandes)||[]).find(y=>y&&y.id===id);
+    if(!x)return '';const s=retroSituation(x);return s.maintenant>0?String(s.maintenant):s.reste>0?String(s.reste):''};
+  const nouvelle=nature=>{
+    const chId=(CH.find(c=>(nature==='retro'?lotsDe(c.id).some(l=>+l.x.retroPct>0):honoResteHT(c)>0.5))||CH[0]||{}).id||'';
+    if(nature==='retro'){
+      const l=lotsDe(chId).find(y=>+y.x.retroPct>0)||lotsDe(chId)[0];
+      const lot=l?l.type+':'+l.x.id:'';
+      setAjout({nature,chantierId:chId,lot,montant:propositionRetro(lot),date:jour,numero:'',tva:''});
+    }else setAjout({nature,chantierId:chId,lot:'',...propositionHono(chId),date:jour,numero:'',tva:''});
+  };
+  const changerChantier=chId=>{
+    if(ajout.nature==='retro'){const l=lotsDe(chId).find(y=>+y.x.retroPct>0)||lotsDe(chId)[0];const lot=l?l.type+':'+l.x.id:'';
+      setAjout({...ajout,chantierId:chId,lot,montant:propositionRetro(lot)})}
+    else setAjout({...ajout,chantierId:chId,...propositionHono(chId)});
+  };
+  const enregistrer=()=>{
+    const f={montant:r2(ajout.montant),date:ajout.date,numero:ajout.numero.trim(),tva:ajout.tva===''?'':+ajout.tva};
+    if(ajout.nature==='retro'){const [type,id]=ajout.lot.split(':');save(ajouterFactureRetro(dataRef.current,type,id,f))}
+    else save(ajouterFactureHono(dataRef.current,ajout.chantierId,{...f,libelle:ajout.libelle||''}));
+    setAjout(null);setFiltre('attente');setDetail(null);
+  };
+  const chAjout=ajout&&CH.find(c=>c.id===ajout.chantierId);
+  const lotAjout=ajout&&ajout.nature==='retro'&&(()=>{const [type,id]=String(ajout.lot).split(':');
+    const x=((type==='marche'?data.marches:data.commandes)||[]).find(y=>y&&y.id===id);return x?retroSituation(x):null})();
+  const exporter=()=>telechargerOctets(facturesEmisesXlsx(selection,jour),'Factures_emises_'+jour+'.xlsx',PTR_MIME.xlsx);
+  return <div>
+    <div className="row" style={{gap:8,alignItems:'center',marginBottom:8,flexWrap:'wrap'}}>
+      <span className="xs mut">Période :</span>
+      <select className="in" aria-label="Année" style={{width:'auto',padding:'5px 8px',fontSize:13}} value={annee} onChange={e=>{setAnnee(e.target.value);setDetail(null)}}>
+        {annees.map(a=><option key={a} value={a}>{a}</option>)}
+        <option value="toutes">Depuis le début</option>
+      </select>
     </div>
+    <div className="g2 fin-g">
+      <Stat l={'Facturé HT — '+(annee==='toutes'?'depuis le début':annee)} v={eur(factHT)} c={NAVY}/>
+      <Stat l={'Encaissé TTC — '+(annee==='toutes'?'depuis le début':annee)} v={eur(encTTC)} c={GREEN}/>
+      <Stat l={'À encaisser TTC'+(retTTC>0?' — dont '+eur(retTTC)+' en retard':'')} v={eur(attTTC)} c={retTTC>0?TERRA:attTTC>0?AMBER:INK}/>
+      <Stat l="Reste à facturer HT" v={eur(T('reste')+(avecRetro?T('rReste'):0))} c={INK}/>
+    </div>
+    <div className="card" style={{marginTop:8,lineHeight:1.6}}>
+      <div className="xs"><b style={{color:NAVY}}>Honoraires de maîtrise d’œuvre</b> — dus {eur(T('du'))} HT · facturés {eur(T('fac'))} · reste <b>{eur(T('reste'))}</b></div>
+      {avecRetro&&<div className="xs"><b style={{color:NAVY}}>Rétrocessions</b> — dues {eur(T('rDu'))} HT · facturées {eur(T('rFac'))} · reste <b>{eur(T('rReste'))}</b>
+        {T('rMaint')>0&&<span style={{color:TERRA}}> · dont {eur(T('rMaint'))} exigibles dès maintenant (l’entreprise a déjà facturé les travaux)</span>}</div>}
+      <div className="xs mut" style={{marginTop:4}}>Honoraires toujours à 20 % de TVA sauf taux saisi ; paiement à {HONO_DELAI_PAIEMENT} jours (contrat){avecRetro?', rétrocessions à '+RETRO_DELAI_PAIEMENT+' jours (convention)':''}.</div>
+    </div>
+
+    <div className="sp" style={{margin:'16px 0 8px',flexWrap:'wrap',gap:8}}>
+      <span className="h2">FACTURES ÉMISES</span>
+      <span className="row" style={{gap:6,flexWrap:'wrap'}}>
+        <button className="btn acc s" onClick={()=>nouvelle('honoraires')}>+ Honoraires</button>
+        {avecRetro&&<button className="btn acc s" onClick={()=>nouvelle('retro')}>+ Rétrocession</button>}
+        <button className="btn gh s" onClick={exporter}>Excel</button>
+      </span>
+    </div>
+    {ajout&&<div className="card" style={{borderLeft:'3px solid '+NAVY}}>
+      <div className="b sm" style={{color:NAVY,marginBottom:8}}>{ajout.nature==='retro'?'Nouvelle facture de rétrocession':'Nouvelle facture d’honoraires'}</div>
+      <Fld label="CHANTIER"><select className="in" value={ajout.chantierId} onChange={e=>changerChantier(e.target.value)}>
+        {!CH.length&&<option value="">Aucun chantier</option>}
+        {[...CH].sort((a,b)=>String(a.nom||'').localeCompare(String(b.nom||''))).map(c=><option key={c.id} value={c.id}>{c.nom||'Sans nom'}</option>)}
+      </select></Fld>
+      {ajout.nature==='retro'&&<Fld label="LOT OU ACHAT">
+        <select className="in" value={ajout.lot} onChange={e=>setAjout({...ajout,lot:e.target.value,montant:propositionRetro(e.target.value)})}>
+          {!lotsDe(ajout.chantierId).length&&<option value="">Aucun lot sur ce chantier</option>}
+          {lotsDe(ajout.chantierId).map(({x,type})=><option key={x.id} value={type+':'+x.id}>
+            {nomDuLot(x,type)}{tiersDuLot(data,x,type)?' — '+tiersDuLot(data,x,type):''}{+x.retroPct>0?' · rétro '+nb2(x.retroPct)+' %':''}</option>)}
+        </select></Fld>}
+      {ajout.nature==='honoraires'&&chAjout&&<div className="xs mut" style={{marginBottom:6,lineHeight:1.5}}>
+        Reste à facturer : <b>{eur(Math.max(0,honoResteHT(chAjout)))} HT</b>{ajout.libelle?' — prochaine échéance : '+ajout.libelle:''}.</div>}
+      {lotAjout&&<div className="xs mut" style={{marginBottom:6,lineHeight:1.5}}>
+        Due {eurc(lotAjout.du)} HT · déjà facturée {eurc(lotAjout.fac)} · exigible maintenant <b>{eurc(lotAjout.maintenant)}</b>
+        {' '}(taux sur les {eur(lotAjout.baseFac)} HT déjà facturés par l’entreprise).</div>}
+      <div className="g2 fin-g">
+        <Fld label="MONTANT HT (€)"><input className="in" type="number" step="0.01" value={ajout.montant} onChange={e=>setAjout({...ajout,montant:e.target.value})}/></Fld>
+        <Fld label="DATE DE LA FACTURE"><input className="in" type="date" value={ajout.date} onChange={e=>setAjout({...ajout,date:e.target.value})}/></Fld>
+      </div>
+      <div className="g2 fin-g">
+        <Fld label="N° DE FACTURE"><input className="in" value={ajout.numero} onChange={e=>setAjout({...ajout,numero:e.target.value})}/></Fld>
+        <Fld label="TVA (%)"><input className="in" type="number" step="0.1"
+          placeholder={ajout.nature==='retro'?String(RETRO_TVA_DEFAUT):(chAjout?String(honoTva(chAjout)):'20')}
+          value={ajout.tva} onChange={e=>setAjout({...ajout,tva:e.target.value})}/></Fld>
+      </div>
+      <div className="row" style={{gap:8,flexWrap:'wrap'}}>
+        <button className="btn s" disabled={!(+ajout.montant)||!dateIso(ajout.date)||!ajout.chantierId||(ajout.nature==='retro'&&!ajout.lot)}
+          onClick={enregistrer}>Enregistrer la facture</button>
+        <button className="btn gh s" onClick={()=>setAjout(null)}>Annuler</button>
+      </div>
+    </div>}
+    <div className="row" style={{gap:6,marginBottom:8,flexWrap:'wrap'}}>
+      {[['attente','À encaisser',attente.length],['retard','En retard',retard.length],['encaissee','Encaissées'],['toutes','Toutes']].map(([id,l,n])=>
+        <button key={id} className={'btn s'+(filtre===id?'':' gh')} onClick={()=>{setFiltre(id);setDetail(null)}}>{l}{n!==undefined?' ('+n+')':''}</button>)}
+    </div>
+    {retard.length>0&&(filtre==='attente'||filtre==='retard')&&<div style={{marginBottom:8}}>
+      {!toutes
+        ?<button className="btn gh s" style={{whiteSpace:'normal',textAlign:'left'}} onClick={()=>setToutes(true)}>Ces factures en retard sont réglées ? Les marquer encaissées…</button>
+        :<div className="card xs" style={{borderLeft:'3px solid '+AMBER,lineHeight:1.6}}>
+          Les <b>{retard.length}</b> factures en retard ({eur(retTTC)} TTC) seront marquées encaissées, chacune à sa date d’échéance :
+          la date réelle n’est pas connue, corrigez-la dans le détail si besoin.
+          <div className="row" style={{gap:8,marginTop:8,flexWrap:'wrap'}}>
+            <button className="btn s" onClick={toutEncaisser}>Marquer les {retard.length} factures encaissées</button>
+            <button className="btn gh s" onClick={()=>setToutes(false)}>Annuler</button>
+          </div>
+        </div>}
+    </div>}
+    {!vues.length&&<Empty>{filtre==='attente'?'Aucune facture à encaisser.':'Aucune facture ici.'}</Empty>}
+    {vues.map(fe=><div key={fe.cle} className="card fin-facture" style={{padding:10,borderLeft:'3px solid '+FIN_STATUTS[fe.st].c}}>
+      <div className="sp" style={{gap:8,alignItems:'flex-start'}}>
+        <span className="b sm" style={{color:NAVY,minWidth:0,overflowWrap:'anywhere'}}>{fe.nature==='honoraires'?'Honoraires':'Rétrocession'} — {fe.chantier||'chantier ?'}</span>
+        <span className="b sm" style={{whiteSpace:'nowrap'}}>{eurc(fe.ttc)} TTC</span>
+      </div>
+      <div className="sp xs mut" style={{gap:8,alignItems:'flex-start'}}>
+        <span style={{minWidth:0,overflowWrap:'anywhere'}}>{fe.date?fd(fe.date):'non datée'}{fe.numero?' · n° '+fe.numero:''}
+          {fe.nature==='retro'?' · '+fe.lot+(fe.tiers?' ('+fe.tiers+')':''):fe.libelle?' · '+fe.libelle:''}</span>
+        <span style={{whiteSpace:'nowrap'}}>{eurc(fe.ht)} HT · {nb2(fe.taux)} %</span>
+      </div>
+      <div className="sp" style={{marginTop:6,gap:8,flexWrap:'wrap',alignItems:'center'}}>
+        <span className="row" style={{gap:8,alignItems:'center',flexWrap:'wrap'}}><PastilleStatut st={fe.st}/>
+          <span className="xs mut">{fe.st==='encaissee'?'le '+fd(fe.payeeLe):fe.echeance?'échéance '+fd(fe.echeance):''}</span></span>
+        <span className="row" style={{gap:8,flexWrap:'wrap'}}>
+          {fe.st!=='encaissee'&&<button className="btn s" onClick={()=>maj(fe,{payeeLe:jour})}>Encaissée aujourd’hui</button>}
+          <button className="btn gh s" aria-expanded={detail===fe.cle} onClick={()=>setDetail(detail===fe.cle?null:fe.cle)}>{detail===fe.cle?'Fermer':'Détail'}</button>
+        </span>
+      </div>
+      {detail===fe.cle&&<div style={{marginTop:8,paddingTop:8,borderTop:'1px solid '+RULE}}>
+        <div className="g2 fin-g">
+          <Fld label="DATE DE LA FACTURE"><ChampDate value={fe.f.date||''} onChange={v=>maj(fe,{date:v})}/></Fld>
+          <Fld label="N° DE FACTURE"><input className="in" value={fe.f.numero||''} onChange={e=>maj(fe,{numero:e.target.value})}/></Fld>
+        </div>
+        <div className="g2 fin-g">
+          <Fld label="MONTANT HT (€)"><input className="in" type="number" step="0.01" value={fe.f.montant===undefined||fe.f.montant===null?'':fe.f.montant}
+            onChange={e=>maj(fe,{montant:e.target.value})}/></Fld>
+          <Fld label="TVA (%)"><input className="in" type="number" step="0.1" placeholder={String(fe.nature==='retro'?RETRO_TVA_DEFAUT:fe.taux)}
+            value={saisi(fe.f.tva)?fe.f.tva:''} onChange={e=>maj(fe,{tva:e.target.value})}/></Fld>
+        </div>
+        <div className="g2 fin-g">
+          <Fld label={'ÉCHÉANCE'+(dateIso(fe.f.echeanceLe)?'':' (à '+fe.delai+' jours)')}>
+            <ChampDate value={dateIso(fe.f.echeanceLe)?fe.f.echeanceLe:(fe.echeance||'')} onChange={v=>maj(fe,{echeanceLe:v})}/></Fld>
+          <Fld label="ENCAISSÉE LE"><ChampDate value={fe.payeeLe||''} onChange={v=>maj(fe,{payeeLe:v})}/></Fld>
+        </div>
+        <div className="sp" style={{gap:8,flexWrap:'wrap',alignItems:'center'}}>
+          <span className="xs">{fe.lien
+            ?<a href={fe.lien} target="_blank" rel="noreferrer" style={{color:TERRA}}>Voir la facture</a>
+            :<ZoneDepot lien titre={busy===fe.cle?'Envoi…':'Joindre la facture'} accept={DOC_ACCEPT+',image/*'} occupe={busy===fe.cle}
+              onFiles={fs=>joindre(fe,fs[0])}/>}</span>
+          <span className="row" style={{gap:8,flexWrap:'wrap'}}>
+            {fe.nature==='honoraires'&&open&&<button className="btn gh s" onClick={()=>open(fe.chantierId)}>Ouvrir le chantier</button>}
+            <button className="btn dg s" onClick={()=>retirer(fe)}>Supprimer</button>
+          </span>
+        </div>
+        {fe.avant&&!fe.date&&<div className="xs mut" style={{marginTop:6,lineHeight:1.5}}>Montant « facturé » saisi avant le suivi facture par facture :
+          datez-le (et notez son encaissement) pour qu’il compte dans la trésorerie.</div>}
+      </div>}
+    </div>)}
+
+    {!!lignesCh.length&&<React.Fragment>
+      <div className="sp" style={{margin:'18px 0 8px'}}><span className="h2">PAR CHANTIER</span></div>
+      <div style={{overflowX:'auto'}}>
+        <table style={{width:'100%',borderCollapse:'collapse',fontSize:12,minWidth:avecRetro?560:360}}>
+          <thead><tr style={{textAlign:'right',borderBottom:'2px solid '+RULE}}>
+            <th style={{textAlign:'left',padding:'6px 4px'}}>Chantier</th>
+            <th style={{padding:'6px 4px'}}>Honoraires HT</th><th style={{padding:'6px 4px'}}>Facturés</th><th style={{padding:'6px 4px'}}>Reste</th>
+            {avecRetro&&<React.Fragment><th style={{padding:'6px 4px'}}>Rétro HT</th><th style={{padding:'6px 4px'}}>Facturées</th><th style={{padding:'6px 4px'}}>Reste</th></React.Fragment>}
+          </tr></thead>
+          <tbody>{lignesCh.map(l=><tr key={l.ch.id} style={{borderBottom:'1px solid '+RULE,cursor:open?'pointer':'default',textAlign:'right'}}
+            onClick={()=>open&&open(l.ch.id)}>
+            <td style={{textAlign:'left',padding:'6px 4px',color:NAVY}} className="b">{l.ch.nom}</td>
+            <td style={{padding:'6px 4px'}}>{eur(l.du)}</td><td style={{padding:'6px 4px'}}>{eur(l.fac)}</td>
+            <td style={{padding:'6px 4px',color:l.reste>0?TERRA:GREEN}}>{l.reste>0?eur(l.reste):'soldé'}</td>
+            {avecRetro&&<React.Fragment><td style={{padding:'6px 4px'}}>{l.rDu?eur(l.rDu):'—'}</td><td style={{padding:'6px 4px'}}>{l.rFac?eur(l.rFac):'—'}</td>
+              <td style={{padding:'6px 4px',color:l.rReste>0?TERRA:MUTED}}>{l.rReste>0?eur(l.rReste):'—'}</td></React.Fragment>}
+          </tr>)}</tbody>
+        </table>
+      </div>
+      <div className="xs mut" style={{marginTop:6,lineHeight:1.5}}>Le budget, l’engagé et la facturation des entreprises de chaque chantier se lisent sur sa fiche (onglets BUDGET et FACTURATION).</div>
+    </React.Fragment>}
+    {!!CH.length&&<button className="btn gh s" style={{marginTop:6}} onClick={()=>exporterSuiviChantiersCsv(data,avecRetro)}>Export CSV — suivi des chantiers (budget, engagé, facturé)</button>}
+    <DriveStatus/>
+  </div>;
+}
+
+/* ---------- le prévisionnel : quand facturer, quand encaisser, le solde ---------- */
+function Previsionnel({data,save}){
+  const jour=today();
+  const [nb,setNb]=useState(12);
+  const [ouvert,setOuvert]=useState(jour.slice(0,7));
+  const P=previsionnel(data,jour,nb);
+  const dernier=P.mois[P.mois.length-1];
+  const CH=data.chantiers||[];
+  const choix=it=>{const ch=CH.find(c=>c.id===it.chantierId);return ch&&it.choixCle?(ch.facturationDates||{})[it.choixCle]:''};
+  const choisir=(it,date)=>save(choisirDateFacturation(data,it.chantierId,it.choixCle,date));
+  const GENRES={facturation:'à facturer',encaissement:'encaissement',decaissement:'paiement'};
+  const cleLigne=(x,i)=>x.genre+':'+(x.prev?x.prev.cle:x.fe?x.fe.cle:x.op?x.op.id:x.frais?x.frais.id+':'+x.date:x.ech?x.ech.id:i);
+  const ligne=(x,i)=><div key={cleLigne(x,i)} className="sp xs" style={{padding:'6px 0',borderBottom:'1px solid '+RULE,gap:8,alignItems:'flex-start'}}>
+    <div style={{flex:1,minWidth:0,lineHeight:1.5}}>
+      <div><b>{fd(x.dateEffet)}</b> · {GENRES[x.genre]}
+        {x.retard&&<span style={{color:TERRA}}> · en retard{x.date&&x.date!==x.dateEffet?' (prévu le '+fd(x.date)+')':''}</span>}</div>
+      <div className="mut" style={{overflowWrap:'anywhere'}}>{x.libelle}{x.genre==='facturation'&&x.prev.source?' — '+x.prev.source:''}</div>
+      {x.genre==='facturation'&&x.prev.choixCle&&<div style={{marginTop:2}}>
+        <label className="mut">Facturer le <ChampDate style={champDate} value={x.prev.date} onChange={v=>choisir(x.prev,v)}/></label>
+        {choix(x.prev)&&<button className="btn gh s" style={{marginLeft:6,padding:'2px 8px'}} onClick={()=>choisir(x.prev,'')}>Date du planning</button>}
+      </div>}
+    </div>
+    <div className="b" style={{whiteSpace:'nowrap',color:x.genre==='decaissement'?TERRA:x.genre==='encaissement'?GREEN:NAVY}}>
+      {x.genre==='decaissement'?'− ':x.genre==='encaissement'?'+ ':''}{eur(x.montant)}{x.genre==='facturation'?' HT':''}</div>
+  </div>;
+  return <div>
+    <div className="g2 fin-g">
+      <Stat l="Solde du compte aujourd’hui" v={P.soldeActuel===null?'à saisir':eur(P.soldeActuel)} c={P.soldeActuel<0?TERRA:NAVY}/>
+      <Stat l={'Solde prévu fin '+moisLibelle(dernier.cle)} v={dernier.solde===null?'—':eur(dernier.solde)} c={dernier.solde<0?TERRA:GREEN}/>
+      <Stat l="À facturer sur la période (HT)" v={eur(sommeC(P.mois,m=>m.facturation))}/>
+      <Stat l="Entrées − sorties prévues (TTC)" v={eur(sommeC(P.mois,m=>m.net))} c={sommeC(P.mois,m=>m.net)<0?TERRA:INK}/>
+    </div>
+    {P.soldeActuel===null&&<div className="xs" style={{marginTop:8,padding:8,borderLeft:'3px solid '+AMBER,background:'#FBF3E2',lineHeight:1.5}}>
+      Saisissez le solde du compte à une date (onglet Trésorerie) pour voir le solde prévu ; les flux ci-dessous restent justes.</div>}
+    <div className="row" style={{gap:6,margin:'12px 0 8px',flexWrap:'wrap',alignItems:'center'}}>
+      <span className="xs mut">Horizon :</span>
+      {[6,12,18].map(n=><button key={n} className={'btn s'+(nb===n?'':' gh')} onClick={()=>setNb(n)}>{n} mois</button>)}
+    </div>
+    <div style={{overflowX:'auto'}}>
+      <table style={{width:'100%',borderCollapse:'collapse',fontSize:12,minWidth:340}}>
+        <thead><tr style={{textAlign:'right',borderBottom:'2px solid '+RULE}}>
+          <th style={{textAlign:'left',padding:'6px 4px'}}>Mois</th><th style={{padding:'6px 4px'}}>À facturer HT</th>
+          <th style={{padding:'6px 4px'}}>Entrées</th><th style={{padding:'6px 4px'}}>Sorties</th><th style={{padding:'6px 4px'}}>Solde fin</th>
+        </tr></thead>
+        <tbody>{P.mois.map(m=>[
+          <tr key={m.cle} className="fin-mois" style={{borderBottom:'1px solid '+RULE,textAlign:'right',cursor:'pointer',background:ouvert===m.cle?'#F3F1EC':'transparent'}}
+            onClick={()=>setOuvert(ouvert===m.cle?null:m.cle)} aria-expanded={ouvert===m.cle}>
+            <td style={{textAlign:'left',padding:'7px 4px',whiteSpace:'nowrap'}} className="b">{ouvert===m.cle?'▾ ':'▸ '}{moisLibelle(m.cle)}
+              {m.items.some(x=>x.retard)&&<span style={{color:TERRA}}> •</span>}</td>
+            <td style={{padding:'7px 4px',color:NAVY}}>{m.facturation?eur(m.facturation):'—'}</td>
+            <td style={{padding:'7px 4px',color:GREEN}}>{m.entrees?eur(m.entrees):'—'}</td>
+            <td style={{padding:'7px 4px',color:TERRA}}>{m.sorties?eur(m.sorties):'—'}</td>
+            <td style={{padding:'7px 4px',color:m.solde<0?TERRA:INK}} className="b">{m.solde===null?'—':eur(m.solde)}</td>
+          </tr>,
+          ouvert===m.cle&&<tr key={m.cle+'-d'}><td colSpan="5" style={{padding:'4px 6px 10px'}}>
+            {!m.items.length?<div className="xs mut">Rien de prévu ce mois-ci.</div>:m.items.map(ligne)}
+          </td></tr>
+        ])}</tbody>
+      </table>
+    </div>
+    {P.auDela>0&&<div className="xs mut" style={{marginTop:6}}>{P.auDela} mouvement{P.auDela>1?'s':''} prévu{P.auDela>1?'s':''} au-delà de l’horizon, non compté{P.auDela>1?'s':''}.</div>}
+    {!!P.nonDates.length&&<div className="card" style={{marginTop:12,borderLeft:'3px solid '+AMBER}}>
+      <div className="b sm" style={{color:NAVY}}>À dater ({P.nonDates.length})</div>
+      <div className="xs mut" style={{margin:'2px 0 6px',lineHeight:1.5}}>Ni le planning ni les pièces ne donnent de date à ces échéances : elles ne comptent pas dans le prévisionnel tant qu’elles ne sont pas datées.</div>
+      {P.nonDates.map(it=><div key={it.cle} className="sp xs" style={{padding:'6px 0',borderBottom:'1px solid '+RULE,gap:8,alignItems:'flex-start'}}>
+        <div style={{flex:1,minWidth:0,lineHeight:1.5}}>
+          <div className="b" style={{overflowWrap:'anywhere'}}>{it.chantier} — {it.libelle}</div>
+          {it.choixCle&&<label className="mut">Facturer le <ChampDate style={champDate} value="" onChange={v=>choisir(it,v)}/></label>}
+        </div>
+        <div className="b" style={{whiteSpace:'nowrap'}}>{eur(it.ht)} HT</div>
+      </div>)}
+    </div>}
+    <div className="xs mut" style={{marginTop:10,lineHeight:1.6}}>
+      Honoraires : l’échéancier du contrat ({HONO_ECHEANCIER.length} phases en construction neuve, {HONO_ECHEANCIER_RENO.length} en rénovation), le déjà facturé couvrant les premières ;
+      date tirée du planning du chantier, sinon des pièces cochées. Rétrocessions : l’exigible (taux × travaux déjà facturés par l’entreprise) tout de suite, le reste à la fin du lot.
+      Encaissement à {HONO_DELAI_PAIEMENT} jours (honoraires) ou {RETRO_DELAI_PAIEMENT} jours (rétrocessions). Sorties : journal en attente, frais fixes, échéances fiscales.
+      Une date changée ici est gardée sur le chantier.
+    </div>
+  </div>;
+}
+
+/* ---------- la trésorerie : solde, mois par mois, synthèse, TVA ---------- */
+function Tresorerie({data,save}){
+  const d=dafDe(data), jour=today();
+  const [annee,setAnnee]=useState(+jour.slice(0,4));
+  const [periode,setPeriode]=useState('annee');
+  const up=patch=>save(majDaf(data,patch));
+  const solde=soldeAu(data,jour,true);
+  const cd=creancesDettes(data,jour);
+  const M=tresorerieMois(data,annee);
+  const exo=dateIso(d.exerciceDebut)&&dateIso(d.exerciceFin)&&d.exerciceDebut<d.exerciceFin;
+  const deb=periode==='exercice'&&exo?d.exerciceDebut:annee+'-01-01', fin=periode==='exercice'&&exo?d.exerciceFin:annee+'-12-31';
+  const S=syntheseDaf(data,deb,fin);
+  const FP=fluxReels(data,true).filter(f=>f.date>=deb&&f.date<=fin);
+  const tvaC=sommeC(FP.filter(f=>f.tva>0),f=>f.tva), tvaD=sommeC(FP.filter(f=>f.tva<0),f=>-f.tva);
+  const tvaR=sommeC(FP.filter(f=>f.source==='journal'&&rechercheNorme(f.categorie).startsWith('tva reversee')),f=>-f.montant);
+  const tvaPos=r2(tvaC-tvaD-tvaR);
+  const num=v=>v===undefined||v===null?'':v;
+  const ligneS=(l,v,fort,c)=><div className="sp xs" style={{padding:'4px 0',borderBottom:'1px solid '+RULE}}>
+    <span className={fort?'b':''}>{l}</span><span className={fort?'b':''} style={{color:c||INK,whiteSpace:'nowrap'}}>{eur(v)}</span></div>;
+  return <div>
+    <div className="card" style={{borderLeft:'3px solid '+NAVY}}>
+      <div className="b sm" style={{color:NAVY,marginBottom:6}}>Réglages de la trésorerie</div>
+      <div className="g2 fin-g">
+        <Fld label="SOLDE DU COMPTE (€)"><input className="in" type="number" step="0.01" value={num(d.soldeOuverture)}
+          onChange={e=>up({soldeOuverture:e.target.value===''?'':+e.target.value})}/></Fld>
+        <Fld label="AU (DÉBUT DE JOURNÉE)"><ChampDate value={d.soldeLe||''} onChange={v=>up({soldeLe:v})}/></Fld>
+      </div>
+      <div className="xs mut" style={{margin:'-4px 0 8px',lineHeight:1.5}}>Le solde relevé sur le compte à cette date ; tout ce qui est encaissé ou payé à partir de ce jour s’y ajoute.</div>
+      <div className="g2 fin-g">
+        <Fld label="PROVISION SOCIALE ET FISCALE (%)"><input className="in" type="number" step="0.5" placeholder={String(DAF_PROVISION_DEFAUT)}
+          value={num(d.provisionPct)} onChange={e=>up({provisionPct:e.target.value===''?'':+e.target.value})}/></Fld>
+        <Fld label="OBJECTIF DE CA ANNUEL HT (€)"><input className="in" type="number" value={num(d.objectifCA)}
+          onChange={e=>up({objectifCA:e.target.value===''?'':+e.target.value})}/></Fld>
+      </div>
+      <div className="g2 fin-g">
+        <Fld label="EXERCICE DU"><ChampDate value={d.exerciceDebut||''} onChange={v=>up({exerciceDebut:v})}/></Fld>
+        <Fld label="AU"><ChampDate value={d.exerciceFin||''} onChange={v=>up({exerciceFin:v})}/></Fld>
+      </div>
+    </div>
+    <div className="g2 fin-g" style={{marginTop:8}}>
+      <Stat l="Trésorerie disponible aujourd’hui" v={solde===null?'solde à saisir':eur(solde)} c={solde<0?TERRA:NAVY}/>
+      <Stat l={'Créances en attente'+(cd.retard>0?' — dont '+eur(cd.retard)+' en retard':'')} v={eur(cd.creances)} c={cd.retard>0?TERRA:INK}/>
+      <Stat l="Dettes fournisseurs en attente" v={eur(cd.dettes)}/>
+      <Stat l="BFR estimé (créances − dettes)" v={eur(cd.bfr)}/>
+    </div>
+
+    <div className="sp" style={{margin:'16px 0 8px',gap:8,flexWrap:'wrap'}}>
+      <span className="h2">MOIS PAR MOIS</span>
+      <span className="row" style={{gap:6,alignItems:'center'}}>
+        <button className="btn gh s" aria-label="Année précédente" onClick={()=>setAnnee(annee-1)}>‹</button>
+        <span className="b sm">{annee}</span>
+        <button className="btn gh s" aria-label="Année suivante" onClick={()=>setAnnee(annee+1)}>›</button>
+      </span>
+    </div>
+    <div style={{overflowX:'auto'}}>
+      <table style={{width:'100%',borderCollapse:'collapse',fontSize:12,minWidth:420}}>
+        <thead><tr style={{textAlign:'right',borderBottom:'2px solid '+RULE}}>
+          <th style={{textAlign:'left',padding:'6px 4px'}}>Mois</th><th style={{padding:'6px 4px'}}>Encaissé</th><th style={{padding:'6px 4px'}}>Payé</th>
+          <th style={{padding:'6px 4px'}}>Flux net</th><th style={{padding:'6px 4px'}}>Solde fin</th><th style={{padding:'6px 4px'}}>CA HT facturé</th>
+        </tr></thead>
+        <tbody>
+          {M.map(m=><tr key={m.cle} style={{borderBottom:'1px solid '+RULE,textAlign:'right',opacity:m.cle>jour.slice(0,7)?.55:1}}>
+            <td style={{textAlign:'left',padding:'6px 4px'}}>{MOIS_NOMS[+m.cle.slice(5)-1]}</td>
+            <td style={{padding:'6px 4px'}}>{m.entrees?eur(m.entrees):'—'}</td><td style={{padding:'6px 4px'}}>{m.sorties?eur(m.sorties):'—'}</td>
+            <td style={{padding:'6px 4px',color:m.net<0?TERRA:INK}}>{m.net?eur(m.net):'—'}</td>
+            <td style={{padding:'6px 4px'}} className="b">{m.solde===null||m.cle>jour.slice(0,7)?'—':eur(m.solde)}</td>
+            <td style={{padding:'6px 4px'}}>{m.ca?eur(m.ca):'—'}</td>
+          </tr>)}
+          <tr style={{borderTop:'2px solid '+RULE,textAlign:'right'}} className="b">
+            <td style={{textAlign:'left',padding:'6px 4px'}}>Total</td>
+            <td style={{padding:'6px 4px'}}>{eur(sommeC(M,m=>m.entrees))}</td><td style={{padding:'6px 4px'}}>{eur(sommeC(M,m=>m.sorties))}</td>
+            <td style={{padding:'6px 4px'}}>{eur(sommeC(M,m=>m.net))}</td><td/><td style={{padding:'6px 4px'}}>{eur(sommeC(M,m=>m.ca))}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div className="card" style={{marginTop:12}}>
+      <div className="sp" style={{gap:8,flexWrap:'wrap',marginBottom:6}}>
+        <span className="b sm" style={{color:NAVY}}>Résultat estimé</span>
+        <select className="in" aria-label="Période du résultat" style={{width:'auto',padding:'4px 8px',fontSize:12}} value={periode} onChange={e=>setPeriode(e.target.value)}>
+          <option value="annee">Année {annee}</option>
+          {exo&&<option value="exercice">Exercice du {fd(d.exerciceDebut)} au {fd(d.exerciceFin)}</option>}
+        </select>
+      </div>
+      {ligneS('Chiffre d’affaires HT facturé',S.ca,true,NAVY)}
+      {ligneS('− Achats directs (études, sous-traitance)',S.achats)}
+      {ligneS('− Frais fixes de fonctionnement',S.fixes)}
+      {ligneS('− Charges variables',S.variables)}
+      {ligneS('− Indemnités et notes de frais',S.indemnites)}
+      {ligneS('Résultat avant provisions',S.resultat,true,S.resultat<0?TERRA:INK)}
+      {ligneS('− Provision sociale et fiscale ('+nb2(dafProvision(d))+' %)',S.provision)}
+      {ligneS('Résultat net estimé',S.net,true,S.net<0?TERRA:GREEN)}
+      {S.objectif>0&&<div className="xs" style={{marginTop:8}}>
+        <div className="sp"><span className="mut">Objectif de CA {eur(S.objectif)}</span><span className="b">{Math.round(S.ca/S.objectif*100)} %</span></div>
+        <div className="bar"><div style={{height:4,width:Math.min(100,Math.max(0,S.ca/S.objectif*100))+'%',background:GREEN}}/></div>
+      </div>}
+      <div className="xs mut" style={{marginTop:8,lineHeight:1.5}}>Hors investissements et mouvements internes (apports, remboursements, TVA reversée). Estimation de pilotage, à vérifier avec votre expert-comptable.</div>
+    </div>
+
     <div className="card" style={{marginTop:8}}>
-      <div className="xs mut">Honoraires de maîtrise d’œuvre — TTC</div>
-      <div className="b" style={{fontSize:20,marginTop:2,color:NAVY}}>{eur(thTTC)}</div>
-      <div className="xs mut" style={{marginTop:2}}>{eur(th)} HT</div>
-      <div className="g2 xs" style={{marginTop:10,paddingTop:10,borderTop:'1px solid '+RULE}}>
-        <div><div className="mut">Honoraires facturés</div><div className="b">{eur(thFac)} HT</div></div>
-        <div><div className="mut">Reste à facturer</div><div className="b" style={{color:th-thFac>0?TERRA:GREEN}}>{th-thFac>0?eur(th-thFac)+' HT':'soldé'}</div></div>
-      </div>
-      {vr&&tr>0&&<div className="g2 xs" style={{marginTop:10,paddingTop:10,borderTop:'1px solid '+RULE}}>
-        <div><div className="mut">Rétrocessions dues</div><div className="b">{eur(tr)} HT</div></div>
-        <div><div className="mut">Rétrocessions facturées</div><div className="b" style={{color:tr-trFac>0?TERRA:GREEN}}>{eur(trFac)} HT</div></div>
-      </div>}
-      {vr&&tr>0&&<div className="xs" style={{marginTop:10,paddingTop:10,borderTop:'2px solid '+TERRA}}>
-        <div className="mut">Recette totale — honoraires + rétrocessions</div>
-        <div className="b" style={{fontSize:18,color:NAVY,marginTop:2}}>{eur(th+tr)} HT</div>
-        <div className="mut" style={{marginTop:2}}>encaissé {eur(thFac+trFac)} · reste {eur(th+tr-thFac-trFac)}</div>
-      </div>}
-      <div className="xs mut" style={{marginTop:10,lineHeight:1.5}}>Montants TTC calculés avec le taux de TVA saisi sur chaque chantier (20 % par défaut). À vérifier avec votre comptable avant tout usage fiscal.</div>
+      <div className="b sm" style={{color:NAVY,marginBottom:6}}>TVA — {periode==='exercice'&&exo?'exercice':'année '+annee}</div>
+      {ligneS('TVA collectée (sur les encaissements)',tvaC)}
+      {ligneS('− TVA déductible (sur les paiements)',tvaD)}
+      {ligneS('− TVA déjà reversée (acomptes, déclarations)',tvaR)}
+      {ligneS(tvaPos>=0?'TVA restant due, à provisionner':'Crédit de TVA',Math.abs(tvaPos),true,tvaPos>0?TERRA:GREEN)}
+      <div className="xs mut" style={{marginTop:8,lineHeight:1.5}}>Prestations de services : TVA exigible à l’encaissement. La TVA reversée se note au journal (catégorie « TVA reversée à l’État »).</div>
     </div>
-    {!L.length&&<Empty>Aucun chantier à suivre.</Empty>}
-    {L.map(l=><button key={l.id} className="card" style={{borderLeft:'3px solid '+(l.budgetClientTTC&&l.ecart<0?TERRA:NAVY)}} onClick={()=>open(l.id)}>
-      <div className="sp"><span className="b sm" style={{color:NAVY}}>{l.nom}</span>
-        {l.budgetClientTTC
-          ?<span className="xs" style={{color:l.ecart<0?TERRA:GREEN,whiteSpace:'nowrap'}}>{l.ecart<0?'dépassement '+eur(-l.ecart):'marge '+eur(l.ecart)}</span>
-          :<span className="xs mut" style={{whiteSpace:'nowrap'}}>budget non renseigné</span>}</div>
-      <div className="sp xs" style={{marginTop:6}}><span className="mut">Avancement facturé</span><span className="b">{l.av} %</span></div>
-      <div className="bar"><div style={{height:4,width:Math.min(100,l.av)+'%',background:GREEN}}/></div>
-      <div className="g3 xs" style={{marginTop:8}}>
-        <div><div className="mut">Budget client TTC</div><div>{l.budgetClientTTC?eur(l.budgetClientTTC):'—'}</div></div>
-        <div><div className="mut">Engagé TTC</div><div>{eur(l.totalTTC)}</div></div>
-        <div><div className="mut">Facturé TTC</div><div>{eur(l.factureTTC)}</div></div>
+
+    <ImportDaf data={data} save={save}/>
+  </div>;
+}
+
+/* ---------- le journal des opérations ---------- */
+const GROUPES_CATEGORIES=[['Recettes',c=>c.type==='recette'],['Frais fixes',c=>c.nature==='Frais fixe'],['Charges variables',c=>c.nature==='Charge variable'],
+  ['Achats directs',c=>c.nature==='Achat direct'],['Indemnités et frais',c=>c.nature==='Indemnité (frais)'],
+  ['Mouvements internes',c=>c.type==='interne'],['Investissements',c=>c.nature==='Investissement']];
+function JournalDaf({data,save}){
+  const d=dafDe(data), jour=today();
+  const [mois,setMois]=useState('');
+  const [type,setType]=useState('');
+  const [q,setQ]=useState('');
+  const [edit,setEdit]=useState(null);
+  const ops=[...d.operations].sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
+  const moisListe=[...new Set(ops.map(o=>String(o.date||'').slice(0,7)).filter(Boolean))];
+  const qn=rechercheNorme(q).trim();
+  const vues=ops.filter(o=>(!mois||String(o.date||'').startsWith(mois))&&(!type||o.type===type)
+    &&(!qn||rechercheNorme([o.categorie,o.tiers,o.projet,o.description].join(' ')).includes(qn)));
+  const entrees=sommeC(vues.filter(o=>opSens(o)>0),opTTC), sorties=sommeC(vues.filter(o=>opSens(o)<0),opTTC);
+  const nouvelle=()=>setEdit({id:uid(),nouvelle:true,date:jour,type:'depense',categorie:'',tiers:'',projet:'',description:'',
+    ht:'',tva:20,tvaMontant:'',echeanceLe:'',payeLe:jour,nature:''});
+  /* la catégorie donne le type et, si rien n'a été choisi, la nature ; la
+     TVA ne passe à 0 que pour les IK et les mouvements internes, et jamais
+     par-dessus un taux choisi à la main */
+  const choisirCategorie=nom=>{const c=dafCategorie(nom), avant=dafCategorie(edit.categorie);
+    if(!c){setEdit({...edit,categorie:nom});return}
+    const natureLibre=!edit.nature||(avant&&edit.nature===(avant.nature||''));
+    const sansTva=c.type==='interne'||/kilometrique/.test(rechercheNorme(c.nom));
+    setEdit({...edit,categorie:nom,type:c.type,...(natureLibre?{nature:c.nature||''}:{}),
+      ...(c.type==='interne'?{sens:c.sens||'sortie'}:{}),...(sansTva&&!edit.tvaTouchee?{tva:0,ttc:''}:{})})};
+  /* un montant retouché refait le TTC : celui repris du tableau DAF tombe */
+  const changer=patch=>setEdit({...edit,...patch,ttc:''});
+  const enregistrer=()=>{
+    const {nouvelle:n,tvaTouchee,...o}=edit;
+    const propre={...o,ht:r2(o.ht),tva:saisi(o.tva)?+o.tva:0,tvaMontant:saisi(o.tvaMontant)?r2(o.tvaMontant):''};
+    if(!saisi(propre.tvaMontant))delete propre.tvaMontant;
+    if(!saisi(propre.ttc))delete propre.ttc;
+    /* l'opération entière est remplacée (le formulaire en porte une copie
+       complète) : un champ vidé ne revient pas de l'ancienne version */
+    save(majDaf(data,{operations:n?[...d.operations,propre]:d.operations.map(x=>x.id===o.id?propre:x)}));
+    setEdit(null);
+  };
+  const supprimer=()=>{if(!confirm('Supprimer cette opération du journal ?'))return;
+    save(majDaf(data,{operations:d.operations.filter(x=>x.id!==edit.id)}));setEdit(null)};
+  const cats=DAF_CATEGORIES;
+  const formulaire=edit&&<div className="card" style={{borderLeft:'3px solid '+NAVY}}>
+    <div className="b sm" style={{color:NAVY,marginBottom:8}}>{edit.nouvelle?'Nouvelle opération':'Modifier l’opération'}</div>
+    <div className="g2 fin-g">
+      <Fld label="DATE"><input className="in" type="date" value={edit.date||''} onChange={e=>setEdit({...edit,date:e.target.value})}/></Fld>
+      <Fld label="TYPE"><select className="in" value={edit.type} onChange={e=>setEdit({...edit,type:e.target.value})}>
+        {DAF_TYPES.map(t=><option key={t.id} value={t.id}>{t.l}</option>)}</select></Fld>
+    </div>
+    <Fld label="CATÉGORIE"><select className="in" value={edit.categorie||''} onChange={e=>choisirCategorie(e.target.value)}>
+      <option value="">—</option>
+      {edit.categorie&&!dafCategorie(edit.categorie)&&<option value={edit.categorie}>{edit.categorie}</option>}
+      {GROUPES_CATEGORIES.map(([g,f])=><optgroup key={g} label={g}>{cats.filter(f).map(c=><option key={c.nom} value={c.nom}>{c.nom} ({c.compte})</option>)}</optgroup>)}
+    </select></Fld>
+    {categorieFactureCP(edit.categorie)&&<div className="xs" style={{color:AMBER,margin:'-4px 0 8px',lineHeight:1.5}}>
+      Les factures d’honoraires et de rétrocession des chantiers se suivent dans « Factures émises » : ne les ajoutez ici que si elles n’y sont pas, sinon elles compteraient deux fois.</div>}
+    {edit.type==='interne'&&<Fld label="SENS"><select className="in" value={edit.sens||((dafCategorie(edit.categorie)||{}).sens)||'sortie'} onChange={e=>setEdit({...edit,sens:e.target.value})}>
+      <option value="entree">Entrée d’argent (apport…)</option><option value="sortie">Sortie d’argent (remboursement, TVA, IS…)</option></select></Fld>}
+    <div className="g2 fin-g">
+      <Fld label="CLIENT / FOURNISSEUR"><input className="in" value={edit.tiers||''} onChange={e=>setEdit({...edit,tiers:e.target.value})}/></Fld>
+      <Fld label="PROJET / MISSION"><input className="in" value={edit.projet||''} onChange={e=>setEdit({...edit,projet:e.target.value})}/></Fld>
+    </div>
+    <Fld label="DESCRIPTION"><input className="in" value={edit.description||''} onChange={e=>setEdit({...edit,description:e.target.value})}/></Fld>
+    <div className="g2 fin-g">
+      <Fld label="MONTANT HT (€)"><input className="in" type="number" step="0.01" value={edit.ht} onChange={e=>changer({ht:e.target.value})}/></Fld>
+      <Fld label="TVA (%)"><select className="in" value={String(saisi(edit.tva)?+edit.tva:0)} onChange={e=>changer({tva:+e.target.value,tvaTouchee:true})}>
+        {[20,10,5.5,2.1,0].map(t=><option key={t} value={String(t)}>{nb2(t)} %</option>)}</select></Fld>
+    </div>
+    <div className="g2 fin-g">
+      <Fld label="TVA RÉELLE (€) — TICKET À PLUSIEURS TAUX"><input className="in" type="number" step="0.01" placeholder="facultatif"
+        value={saisi(edit.tvaMontant)?edit.tvaMontant:''} onChange={e=>changer({tvaMontant:e.target.value})}/></Fld>
+      <Fld label={saisi(edit.ttc)?'MONTANT TTC — REPRIS DU TABLEAU DAF':'MONTANT TTC'}><div className="in" style={{background:'#F3F1EC'}}>{eurc(opTTC(edit))}</div></Fld>
+    </div>
+    <div className="g2 fin-g">
+      <Fld label="ÉCHÉANCE"><input className="in" type="date" value={edit.echeanceLe||''} onChange={e=>setEdit({...edit,echeanceLe:e.target.value})}/></Fld>
+      <Fld label={edit.type==='recette'?'ENCAISSÉ LE':'PAYÉ LE'}><input className="in" type="date" value={edit.payeLe||''} onChange={e=>setEdit({...edit,payeLe:e.target.value})}/></Fld>
+    </div>
+    <Fld label="NATURE"><select className="in" value={edit.nature||''} onChange={e=>setEdit({...edit,nature:e.target.value})}>
+      <option value="">{edit.type==='recette'?'— (recette)':'—'}</option>{DAF_NATURES.map(n=><option key={n} value={n}>{n}</option>)}</select></Fld>
+    <div className="row" style={{gap:8,flexWrap:'wrap'}}>
+      <button className="btn s" disabled={!dateIso(edit.date)||!datePlausible(edit.date)||!datePlausible(edit.echeanceLe||'')||!datePlausible(edit.payeLe||'')
+        ||!(+edit.ht||saisi(edit.tvaMontant))} onClick={enregistrer}>Enregistrer</button>
+      <button className="btn gh s" onClick={()=>setEdit(null)}>Annuler</button>
+      {!edit.nouvelle&&<button className="btn dg s" onClick={supprimer}>Supprimer</button>}
+    </div>
+  </div>;
+  return <div>
+    <div className="sp" style={{marginBottom:8,gap:8,flexWrap:'wrap'}}>
+      <span className="h2">JOURNAL DES OPÉRATIONS ({ops.length})</span>
+      <span className="row" style={{gap:6,flexWrap:'wrap'}}>
+        <button className="btn acc s" onClick={nouvelle}>+ Opération</button>
+        <button className="btn gh s" onClick={()=>telechargerOctets(journalDafXlsx(vues),'Journal_'+jour+'.xlsx',PTR_MIME.xlsx)}>Excel</button>
+      </span>
+    </div>
+    <div className="xs mut" style={{marginBottom:8,lineHeight:1.5}}>Toutes les sorties réelles (frais fixes prélevés, notes de frais, IK, TVA reversée…) et les recettes qui ne sont pas des factures de chantier. Les factures d’honoraires et de rétrocession se suivent dans « Factures émises ».</div>
+    {edit&&edit.nouvelle&&formulaire}
+    <div className="row" style={{gap:6,marginBottom:8,flexWrap:'wrap'}}>
+      <select className="in" aria-label="Mois" style={{width:'auto',padding:'5px 8px',fontSize:13}} value={mois} onChange={e=>setMois(e.target.value)}>
+        <option value="">Tous les mois</option>{moisListe.map(m=><option key={m} value={m}>{moisLibelle(m)}</option>)}</select>
+      <select className="in" aria-label="Type" style={{width:'auto',padding:'5px 8px',fontSize:13}} value={type} onChange={e=>setType(e.target.value)}>
+        <option value="">Tous les types</option>{DAF_TYPES.map(t=><option key={t.id} value={t.id}>{t.l}</option>)}</select>
+      <input className="in" placeholder="Rechercher…" style={{width:'auto',flex:'1 1 140px',padding:'5px 8px',fontSize:13}} value={q} onChange={e=>setQ(e.target.value)}/>
+    </div>
+    <div className="xs" style={{marginBottom:6}}>Entrées <b style={{color:GREEN}}>{eur(entrees)}</b> · sorties <b style={{color:TERRA}}>{eur(sorties)}</b> TTC ({vues.length} opération{vues.length>1?'s':''})</div>
+    {!vues.length&&<Empty>{ops.length?'Aucune opération pour ce filtre.':'Journal vide. Ajoutez vos opérations, ou reprenez d’un coup votre tableau DAF (onglet Trésorerie).'}</Empty>}
+    {vues.map(o=>edit&&edit.id===o.id?<React.Fragment key={o.id}>{formulaire}</React.Fragment>
+      :<button key={o.id} className="card" style={{display:'block',width:'100%',textAlign:'left',padding:10,
+        borderLeft:'3px solid '+(opSens(o)>0?GREEN:opInterne(o)?MUTED:TERRA)}} onClick={()=>setEdit({...o})}>
+        <div className="sp" style={{gap:8,alignItems:'flex-start'}}>
+          <span className="sm" style={{minWidth:0,overflowWrap:'anywhere'}}><b>{o.categorie||'Sans catégorie'}</b>{o.tiers?' — '+o.tiers:''}</span>
+          <span className="b sm" style={{whiteSpace:'nowrap',color:opSens(o)>0?GREEN:INK}}>{opSens(o)>0?'+ ':'− '}{eurc(opTTC(o))}</span>
+        </div>
+        <div className="sp xs mut" style={{gap:8,alignItems:'flex-start'}}>
+          <span style={{minWidth:0,overflowWrap:'anywhere'}}>{fd(o.date)}{o.projet?' · '+o.projet:''}{o.description?' · '+o.description:''}</span>
+          <span style={{whiteSpace:'nowrap',color:dateIso(o.payeLe)?MUTED:opEcheance(o)<jour?TERRA:AMBER}}>
+            {dateIso(o.payeLe)?(opSens(o)>0?'encaissé':'payé')+' le '+fd(o.payeLe):opEcheance(o)<jour?'en retard':'en attente'}</span>
+        </div>
+      </button>)}
+  </div>;
+}
+
+/* ---------- les frais fixes (abonnements, charges récurrentes) ---------- */
+function FraisFixes({data,save}){
+  const d=dafDe(data);
+  const dataRef=useRef(data);dataRef.current=data;
+  const up=L=>save(majDaf(dataRef.current,{fraisFixes:L}));
+  const liste=()=>dafDe(dataRef.current).fraisFixes;
+  const upd=(id,patch)=>up(liste().map(f=>f.id===id?{...f,...patch}:f));
+  const add=()=>up([...liste(),{id:uid(),libelle:'',categorie:'',periodicite:'mensuelle',jour:1,montant:'',mois:moisPeriodicite('mensuelle',1)}]);
+  const del=f=>{if(confirm('Retirer « '+(f.libelle||'ce frais fixe')+' » ?'))up(liste().filter(x=>x.id!==f.id))};
+  const total=sommeC(d.fraisFixes,fraisCoutAnnuel);
+  return <div>
+    <div className="sp" style={{marginBottom:8,gap:8,flexWrap:'wrap'}}>
+      <span className="h2">FRAIS FIXES ({d.fraisFixes.length})</span>
+      <button className="btn acc s" onClick={add}>+ Frais fixe</button>
+    </div>
+    <div className="g2 fin-g">
+      <Stat l="Coût annuel TTC" v={eur(total)} c={NAVY}/>
+      <Stat l="En moyenne par mois" v={eur(total/12)}/>
+    </div>
+    <div className="xs mut" style={{margin:'8px 0',lineHeight:1.5}}>Ils alimentent le prévisionnel (à leur jour de prélèvement). Une fois prélevés, notez-les au journal : c’est lui qui fait le solde réel.</div>
+    <datalist id="fin-cat-frais">{DAF_CATEGORIES.filter(c=>c.nature==='Frais fixe').map(c=><option key={c.nom} value={c.nom}/>)}</datalist>
+    {!d.fraisFixes.length&&<Empty>Aucun frais fixe.</Empty>}
+    {d.fraisFixes.map(f=>{const M=fraisMois(f);return <div key={f.id} className="card" style={{padding:10}}>
+      <div className="g2 fin-g">
+        <Fld label="LIBELLÉ"><input className="in" value={f.libelle||''} onChange={e=>upd(f.id,{libelle:e.target.value})}/></Fld>
+        <Fld label="CATÉGORIE"><input className="in" list="fin-cat-frais" value={f.categorie||''} onChange={e=>upd(f.id,{categorie:e.target.value})}/></Fld>
       </div>
-      {vr&&l.retro>0&&<div className="xs mut" style={{marginTop:6}}>Rétrocessions : <b>{eur(l.retro)}</b> HT dont {eur(l.retroFac)} facturé</div>}
-    </button>)}
+      <div className="g3 fin-g">
+        <Fld label="MONTANT TTC (€)"><input className="in" type="number" step="0.01" value={saisi(f.montant)?f.montant:''} onChange={e=>upd(f.id,{montant:e.target.value===''?'':+e.target.value})}/></Fld>
+        <Fld label="JOUR"><input className="in" type="number" min="1" max="31" value={f.jour||''} onChange={e=>upd(f.id,{jour:e.target.value===''?'':+e.target.value})}/></Fld>
+        <Fld label="PÉRIODICITÉ"><select className="in" value={f.periodicite||'mensuelle'}
+          onChange={e=>upd(f.id,{periodicite:e.target.value,mois:moisPeriodicite(e.target.value,M[0]||1)})}>
+          {FRAIS_PERIODICITES.map(p=><option key={p.id} value={p.id}>{p.l}</option>)}</select></Fld>
+      </div>
+      <div className="lbl" style={{marginTop:2}}>MOIS DE PRÉLÈVEMENT</div>
+      <div className="row" style={{gap:4,flexWrap:'wrap',margin:'4px 0 8px'}}>
+        {MOIS_COURTS.map((m,i)=>{const on=M.includes(i+1);return <button key={m} aria-pressed={on} className={'btn s'+(on?'':' gh')}
+          style={{padding:'4px 7px',fontSize:11}} onClick={()=>upd(f.id,{mois:on?M.filter(x=>x!==i+1):[...M,i+1].sort((a,b)=>a-b)})}>{m}</button>})}
+      </div>
+      <div className="sp" style={{gap:8,flexWrap:'wrap',alignItems:'center'}}>
+        <span className="xs mut">{M.length} prélèvement{M.length>1?'s':''} par an · <b>{eurc(fraisCoutAnnuel(f))}</b> par an
+          {dateIso(f.fin)?' · jusqu’au '+fd(f.fin):''}</span>
+        <span className="row" style={{gap:8,alignItems:'center'}}>
+          <label className="xs mut">Jusqu’au <ChampDate style={champDate} value={f.fin||''} onChange={v=>upd(f.id,{fin:v})}/></label>
+          <button className="btn dg s" onClick={()=>del(f)}>Retirer</button>
+        </span>
+      </div>
+    </div>})}
+  </div>;
+}
+
+/* ---------- les échéances fiscales ---------- */
+const categorieEcheance=obl=>{const n=rechercheNorme(obl);
+  if(/\btva\b|ca12|ca3|3514/.test(n))return {type:'interne',categorie:"TVA reversée à l'État",nature:'Mouvement interne',sens:'sortie'};
+  if(/\bis\b|impot sur les societes|2571|2572/.test(n))return {type:'interne',categorie:'Acompte IS',nature:'Mouvement interne',sens:'sortie'};
+  return {type:'depense',categorie:'Divers',nature:'Charge variable'};
+};
+function EcheancesFiscales({data,save}){
+  const d=dafDe(data), jour=today();
+  const dataRef=useRef(data);dataRef.current=data;
+  const liste=()=>dafDe(dataRef.current).echeances;
+  const up=L=>save(majDaf(dataRef.current,{echeances:L}));
+  const upd=(id,patch)=>up(liste().map(e=>e.id===id?{...e,...patch}:e));
+  const add=()=>up([...liste(),{id:uid(),date:'',obligation:'',formulaire:'',periode:'',montant:'',statut:'a_faire',regleLe:'',notes:''}]);
+  const del=e=>{if(confirm('Retirer l’échéance « '+(e.obligation||'sans nom')+' » ?'))up(liste().filter(x=>x.id!==e.id))};
+  const auJournal=new Set(d.operations.map(o=>o.src).filter(Boolean));
+  /* un règlement déjà au journal (repris du tableau DAF, ou saisi) : même
+     montant, sortie, à six semaines près */
+  const memeReglement=e=>{const le=dateIso(e.regleLe)?e.regleLe:dateIso(e.date)?e.date:jour;
+    return dafDe(dataRef.current).operations.find(o=>opSens(o)<0&&Math.abs(opTTC(o)-(+e.montant||0))<=0.01
+      &&dateIso(o.payeLe||o.date)&&Math.abs(joursEntre(o.payeLe||o.date,le))<=45&&o.src!=='echeance:'+e.id)};
+  const reporter=e=>{
+    const deja=memeReglement(e);
+    if(deja&&!confirm('Le journal porte déjà une sortie de '+eurc(opTTC(deja))+' le '+fd(deja.payeLe||deja.date)
+      +' ('+(deja.categorie||deja.description||'sans catégorie')+'). Si c’est ce règlement, il compterait deux fois. Reporter quand même ?'))return;
+    const le=dateIso(e.regleLe)?e.regleLe:jour;
+    const op={id:uid(),src:'echeance:'+e.id,date:le,payeLe:le,ht:r2(e.montant),tva:0,tiers:'Administration fiscale',projet:'',
+      description:[e.obligation,e.formulaire,e.periode].filter(Boolean).join(' — '),echeanceLe:dateIso(e.date)?e.date:'',...categorieEcheance(e.obligation)};
+    const d2=dafDe(dataRef.current);
+    save(majDaf(dataRef.current,{operations:[...d2.operations,op],echeances:d2.echeances.map(x=>x.id===e.id?{...x,statut:'regle',regleLe:le}:x)}));
+  };
+  const L=[...d.echeances].sort((a,b)=>String(a.date||'9999').localeCompare(String(b.date||'9999')));
+  const aVenir=L.filter(e=>e.statut!=='regle'&&!dateIso(e.regleLe));
+  return <div>
+    <div className="sp" style={{marginBottom:8,gap:8,flexWrap:'wrap'}}>
+      <span className="h2">ÉCHÉANCES FISCALES ({d.echeances.length})</span>
+      <button className="btn acc s" onClick={add}>+ Échéance</button>
+    </div>
+    <div className="g2 fin-g">
+      <Stat l="À venir" v={aVenir.length} c={NAVY}/>
+      <Stat l="Montant prévu à payer" v={eur(sommeC(aVenir,e=>+e.montant||0))} c={aVenir.some(e=>dateIso(e.date)&&e.date<jour)?TERRA:INK}/>
+    </div>
+    <div className="xs mut" style={{margin:'8px 0',lineHeight:1.5}}>Acomptes et déclarations de TVA, CFE, IS… Une échéance non réglée et chiffrée entre dans le prévisionnel ; réglée, reportez-la au journal (une fois) pour qu’elle compte dans le solde. Dates et montants à confirmer avec votre expert-comptable.</div>
+    {!L.length&&<Empty>Aucune échéance. Elles se reprennent aussi du tableau DAF (onglet Trésorerie).</Empty>}
+    {L.map(e=>{const regle=e.statut==='regle'||dateIso(e.regleLe), retard=!regle&&dateIso(e.date)&&e.date<jour;
+      return <div key={e.id} className="card" style={{padding:10,borderLeft:'3px solid '+(regle?GREEN:retard?TERRA:NAVY),opacity:regle?.8:1}}>
+      <div className="g2 fin-g">
+        <Fld label="DATE LIMITE"><ChampDate value={e.date||''} onChange={v=>upd(e.id,{date:v})}/></Fld>
+        <Fld label="OBLIGATION"><input className="in" value={e.obligation||''} onChange={ev=>upd(e.id,{obligation:ev.target.value})}/></Fld>
+      </div>
+      <div className="g3 fin-g">
+        <Fld label="FORMULAIRE"><input className="in" value={e.formulaire||''} onChange={ev=>upd(e.id,{formulaire:ev.target.value})}/></Fld>
+        <Fld label="PÉRIODE"><input className="in" value={e.periode||''} onChange={ev=>upd(e.id,{periode:ev.target.value})}/></Fld>
+        <Fld label="MONTANT (€)"><input className="in" type="number" step="0.01" value={saisi(e.montant)?e.montant:''} onChange={ev=>upd(e.id,{montant:ev.target.value===''?'':+ev.target.value})}/></Fld>
+      </div>
+      {e.notes&&<div className="xs mut" style={{marginBottom:6,lineHeight:1.5,overflowWrap:'anywhere'}}>{e.notes}</div>}
+      <div className="sp" style={{gap:8,flexWrap:'wrap',alignItems:'center'}}>
+        <span className="row" style={{gap:8,alignItems:'center',flexWrap:'wrap'}}>
+          <label className="xs row" style={{gap:6,alignItems:'center'}}><input type="checkbox" checked={!!regle}
+            onChange={ev=>{
+              if(ev.target.checked){upd(e.id,{statut:'regle',regleLe:dateIso(e.regleLe)?e.regleLe:jour});return}
+              /* reportée au journal : la décocher sans retirer l'opération
+                 compterait le paiement deux fois (journal et prévisionnel) */
+              if(auJournal.has('echeance:'+e.id)){
+                if(!confirm('Ce règlement a été reporté au journal. Le décocher retire aussi l’opération du journal. Continuer ?'))return;
+                const d2=dafDe(dataRef.current);
+                save(majDaf(dataRef.current,{operations:d2.operations.filter(o=>o.src!=='echeance:'+e.id),
+                  echeances:d2.echeances.map(x=>x.id===e.id?{...x,statut:'a_faire',regleLe:''}:x)}));return}
+              upd(e.id,{statut:'a_faire',regleLe:''})}}/> Réglée</label>
+          {regle&&<ChampDate aria-label="Réglée le" style={champDate} value={e.regleLe||''} onChange={v=>upd(e.id,{regleLe:v})}/>}
+          {retard&&<span className="xs" style={{color:TERRA}}>date dépassée</span>}
+        </span>
+        <span className="row" style={{gap:8,flexWrap:'wrap'}}>
+          {regle&&+e.montant>0&&(auJournal.has('echeance:'+e.id)
+            ?<span className="xs mut">reportée au journal</span>
+            :<button className="btn gh s" onClick={()=>reporter(e)}>Reporter au journal</button>)}
+          <button className="btn dg s" onClick={()=>del(e)}>Retirer</button>
+        </span>
+      </div>
+    </div>})}
+  </div>;
+}
+
+/* ---------- reprendre le tableau DAF (Excel) ---------- */
+function ImportDaf({data,save}){
+  const [lu,setLu]=useState(null);
+  const [choix,setChoix]=useState(null);
+  const [err,setErr]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [fait,setFait]=useState(null);
+  const d=dafDe(data);
+  const lire=async files=>{
+    const f=files&&files[0];if(!f)return;
+    setBusy(true);setErr('');setFait(null);setLu(null);
+    try{
+      const r=dafDepuisClasseur(await lireXlsx(f));
+      if(!r.operations.length&&!r.fraisFixes.length&&!r.echeances.length&&!Object.keys(r.reglages).length)throw new Error('vide');
+      const srcs=dafDejaRepris(d);
+      r.dejaImportees=r.operations.filter(o=>srcs.has(o.src)).length;
+      const nouvelles=r.operations.filter(o=>!srcs.has(o.src));
+      r.modifiees=dafLignesModifiees(d,r.operations,nouvelles);
+      const signalees=new Set(r.modifiees.map(m=>m.op.id));
+      const A=analyserRecettesDaf(data,nouvelles.filter(o=>!signalees.has(o.id)));
+      r.rapprochements=A.rapprochements;r.ambigus=A.ambigus;r.sansFacture=A.sansFacture;
+      r.nom=f.name;
+      const ecartees=new Set(d.ecartees);
+      setLu(r);
+      setChoix({rapprocher:new Set(r.rapprochements.map(x=>x.op.id)),ambigus:{},modifiees:new Set(),
+        sansFacture:new Set(r.sansFacture.filter(x=>!ecartees.has(x.op.src)).map(x=>x.op.id)),
+        operations:true,frais:true,echeances:true,reglages:true});
+    }catch(e){
+      setErr(e&&e.message==='vide'?'Ce classeur ne ressemble pas au tableau DAF : ni journal, ni frais fixes, ni échéancier n’y ont été trouvés.'
+        :'Lecture impossible : le fichier doit être un classeur Excel (.xlsx).');
+    }
+    setBusy(false);
+  };
+  const importer=()=>{const res=appliquerImportDaf(data,lu,choix);save(res.data);setFait(res.bilan);setLu(null)};
+  const basculer=(k,id)=>{const s=new Set(choix[k]);s.has(id)?s.delete(id):s.add(id);
+    /* un rapprochement recoché reprend sa facture : une recette ambiguë qui
+       l'avait choisie entre-temps revient à « ne pas importer », à l'écran
+       comme à l'import */
+    let ambigus=choix.ambigus;
+    if(k==='rapprocher'&&s.has(id)){const r=lu.rapprochements.find(x=>x.op.id===id);
+      ambigus=Object.fromEntries(Object.entries(ambigus||{}).map(([a,v])=>[a,r&&v===r.fe.cle?'':v]))}
+    setChoix({...choix,[k]:s,ambigus})};
+  /* une facture choisie pour une recette ambiguë n'est plus proposée aux autres */
+  const facturesPrises=()=>new Set([...lu.rapprochements.filter(r=>choix.rapprocher.has(r.op.id)).map(r=>r.fe.cle),
+    ...Object.values(choix.ambigus||{}).filter(v=>v&&v!=='journal')]);
+  const aJournal=()=>{const sortis=lu.rapprochements.filter(r=>choix.rapprocher.has(r.op.id)).length
+      +lu.ambigus.filter(a=>(choix.ambigus[a.op.id]||'')!=='journal').length
+      +lu.sansFacture.filter(x=>!choix.sansFacture.has(x.op.id)).length
+      +lu.modifiees.filter(m=>!choix.modifiees.has(m.op.id)).length;
+    return lu.operations.length-lu.dejaImportees-sortis};
+  const nb=(k,t)=>lu.operations.filter(o=>o.type===t).length;
+  const caseC=(k,l)=><label className="xs row" style={{gap:6,alignItems:'center',margin:'3px 0'}}>
+    <input type="checkbox" checked={!!choix[k]} onChange={e=>setChoix({...choix,[k]:e.target.checked})}/>{l}</label>;
+  return <div className="card" style={{marginTop:12,borderLeft:'3px solid '+TERRA}}>
+    <div className="b sm" style={{color:NAVY}}>Reprendre le tableau DAF (Excel)</div>
+    <div className="xs mut" style={{margin:'2px 0 8px',lineHeight:1.5}}>
+      Une fois pour toutes : journal des opérations, frais fixes, échéancier fiscal, solde d’ouverture, taux de provision, objectif et dates d’exercice.
+      Rien n’est enregistré avant « Importer », rien de ce qui est déjà saisi n’est remplacé, et un second import n’ajoute que les lignes nouvelles.
+      {d.importeLe?' Dernier import le '+fd(d.importeLe)+'.':''}</div>
+    {!lu&&<ZoneDepot titre={busy?'Lecture…':'Déposer le tableau DAF (.xlsx)'} occupe={busy}
+      accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onFiles={lire}/>}
+    {err&&<div className="xs" style={{color:TERRA,marginTop:6}}>{err}</div>}
+    {fait&&<div className="xs" style={{color:GREEN,marginTop:6,lineHeight:1.6}}>
+      Importé : {fait.operations} opération{fait.operations>1?'s':''} au journal, {fait.frais} frais fixe{fait.frais>1?'s':''}, {fait.echeances} échéance{fait.echeances>1?'s':''} fiscale{fait.echeances>1?'s':''}
+      {fait.rapprochees?', '+fait.rapprochees+' recette'+(fait.rapprochees>1?'s':'')+' rapprochée'+(fait.rapprochees>1?'s':'')+' de factures de l’application ('+fait.encaissees+' notée'+(fait.encaissees>1?'s':'')+' encaissée'+(fait.encaissees>1?'s':'')+')':''}
+      {fait.ecartees?' ; '+fait.ecartees+' recette'+(fait.ecartees>1?'s':'')+' laissée'+(fait.ecartees>1?'s':'')+' de côté':''}
+      {fait.modifiees?' ; '+fait.modifiees+' ligne'+(fait.modifiees>1?'s':'')+' modifiée'+(fait.modifiees>1?'s':'')+' non ajoutée'+(fait.modifiees>1?'s':''):''}
+      {fait.reglages.length?' ; réglages repris : '+fait.reglages.join(', '):''}.
+      {fait.gardes.length?<span style={{color:AMBER}}> Déjà saisis, gardés tels quels : {fait.gardes.join(', ')}.</span>:null}</div>}
+    {lu&&choix&&<div className="xs" style={{lineHeight:1.6}}>
+      <div className="b" style={{marginBottom:4}}>{lu.nom} — feuilles lues : {lu.feuilles.join(', ')||'aucune'}</div>
+      {caseC('operations',<span>Journal : <b>{aJournal()}</b> opération(s) à ajouter
+        ({nb(0,'depense')} dépenses, {nb(0,'recette')} recettes, {nb(0,'interne')} mouvements internes lus{lu.dejaImportees?' ; '+lu.dejaImportees+' déjà importée(s), ignorée(s)':''})</span>)}
+      {choix.operations&&!!lu.rapprochements.length&&<div style={{margin:'4px 0 6px 20px'}}>
+        <div className="mut">Recettes déjà saisies comme factures dans l’application — rapprochées, elles ne vont pas au journal (elles compteraient deux fois) ; la facture prend la date d’encaissement si elle n’en a pas :</div>
+        {lu.rapprochements.map(r=><label key={r.op.id} className="row" style={{gap:6,alignItems:'flex-start',margin:'2px 0'}}>
+          <input type="checkbox" checked={choix.rapprocher.has(r.op.id)} onChange={()=>basculer('rapprocher',r.op.id)}/>
+          <span>{fd(r.op.date)} · {r.op.categorie||'sans catégorie'} · {eurc(+r.op.ht||0)} HT{[r.op.projet,r.op.tiers].filter(Boolean).length?' ('+[r.op.projet,r.op.tiers].filter(Boolean).join(', ')+')':''} ↔ {r.fe.nature==='honoraires'?'honoraires':'rétrocession'} {r.fe.chantier}{r.fe.numero?' n° '+r.fe.numero:''} ({fd(r.fe.date)}, {eurc(r.fe.ht)} HT)
+            <span className="mut"> — {r.mode==='numero'?'même numéro':'même montant'}</span></span>
+        </label>)}
+      </div>}
+      {choix.operations&&!!lu.ambigus.length&&<div style={{margin:'4px 0 6px 20px'}}>
+        <div style={{color:AMBER}}>À vous de dire quelle facture ces recettes règlent — sans choix, elles ne sont pas importées (le second import les reproposera) :</div>
+        {lu.ambigus.map(a=>{const v=choix.ambigus[a.op.id]||'', prises=facturesPrises();
+          return <div key={a.op.id} style={{margin:'4px 0'}}>
+            <div>{fd(a.op.date)} · {a.op.categorie||'sans catégorie'} · {eurc(+a.op.ht||0)} HT{[a.op.projet,a.op.tiers,a.op.description].filter(Boolean).map(x=>' · '+x).join('')}
+              <span className="mut"> — {a.raison}</span></div>
+            <select className="in" aria-label="Facture réglée par cette recette" style={{width:'auto',maxWidth:'100%',padding:'4px 8px',fontSize:12}} value={v}
+              onChange={e=>setChoix({...choix,ambigus:{...choix.ambigus,[a.op.id]:e.target.value}})}>
+              <option value="">Ne pas importer cette recette</option>
+              {a.candidats.filter(fe=>fe.cle===v||!prises.has(fe.cle)).map(fe=><option key={fe.cle} value={fe.cle}>
+                {(fe.nature==='honoraires'?'Honoraires ':'Rétrocession ')+fe.chantier+(fe.numero?' n° '+fe.numero:'')+' ('+fd(fe.date)+', '+eurc(fe.ht)+' HT)'}</option>)}
+              <option value="journal">Aucune : l’ajouter au journal</option>
+            </select>
+          </div>})}
+      </div>}
+      {choix.operations&&!!lu.sansFacture.length&&<div style={{margin:'4px 0 6px 20px'}}>
+        <div className="mut">Recettes d’honoraires ou de rétrocession sans facture correspondante dans l’application (d’avant, par exemple) : elles vont au journal. Décochez celles qui y sont déjà sous une autre forme :</div>
+        {lu.sansFacture.map(x=><label key={x.op.id} className="row" style={{gap:6,alignItems:'flex-start',margin:'2px 0'}}>
+          <input type="checkbox" checked={choix.sansFacture.has(x.op.id)} onChange={()=>basculer('sansFacture',x.op.id)}/>
+          <span>{fd(x.op.date)} · {x.op.categorie} · {eurc(+x.op.ht||0)} HT{x.op.tiers?' · '+x.op.tiers:''}
+            {d.ecartees.includes(x.op.src)&&<span className="mut"> — écartée au précédent import</span>}</span>
+        </label>)}
+      </div>}
+      {choix.operations&&!!lu.modifiees.length&&<div style={{margin:'4px 0 6px 20px'}}>
+        <div style={{color:AMBER}}>Lignes modifiées dans Excel depuis le premier import ? Même date et même montant qu’une opération déjà importée qui n’est plus dans le classeur. Non ajoutées, sauf si vous les cochez (l’opération déjà au journal reste, à corriger ou supprimer dans le journal) :</div>
+        {lu.modifiees.map(m=><label key={m.op.id} className="row" style={{gap:6,alignItems:'flex-start',margin:'2px 0'}}>
+          <input type="checkbox" checked={choix.modifiees.has(m.op.id)} onChange={()=>basculer('modifiees',m.op.id)}/>
+          <span>{fd(m.op.date)} · {m.op.categorie||'sans catégorie'} · {eurc(opTTC(m.op))} TTC{m.op.description?' · '+m.op.description:''}
+            <span className="mut"> — au journal : {m.ancienne.categorie||'sans catégorie'}{m.ancienne.description?' · '+m.ancienne.description:''}</span></span>
+        </label>)}
+      </div>}
+      {caseC('frais',<span>Frais fixes : <b>{lu.fraisFixes.length}</b> lu(s) ({eur(sommeC(lu.fraisFixes,fraisCoutAnnuel))} par an)</span>)}
+      {caseC('echeances',<span>Échéances fiscales : <b>{lu.echeances.length}</b> lue(s)</span>)}
+      {caseC('reglages',<span>Réglages : {[saisi(lu.reglages.soldeOuverture)&&'solde '+eurc(lu.reglages.soldeOuverture)+' au '+fd(lu.reglages.soldeLe),
+        saisi(lu.reglages.provisionPct)&&'provision '+nb2(lu.reglages.provisionPct)+' %',saisi(lu.reglages.objectifCA)&&'objectif '+eur(lu.reglages.objectifCA),
+        lu.reglages.exerciceDebut&&'exercice du '+fd(lu.reglages.exerciceDebut)+' au '+fd(lu.reglages.exerciceFin)].filter(Boolean).join(' · ')||'aucun'}
+        <span className="mut"> (seulement là où rien n’est saisi)</span></span>)}
+      {!!lu.alertes.length&&<div style={{color:AMBER,margin:'4px 0'}}>{lu.alertes.map((a,i)=><div key={i}>⚠ {a}</div>)}</div>}
+      <div className="row" style={{gap:8,marginTop:8,flexWrap:'wrap'}}>
+        <button className="btn s" onClick={importer}>Importer</button>
+        <button className="btn gh s" onClick={()=>{setLu(null);setChoix(null)}}>Annuler</button>
+      </div>
+    </div>}
   </div>;
 }
 /* un chiffre du tableau de bord. Cliquable quand il mène quelque part : on lit

@@ -427,6 +427,57 @@ qu'on ait à les redire.
   chantier sans prospect ; PV et fin de mission par `pvMaitreOuvrage`, le
   second client du chantier l'emportant sur celui du prospect). Sans second
   client, rien ne change. Tests : `t_chantier_client2.js`.
+- **Finances** (onglet FINANCES, `Bilan`, demande de CP, janvier 2027) :
+  recentré sur les factures ÉMISES par CP Constructions — honoraires
+  (`ch.honoFactures`) et rétrocessions, facture par facture
+  (`x.retroFactures` sur le lot ou la commande, `retroFacture` tenu à leur
+  somme ; l'ancien montant saisi reste lisible, ligne « saisie d'avant »,
+  `retroFacturesDe`). Budget client, engagé, coût de l'ouvrage et facturation
+  des entreprises ne s'y affichent plus (fiche du chantier). Chaque facture :
+  échéance (`echeanceLe`, d'office date + 15 jours pour les honoraires,
+  `HONO_DELAI_PAIEMENT`, + 30 jours pour les rétrocessions), encaissement
+  (`payeeLe`), statut (`factureStatut`), aussi dans l'onglet HONORAIRES du
+  chantier. Rétrocession exigible = taux × ce que l'entreprise a déjà facturé
+  (`retroSituation`). Prévisionnel mois par mois (`previsionnel`) : échéancier
+  des honoraires du contrat daté par le planning (jalons), sinon les pièces
+  cochées (`facturationHonoPrevue`, date choisie gardée dans
+  `ch.facturationDates`), rétrocessions exigibles puis à la fin du lot
+  (`facturationRetroPrevue`), sorties du journal, frais fixes, échéances
+  fiscales ; ce qui n'a pas de date est « à dater », jamais inventé. Le
+  tableau DAF est tenu dans l'application (`data.daf` : journal des
+  opérations, frais fixes, échéances fiscales, solde du compte à une date,
+  provision, objectif, exercice ; catégories `DAF_CATEGORIES`) : solde réel
+  (`soldeAu`), trésorerie par mois, résultat estimé, TVA sur les
+  encaissements. Reprise du classeur Excel une fois (`dafDepuisClasseur` : lu
+  par ses titres de colonnes, feuilles par `workbook.xml.rels` ; ligne reconnue
+  à son contenu, `src` ; `appliquerImportDaf` : aperçu d'abord, rien de
+  saisi remplacé, second import sans doublon — lignes rapprochées retenues
+  dans `daf.rapprochees`, `dafDejaRepris` —, recettes déjà saisies comme
+  factures rapprochées et non recopiées, `analyserRecettesDaf` : numéro cité,
+  sinon montant pour une recette d'honoraires ou de rétrocession, chantier
+  cité en mots entiers ; deux factures possibles, un montant qui ne colle pas
+  ou une facture déjà notée encaissée = `ambigus`, rien d'office : la facture
+  se choisit, sinon la recette n'est pas importée ; recettes d'honoraires
+  sans facture dites, `sansFacture`, décochées = retenues dans
+  `daf.ecartees` ; ligne corrigée dans Excel après import, même date et même
+  montant, ou même date et même catégorie, ou même contenu à une semaine
+  près, qu'une opération importée disparue du classeur = `dafLignesModifiees`,
+  jamais ajoutée d'office). Échéancier : une facture qui nomme l'avenant
+  (« avenant », « AV-001 ») couvre ses honoraires ; une facture antérieure à
+  son report solde les phases dans l'ordre ; les autres règlent l'avenant
+  puis la suite ; jamais au-delà du facturé net (avoir). Dates saisies par
+  `ChampDate` : écrites à la sortie du champ (après la fin du clic, pour que
+  la carte ne bouge pas sous le doigt) ou à Entrée, seulement une date
+  plausible (2000–2099) ou le champ vidé, jamais sans frappe ni quand le
+  champ disparaît sans qu'on en sorte. Suppression d'un chantier, d'un lot
+  ou d'un achat qui porte des factures : confirmée (texte neutre, toujours
+  posé, pour un compte qui ne voit pas les rétrocessions). L'export CSV du
+  suivi des chantiers reste (`suiviChantiersCsvLignes`). `save` accepte une
+  fonction (données du moment, après un envoi au Drive). Réservé aux
+  comptes qui voient les rétrocessions (`voitRetro`) : les autres n'ont que
+  les factures d'honoraires. Les chiffres réels du classeur ne vont jamais
+  dans le dépôt (tests fictifs). Tests : `t_finances.js`,
+  `finances_navigateur.js`.
 - **Rétrocessions réservées** (RÉGLAGES › Rétrocessions, `RetroReserveesReglage`,
   `data.retroReservees` : adresses de connexion) : pour les autres comptes
   (`voitRetro(data)` faux), aucune rétrocession ne s'affiche — champ du lot
