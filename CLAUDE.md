@@ -512,7 +512,22 @@ qu'on ait à les redire.
   l'échéance (`planEncaissementRetard`). Une ligne reprise du classeur
   supprimée ou rapprochée ne revient pas à l'import (`retirerOpJournal`,
   `daf.retirees`) ; corrigée dans Excel, elle est signalée
-  (`daf.sorties`, lues par `dafLignesModifiees`). Tests : `t_finances.js`, `finances_navigateur.js`.
+  (`daf.sorties`, lues par `dafLignesModifiees`). Relevés de la banque (Trésorerie,
+  `daf.releves` : solde en début de journée) : le solde repart du dernier
+  relevé (`ancragesSolde`, `soldeAu`), l'historique d'avant ne change pas,
+  l'écart avec le journal se lit sur le relevé (`ecartReleve`). Corrections
+  préparées (Trésorerie › « Corrections préparées », fichier `.json` au
+  format `cp-daf-corrections`, `lireCorrectionsDaf`,
+  `analyserCorrectionsDaf`, `appliquerCorrectionsDaf`) : c'est ainsi qu'un
+  relevé de banque se rapproche pour l'utilisateur sans écrire en base — le
+  fichier, préparé hors dépôt (chiffres réels), lui est remis ; aperçu
+  d'abord, chaque correction dite par l'application (ajout, classer,
+  régler, montant, échéance réglée et reportée, relevé, solde d'ouverture),
+  une saisie déjà faite jamais remplacée (conflit dit, non appliqué), une
+  ligne ressemblante au journal décochée, rien en double au second import
+  (`corr:<fichier>:<id>`, `daf.corrections`). Année affichée d'office
+  (Factures émises, Trésorerie) : celle de la dernière activité
+  (`anneeActivite`). Tests : `t_daf_corrections.js`. Tests : `t_finances.js`, `finances_navigateur.js`.
 - **Rétrocessions réservées** (RÉGLAGES › Rétrocessions, `RetroReserveesReglage`,
   `data.retroReservees` : adresses de connexion) : pour les autres comptes
   (`voitRetro(data)` faux), aucune rétrocession ne s'affiche — champ du lot

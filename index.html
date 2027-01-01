@@ -285,7 +285,7 @@ const GOOGLE_CLIENT_ID='587680123573-hcqogjqntf39rflu3bmme0oqvj91scmi.apps.googl
 /* Affiché dans l'onglet Données. À monter à chaque changement visible, pour
    qu'on puisse dire « vous devez voir tel numéro » au lieu de deviner si la
    page servie est à jour ou sortie du cache du navigateur. */
-const VERSION='2027-01-01 · FINANCES : factures d’avant la création de la société à part, apports d’affaires notés au journal, factures aussi au journal rapprochées';
+const VERSION='2027-01-01 · Trésorerie : relevés de la banque (écart avec le journal), corrections préparées à importer après aperçu ; année affichée d’office : la dernière active';
 /* les corps d'état s'écrivent en majuscules partout — sur les marchés comme
    sur les documents imprimés — à la façon des bordereaux fournisseurs
    (« 033 FACADES », « 058 GOUTTIERES ALU »…) : .toUpperCase() plutôt que de
@@ -33411,6 +33411,18 @@ const avantCreationCP=(data,date)=>dateIso(date)&&date<dateCreationCP(data);
 /* toutes les factures émises par CP : honoraires de chaque chantier et,
    pour les comptes qui les voient, rétrocessions de chaque lot — sans
    celles d'avant la création de la société (facturesAvantCreation) */
+/* l'année de la dernière activité (facture, encaissement, opération du
+   journal) jusqu'à aujourd'hui : au 1er janvier, l'année qui vient de finir
+   plutôt qu'une année encore vide */
+function anneeActivite(data,jour,avecRetro,toutJournal){
+  let m='';
+  const voir=x=>{if(dateIso(x)&&x<=jour&&x>m)m=x};
+  /* les factures que l'écran liste ; toutJournal (Trésorerie) : aussi les
+     dépenses et mouvements du journal */
+  for(const fe of [...facturesEmisesCP(data,avecRetro),...(avecRetro?facturesDuJournal(data):[])]){voir(fe.date);voir(fe.payeeLe)}
+  if(toutJournal)for(const o of dafDe(data).operations){voir(o.date);voir(o.payeLe)}
+  return (m||jour).slice(0,4);
+}
 function facturesEmisesCP(data,avecRetro){
   return facturesEmisesToutes(data,avecRetro).filter(fe=>!avantCreationCP(data,fe.date));
 }
@@ -33728,7 +33740,8 @@ const dafCategorie=nom=>{const n=rechercheNorme(nom).trim();return n?DAF_CATEGOR
 const categorieFactureCP=nom=>/^(honoraires moe|apport d'affaires - artisan|retrocession(?! honoraires confrere))/.test(rechercheNorme(nom));
 const dafDe=data=>{const d=(data&&data.daf)||{};
   return {...d,operations:(d.operations||[]).filter(Boolean),fraisFixes:(d.fraisFixes||[]).filter(Boolean),echeances:(d.echeances||[]).filter(Boolean),
-    rapprochees:(d.rapprochees||[]).filter(Boolean),ecartees:(d.ecartees||[]).filter(Boolean),retirees:(d.retirees||[]).filter(Boolean),sorties:(d.sorties||[]).filter(Boolean)}};
+    rapprochees:(d.rapprochees||[]).filter(Boolean),ecartees:(d.ecartees||[]).filter(Boolean),retirees:(d.retirees||[]).filter(Boolean),sorties:(d.sorties||[]).filter(Boolean),
+    releves:(d.releves||[]).filter(Boolean),corrections:(d.corrections||[]).filter(Boolean)}};
 /* les lignes du classeur déjà reprises : versées au journal, rapprochées
    d'une facture de l'application, ou retirées du journal après coup (elles
    ne doivent pas y revenir au second import) */
@@ -33848,10 +33861,38 @@ function fluxReels(data,avecRetro){
 }
 /* le solde du compte à un jour donné : celui saisi à sa date, plus tout ce
    qui est entré ou sorti depuis (ce jour-là compris) ; null sans solde saisi */
+/* les points de départ du solde : le solde d'ouverture, puis chaque relevé
+   de la banque (en début de journée). Le solde d'un jour part du dernier à
+   cette date : ce qui manque au journal avant un relevé ne fausse plus le
+   solde d'après, et l'écart se lit sur le relevé (ecartReleve) */
+const ancragesSolde=d=>{
+  const A=[];
+  if(saisi(d.soldeOuverture)&&dateIso(d.soldeLe)&&isFinite(+d.soldeOuverture))A.push({date:d.soldeLe,solde:+d.soldeOuverture||0,ouverture:true});
+  for(const r of (d.releves||[]))if(r&&dateIso(r.date)&&saisi(r.solde)&&isFinite(+r.solde))A.push({date:r.date,solde:+r.solde,id:r.id});
+  return A.sort((a,b)=>a.date.localeCompare(b.date));
+};
+/* l'écart d'un relevé : le solde de la banque moins celui que donnait le
+   journal ce matin-là, depuis le point de départ d'avant (ouverture ou
+   relevé précédent) — une opération absente du journal, ou qui n'y est pas
+   réglée, ou réglée à tort. null : rien d'avant pour comparer */
+function ecartReleve(data,r,avecRetro){
+  const d=dafDe(data);
+  if(!r||!dateIso(r.date)||!saisi(r.solde))return null;
+  /* un relevé du jour même de l'ouverture se compare à elle (deux soldes
+     du même matin) */
+  const avant=ancragesSolde(d).filter(a=>a.date<r.date||(a.ouverture&&a.date===r.date));
+  if(!avant.length)return null;
+  const a=avant[avant.length-1];
+  const calcule=r2(a.solde+sommeC(fluxReels(data,avecRetro).filter(f=>f.date>=a.date&&f.date<r.date),f=>f.montant));
+  return {calcule,ecart:r2((+r.solde||0)-calcule),depuis:a};
+}
 function soldeAu(data,jour,avecRetro){
   const d=dafDe(data);
-  if(!saisi(d.soldeOuverture)||!dateIso(d.soldeLe)||!dateIso(jour)||jour<d.soldeLe)return null;
-  return r2((+d.soldeOuverture||0)+sommeC(fluxReels(data,avecRetro).filter(f=>f.date>=d.soldeLe&&f.date<=jour),f=>f.montant));
+  if(!dateIso(jour))return null;
+  const A=ancragesSolde(d).filter(a=>a.date<=jour);
+  if(!A.length)return null;
+  const a=A[A.length-1];
+  return r2(a.solde+sommeC(fluxReels(data,avecRetro).filter(f=>f.date>=a.date&&f.date<=jour),f=>f.montant));
 }
 /* chiffre d'affaires HT facturé entre deux dates : factures émises (date de
    facture) et recettes du journal, hors mouvements internes */
@@ -33975,7 +34016,8 @@ function retirerOpJournal(data,opId){
   const d=dafDe(data), o=d.operations.find(x=>x.id===opId);
   if(!o)return data;
   return majDaf(data,{operations:d.operations.filter(x=>x.id!==opId),
-    ...(/^daf:/.test(o.src||'')?{retirees:[...d.retirees,o.src],sorties:[...d.sorties,copieSortie(o)]}:{})});
+    ...(/^daf:/.test(o.src||'')?{retirees:[...d.retirees,o.src],sorties:[...d.sorties,copieSortie(o)]}
+      :/^corr:/.test(o.src||'')?{retirees:[...d.retirees,o.src]}:{})});
 }
 /* ce qu'il faut d'une ligne sortie du journal pour reconnaître, au prochain
    import, la même ligne corrigée dans Excel (dafLignesModifiees) */
@@ -34430,6 +34472,226 @@ function appliquerImportDaf(data,lu,choix){
   return {data:d,bilan};
 }
 
+/* ---------- corrections préparées (fichier .json « cp-daf-corrections ») ----------
+   Comme un programme technique préparé hors de l'application : un fichier
+   remis à l'utilisateur (un relevé de banque rapproché, des recettes à
+   classer…) qu'il importe lui-même, après aperçu — personne n'écrit dans
+   ses données à sa place. Rien ne change avant « Appliquer » ; une saisie
+   déjà faite n'est jamais remplacée (« montant » et « ouverture »
+   corrigent une valeur seulement si elle est restée celle que le fichier
+   attend). Chaque correction se vérifie de nouveau au moment d'appliquer. */
+const CORR_TYPES=['ajout','classer','regler','montant','echeance','releve','ouverture'];
+const CORR_TEXTES=['categorie','tiers','projet','description','numero','nature'];
+const CORR_NOMBRES=['ht','tva','ttc','tvaMontant'];
+/* un fichier venu d'ailleurs : des nombres (ou du texte qui en est un), des
+   dates en texte entre 2000 et 2099, rien d'autre */
+const nombreCorr=v=>typeof v==='number'?(isFinite(v)?v:null)
+  :typeof v==='string'&&v.trim()!==''&&isFinite(+v.trim())?+v.trim():null;
+const dateCorr=v=>typeof v==='string'&&dateIso(v)&&datePlausible(v)&&!isNaN(Date.parse(v+'T12:00:00Z'))&&new Date(v+'T12:00:00Z').toISOString().slice(0,10)===v;
+const texteCorr=v=>typeof v==='string'||typeof v==='number'?String(v):'';
+function lireCorrectionsDaf(texte){
+  let j;
+  try{j=JSON.parse(texte)}catch(e){return {erreur:'Ce fichier n’est pas un fichier de corrections lisible (JSON).'}}
+  if(!j||typeof j!=='object'||j.format!=='cp-daf-corrections')return {erreur:'Ce fichier n’est pas un fichier de corrections de la trésorerie (format « cp-daf-corrections » attendu).'};
+  if(+j.version!==1)return {erreur:'Fichier de corrections en version '+j.version+', non reconnue : rechargez l’application.'};
+  if(!j.id||typeof j.id!=='string')return {erreur:'Ce fichier de corrections n’a pas d’identifiant : il ne peut pas être importé sans risque de doublon.'};
+  if(!Array.isArray(j.changements)||!j.changements.length)return {erreur:'Ce fichier ne contient aucune correction.'};
+  if(j.changements.length>500)return {erreur:'Ce fichier contient plus de 500 corrections : découpez-le.'};
+  const ids=new Set(), changements=[];
+  for(const [i,c] of j.changements.entries()){
+    if(!c||typeof c!=='object'||Array.isArray(c)||!CORR_TYPES.includes(c.type))return {erreur:'Correction n° '+(i+1)+' : type inconnu.'};
+    /* l'identifiant fait la clé anti-doublon : explicite, jamais la position */
+    if(typeof c.id!=='string'||!c.id.trim())return {erreur:'Correction n° '+(i+1)+' : identifiant manquant.'};
+    if(ids.has(c.id))return {erreur:'Deux corrections portent l’identifiant « '+c.id+' ».'};
+    ids.add(c.id);changements.push(c);
+  }
+  return {id:j.id,titre:typeof j.titre==='string'&&j.titre.trim()?j.titre.trim():'Corrections',prepareLe:dateCorr(j.prepareLe)?j.prepareLe:'',changements};
+}
+const srcCorrection=(fichier,ch)=>'corr:'+encodeURIComponent(fichier.id)+':'+encodeURIComponent(ch.id);
+/* l'opération à ajouter : seulement les champs connus, vérifiés ; au TTC
+   seul, le HT s'en déduit (chiffre d'affaires, charges et TVA le lisent) */
+function opDeCorrection(fichier,ch){
+  const o=(ch&&ch.op)||{}, op={date:o.date,type:o.type};
+  for(const k of CORR_TEXTES)if(o[k]!==undefined&&o[k]!==null)op[k]=texteCorr(o[k]);
+  for(const k of CORR_NOMBRES){const n=nombreCorr(o[k]);if(n!==null)op[k]=n}
+  if(op.tva===undefined)op.tva=op.tvaMontant!==undefined?0:'';
+  if(op.ht===undefined&&op.ttc!==undefined)op.ht=r2(op.tvaMontant!==undefined?op.ttc-op.tvaMontant:op.ttc/(1+(+op.tva||0)/100));
+  if(o.sens==='entree'||o.sens==='sortie')op.sens=o.sens;
+  op.payeLe=dateCorr(o.payeLe)?o.payeLe:'';
+  op.echeanceLe=dateCorr(o.echeanceLe)?o.echeanceLe:'';
+  op.src=srcCorrection(fichier,ch);
+  return op;
+}
+const fluxOp=o=>opSens(o)*opTTC(o);
+const resumeOp=o=>fd(o.payeLe||o.date)+' · '+(o.tiers||o.categorie||'sans tiers')+' · '+eurc(opTTC(o));
+const resumeCherche=q=>[dateCorr(q&&q.date)?fd(q.date):'',q&&typeof q.tiers==='string'?q.tiers:'',nombreCorr(q&&q.ttc)!==null?eurc(nombreCorr(q.ttc)):''].filter(Boolean).join(' · ');
+/* la ligne du journal visée : par son identifiant (résolu avant d'écrire),
+   sinon par sa clé de reprise, sinon par sa date, son montant et son tiers —
+   une seule, jamais deviner entre plusieurs ; une clé qui a quitté le
+   journal n'est jamais remplacée par une ligne qui lui ressemble */
+function trouverOpCorrection(d,q,opId){
+  if(opId){const o=d.operations.find(x=>x.id===opId);return o?{op:o}:{raison:'cette ligne a quitté le journal entre-temps'}}
+  q=q&&typeof q==='object'?q:{};
+  const src=typeof q.src==='string'?q.src:'';
+  if(src){
+    const o=d.operations.find(x=>x.src===src);if(o)return {op:o};
+    if(d.sorties.some(x=>x.src===src)||d.rapprochees.includes(src)||d.retirees.includes(src))
+      return {raison:'cette ligne a quitté le journal (rapprochée d’une facture, ou supprimée)'};
+  }
+  const ttcQ=nombreCorr(q.ttc);
+  if(dateCorr(q.date)&&ttcQ!==null){
+    const tiers=typeof q.tiers==='string'?q.tiers:'';
+    const L=d.operations.filter(o=>o.date===q.date&&Math.abs(opTTC(o)-ttcQ)<=0.01&&(!tiers||nomDans(tiers,o.tiers)||nomDans(o.tiers,tiers)));
+    if(L.length===1)return {op:L[0]};
+    if(L.length>1)return {raison:L.length+' lignes du journal y ressemblent : à faire à la main'};
+  }
+  return {raison:'ligne introuvable dans le journal (modifiée depuis ?)'};
+}
+function analyserCorrection(data,d,fichier,ch,opts){
+  opts=opts||{};
+  const inv=raison=>({etat:'invalide',raison});
+  /* déjà appliquée par ce fichier : même si la ligne ou le relevé a été
+     retiré depuis, ou rapproché d'une facture, rien ne revient */
+  const appliquee=d.corrections.find(c=>c&&c.id===fichier.id&&Array.isArray(c.faites)&&c.faites.includes(ch.id));
+  if(ch.type==='ajout'){
+    const o=ch.op&&typeof ch.op==='object'?ch.op:{};
+    if(!dateCorr(o.date))return inv('date de l’opération manquante ou illisible');
+    if(!['recette','depense','interne'].includes(o.type))return inv('type d’opération inconnu');
+    if(nombreCorr(o.ht)===null&&nombreCorr(o.ttc)===null)return inv('montant manquant');
+    for(const k of ['payeLe','echeanceLe'])if(o[k]!==undefined&&o[k]!==null&&o[k]!==''&&!dateCorr(o[k]))return inv('date illisible ('+k+')');
+    for(const k of ['tva','tvaMontant'])if(o[k]!==undefined&&o[k]!==null&&o[k]!==''&&nombreCorr(o[k])===null)return inv('taux ou montant de TVA illisible');
+    if(o.sens!==undefined&&o.sens!=='entree'&&o.sens!=='sortie')return inv('sens inconnu (entree ou sortie)');
+    const op=opDeCorrection(fichier,ch);
+    if(d.operations.some(x=>x.src===op.src))return {etat:'fait',raison:'déjà ajoutée',op};
+    if(appliquee||d.rapprochees.includes(op.src)||d.retirees.includes(op.src))
+      return {etat:'fait',raison:'déjà ajoutée'+(appliquee?' le '+fd(appliquee.le):'')+', puis retirée du journal ou rapprochée d’une facture',op};
+    const flux=fluxOp(op), le=op.payeLe||op.date;
+    const proche=d.operations.find(x=>!(opts.ajoutees&&opts.ajoutees.has(x.id))&&Math.abs(fluxOp(x)-flux)<=0.01&&dateIso(x.payeLe||x.date)&&Math.abs(joursEntre(x.payeLe||x.date,le))<=5);
+    return {etat:'ok',op,doute:proche?'le journal porte déjà '+resumeOp(proche)+' : cochez seulement si ce n’est pas la même':''};
+  }
+  if(ch.type==='classer'||ch.type==='regler'||ch.type==='montant'){
+    const t=trouverOpCorrection(d,ch.cherche,opts.opId);
+    if(!t.op)return {etat:'introuvable',raison:t.raison};
+    const o=t.op;
+    if(ch.type==='classer'){
+      if(typeof ch.categorie!=='string'||!ch.categorie.trim())return inv('catégorie manquante');
+      if(normEntete(o.categorie)===normEntete(ch.categorie))return {etat:'fait',raison:'déjà classée ainsi',op:o};
+      if(normEntete(o.categorie))return {etat:'conflit',raison:'déjà classée « '+o.categorie+' » : rien n’est remplacé',op:o};
+      return {etat:'ok',op:o};
+    }
+    if(ch.type==='regler'){
+      if(!dateCorr(ch.payeLe))return inv('date de règlement manquante ou illisible');
+      if(o.payeLe===ch.payeLe)return {etat:'fait',raison:'déjà réglée à cette date',op:o};
+      if(dateIso(o.payeLe))return {etat:'conflit',raison:'déjà réglée le '+fd(o.payeLe)+' : rien n’est remplacé',op:o};
+      return {etat:'ok',op:o};
+    }
+    const n=nombreCorr(ch.ttc), q=nombreCorr(ch.cherche&&ch.cherche.ttc);
+    if(n===null)return inv('montant manquant ou illisible');
+    if(Math.abs(opTTC(o)-n)<=0.005)return {etat:'fait',raison:'déjà à ce montant',op:o};
+    if(q===null||Math.abs(opTTC(o)-q)>0.01)return {etat:'conflit',raison:'montant changé depuis ('+eurc(opTTC(o))+') : rien n’est remplacé',op:o};
+    return {etat:'ok',op:o};
+  }
+  if(ch.type==='echeance'){
+    const q=ch.cherche&&typeof ch.cherche==='object'?ch.cherche:{}, m=nombreCorr(ch.montant);
+    if(!dateCorr(ch.regleLe))return inv('date de règlement manquante ou illisible');
+    if(ch.montant!==undefined&&(m===null||m<=0))return inv('montant de l’échéance illisible ou nul');
+    if(typeof q.obligation!=='string'||!dateCorr(q.date))return inv('échéance visée incomplète (date et intitulé)');
+    const L=d.echeances.filter(e=>e.date===q.date&&normEntete(e.obligation)===normEntete(q.obligation));
+    if(L.length!==1)return {etat:'introuvable',raison:L.length?'plusieurs échéances y ressemblent : à faire à la main':'échéance introuvable (date ou intitulé changé ?)'};
+    const e=L[0], regle=e.statut==='regle'||dateIso(e.regleLe), auJournal=d.operations.some(o=>o.src==='echeance:'+e.id);
+    if(regle&&(auJournal||!ch.journal))return {etat:'fait',raison:'déjà réglée'+(dateIso(e.regleLe)?' le '+fd(e.regleLe):''),e};
+    if(regle)return {etat:'conflit',raison:'déjà cochée réglée'+(dateIso(e.regleLe)?' le '+fd(e.regleLe):'')+' : à reporter au journal depuis Échéances fiscales',e};
+    if(m!==null&&+e.montant>0&&Math.abs(+e.montant-m)>0.01)return {etat:'conflit',raison:'montant prévu '+eurc(+e.montant)+' : rien n’est remplacé',e};
+    const montant=m!==null?m:+e.montant||0;
+    if(ch.journal&&!(montant>0))return inv('montant manquant pour le report au journal');
+    /* un règlement de même montant déjà au journal (pas celui d'une autre
+       échéance) : il compterait deux fois */
+    const deja=ch.journal&&d.operations.find(o=>!/^echeance:/.test(o.src||'')&&opSens(o)<0&&Math.abs(opTTC(o)-montant)<=0.01
+      &&dateIso(o.payeLe||o.date)&&Math.abs(joursEntre(o.payeLe||o.date,ch.regleLe))<=45);
+    if(deja)return {etat:'conflit',raison:'le journal porte déjà '+resumeOp(deja)+' : si c’est ce règlement, il compterait deux fois',e};
+    return {etat:'ok',e,montant};
+  }
+  if(ch.type==='releve'){
+    const s=nombreCorr(ch.solde);
+    if(!dateCorr(ch.date)||s===null)return inv('date ou solde du relevé manquant ou illisible');
+    const r=d.releves.find(x=>x.date===ch.date);
+    if(r)return Math.abs((+r.solde||0)-s)<=0.005?{etat:'fait',raison:'relevé déjà noté'}
+      :{etat:'conflit',raison:'un relevé du '+fd(ch.date)+' porte déjà '+eurc(+r.solde||0)+' : rien n’est remplacé'};
+    if(appliquee||d.retirees.includes(srcCorrection(fichier,ch)))return {etat:'fait',raison:'déjà noté'+(appliquee?' le '+fd(appliquee.le):'')+', puis retiré'};
+    return {etat:'ok'};
+  }
+  /* ouverture */
+  const s=nombreCorr(ch.solde), av=ch.avant&&typeof ch.avant==='object'?ch.avant:{}, sa=nombreCorr(av.solde), cur=nombreCorr(d.soldeOuverture);
+  if(s===null||!dateCorr(ch.le))return inv('solde ou date d’ouverture manquant ou illisible');
+  if(cur!==null&&Math.abs(cur-s)<=0.005&&d.soldeLe===ch.le)return {etat:'fait',raison:'déjà ce solde d’ouverture'};
+  if(cur===null||sa===null||Math.abs(cur-sa)>0.005||d.soldeLe!==av.le)
+    return {etat:'conflit',raison:'le solde d’ouverture n’est plus celui attendu ('+(cur===null?'vide':eurc(cur)+' au '+fd(d.soldeLe))+') : rien n’est remplacé'};
+  /* repoussé après des opérations : le solde des mois d'avant ne se calcule plus */
+  const avantLe=ch.le>av.le&&fluxReels(data,true).some(f=>f.date<ch.le);
+  return {etat:'ok',doute:avantLe?'des opérations du journal sont antérieures au '+fd(ch.le)+' : le solde des mois d’avant ne sera plus calculé':''};
+}
+/* ce que fait la correction, écrit par l'application (pas par le fichier) */
+function libelleCorrection(ch,r){
+  const o=r.op||{}, vise=r.op?' : '+resumeOp(o):resumeCherche(ch.cherche)?' : '+resumeCherche(ch.cherche):'';
+  if(ch.type==='ajout'){
+    if(!r.op)return 'Ajouter au journal une opération';
+    const flux=fluxOp(o);
+    return 'Ajouter au journal : '+(flux>=0?'entrée':'sortie')+' de '+eurc(Math.abs(flux))+' · '+fd(o.payeLe||o.date)+' · '+(o.tiers||'sans tiers')
+      +(o.categorie?' · '+o.categorie:'')+(o.type==='depense'&&flux>0?' (dépense en moins : remboursement)':o.type==='recette'&&flux<0?' (recette en moins : avoir)':'')
+      +(o.payeLe?' (réglée)':' (en attente)');
+  }
+  if(ch.type==='classer')return 'Classer en « '+texteCorr(ch.categorie)+' »'+vise;
+  if(ch.type==='regler')return 'Marquer réglée le '+fd(ch.payeLe)+vise;
+  if(ch.type==='montant')return 'Corriger le montant'+(r.op?' de '+(o.tiers||o.categorie||'la ligne')+' : '+eurc(opTTC(o))+' → ':vise+' → ')+eurc(nombreCorr(ch.ttc)||0)+' TTC';
+  if(ch.type==='echeance'){const q=ch.cherche||{}, m=r.montant!==undefined?r.montant:nombreCorr(ch.montant);
+    return 'Échéance « '+texteCorr(q.obligation||'?')+' »'+(dateCorr(q.date)?' du '+fd(q.date):'')+' réglée le '+fd(ch.regleLe)+(m?' ('+eurc(m)+')':'')+(ch.journal?', reportée au journal':'')}
+  if(ch.type==='releve')return 'Relevé de la banque : '+eurc(nombreCorr(ch.solde)||0)+' au '+fd(ch.date)+' (début de journée)';
+  const av=ch.avant||{};
+  return 'Solde d’ouverture : '+(nombreCorr(av.solde)!==null?eurc(nombreCorr(av.solde))+(dateCorr(av.le)?' au '+fd(av.le):'')+' → ':'')+eurc(nombreCorr(ch.solde)||0)+' au '+fd(ch.le);
+}
+function analyserCorrectionsDaf(data,fichier){
+  const d=dafDe(data);
+  return fichier.changements.map(ch=>{
+    const r=analyserCorrection(data,d,fichier,ch);
+    return {ch,...r,libelle:libelleCorrection(ch,r),coche:r.etat==='ok'&&ch.coche!==false&&!r.doute};
+  });
+}
+/* les lignes visées se résolvent sur les données de départ, avant toute
+   écriture : une correction appliquée juste avant (un montant changé) ne
+   fait pas perdre sa ligne à la suivante. Chaque correction se revérifie
+   ensuite sur les données du moment ; celles qui ne passent plus sont
+   rendues avec leur raison (sautees), jamais tues */
+function appliquerCorrectionsDaf(data,fichier,cochees){
+  let d=data;const faites=[], sautees=[], ajoutees=new Set();
+  const D0=dafDe(data), cibles=new Map();
+  for(const ch of fichier.changements)if(cochees&&cochees.has(ch.id)&&['classer','regler','montant'].includes(ch.type)){
+    const t=trouverOpCorrection(D0,ch.cherche);if(t.op)cibles.set(ch.id,t.op.id);
+  }
+  const majOp=(id,patch)=>{const D=dafDe(d);d=majDaf(d,{operations:D.operations.map(o=>o.id===id?{...o,...patch}:o)})};
+  for(const ch of fichier.changements){
+    if(!cochees||!cochees.has(ch.id))continue;
+    const D=dafDe(d), r=analyserCorrection(d,D,fichier,ch,{opId:cibles.get(ch.id),ajoutees});
+    if(r.etat!=='ok'){sautees.push({id:ch.id,libelle:libelleCorrection(ch,r),raison:r.raison||r.etat});continue}
+    if(ch.type==='ajout'){const id=uid();ajoutees.add(id);d=majDaf(d,{operations:[...D.operations,{...r.op,id}]})}
+    else if(ch.type==='classer')majOp(r.op.id,{categorie:ch.categorie.trim()});
+    else if(ch.type==='regler')majOp(r.op.id,{payeLe:ch.payeLe});
+    else if(ch.type==='montant'){const n=nombreCorr(ch.ttc), t=opTaux(r.op);
+      majOp(r.op.id,{ht:r2(n/(1+t/100)),tva:t,ttc:n,tvaMontant:undefined})}
+    else if(ch.type==='echeance'){
+      const e2={...r.e,montant:r.montant,statut:'regle',regleLe:ch.regleLe};
+      const oe=ch.journal?opReglementEcheance(e2,ch.regleLe):null;
+      if(oe)ajoutees.add(oe.id);
+      d=majDaf(d,{operations:oe?[...D.operations,oe]:D.operations,echeances:D.echeances.map(x=>x.id===r.e.id?e2:x)});
+    }
+    else if(ch.type==='releve')d=majDaf(d,{releves:[...D.releves,{id:uid(),date:ch.date,solde:nombreCorr(ch.solde),src:srcCorrection(fichier,ch)}]});
+    else if(ch.type==='ouverture')d=majDaf(d,{soldeOuverture:nombreCorr(ch.solde),soldeLe:ch.le});
+    faites.push(ch.id);
+  }
+  if(faites.length){const D=dafDe(d);
+    d=majDaf(d,{corrections:[...D.corrections,{id:fichier.id,titre:fichier.titre,le:today(),faites}]})}
+  return {data:d,faites,sautees};
+}
+
 /* ---------- l'export CSV du suivi des chantiers ----------
    Repris tel quel de l'ancien onglet (budget client, engagé, facturé au
    client, rétrocessions) : les chiffres ne s'affichent plus dans FINANCES,
@@ -34577,7 +34839,7 @@ function FacturesEmises({data,save,open,avecRetro}){
   const jour=today();
   const dataRef=useRef(data);dataRef.current=data;
   const [filtre,setFiltre]=useState('attente');
-  const [annee,setAnnee]=useState(jour.slice(0,4));
+  const [annee,setAnnee]=useState(()=>anneeActivite(data,jour,avecRetro));
   const [detail,setDetail]=useState(null);
   const [ajout,setAjout]=useState(null);
   const [toutes,setToutes]=useState(false);
@@ -34595,7 +34857,7 @@ function FacturesEmises({data,save,open,avecRetro}){
   const aClasser=avecRetro?recettesAClasser(data,D):[];
   /* plus rien à rapprocher : le filtre « Aussi au journal » revient à « À encaisser » */
   const filtreV=filtre==='doublons'&&!D.size?'attente':filtre;
-  const annees=[...new Set([jour.slice(0,4),...L.map(fe=>fe.date.slice(0,4)).filter(Boolean)])].sort().reverse();
+  const annees=[...new Set([jour.slice(0,4),annee,...L.map(fe=>fe.date.slice(0,4))])].filter(a=>/^\d{4}$/.test(a)).sort().reverse();
   const dansAnnee=d=>annee==='toutes'||String(d||'').slice(0,4)===annee;
   const factHT=sommeC(L.filter(fe=>annee==='toutes'||dansAnnee(fe.date)),fe=>fe.ht);
   const encTTC=sommeC(L.filter(fe=>fe.st==='encaissee'&&dansAnnee(fe.payeeLe)),fe=>fe.ttc);
@@ -35028,7 +35290,22 @@ function Previsionnel({data,save}){
 /* ---------- la trésorerie : solde, mois par mois, synthèse, TVA ---------- */
 function Tresorerie({data,save}){
   const d=dafDe(data), jour=today();
-  const [annee,setAnnee]=useState(+jour.slice(0,4));
+  const [annee,setAnnee]=useState(()=>+anneeActivite(data,jour,true,true));
+  const [releve,setReleve]=useState({date:'',solde:''});
+  const dataRef=useRef(data);dataRef.current=data;
+  const ajouterReleve=()=>{
+    const so=nombreCorr(releve.solde);
+    if(!dateCorr(releve.date)||so===null)return;
+    const D=dafDe(dataRef.current), meme=D.releves.find(r=>r.date===releve.date);
+    if(meme&&!confirm('Un relevé du '+fd(releve.date)+' porte déjà '+eurc(+meme.solde||0)+'. Le remplacer par '+eurc(so)+' ?'))return;
+    save(majDaf(dataRef.current,{releves:[...D.releves.filter(r=>r.date!==releve.date),{id:uid(),date:releve.date,solde:so}]}));
+    setReleve({date:'',solde:''});
+  };
+  /* un relevé venu d'un fichier de corrections, retiré : le fichier ne le
+     repropose pas (retirees) */
+  const retirerReleve=r=>{if(!confirm('Retirer le relevé du '+fd(r.date)+' ('+eurc(+r.solde||0)+') ?'))return;
+    const D=dafDe(dataRef.current);
+    save(majDaf(dataRef.current,{releves:D.releves.filter(x=>x!==r&&(!r.id||x.id!==r.id)),...(r.src?{retirees:[...D.retirees,r.src]}:{})}))};
   const [periode,setPeriode]=useState('annee');
   const up=patch=>save(majDaf(data,patch));
   const solde=soldeAu(data,jour,true);
@@ -35052,7 +35329,8 @@ function Tresorerie({data,save}){
           onChange={e=>up({soldeOuverture:e.target.value===''?'':+e.target.value})}/></Fld>
         <Fld label="AU (DÉBUT DE JOURNÉE)"><ChampDate value={d.soldeLe||''} onChange={v=>up({soldeLe:v})}/></Fld>
       </div>
-      <div className="xs mut" style={{margin:'-4px 0 8px',lineHeight:1.5}}>Le solde relevé sur le compte à cette date ; tout ce qui est encaissé ou payé à partir de ce jour s’y ajoute.</div>
+      <div className="xs mut" style={{margin:'-4px 0 8px',lineHeight:1.5}}>Le solde relevé sur le compte à cette date ; tout ce qui est encaissé ou payé à partir de ce jour s’y ajoute.
+        Un relevé plus récent de la banque se note plus bas : le solde repart de lui.</div>
       <div className="g2 fin-g">
         <Fld label="PROVISION SOCIALE ET FISCALE (%)"><input className="in" type="number" step="0.5" placeholder={String(DAF_PROVISION_DEFAUT)}
           value={num(d.provisionPct)} onChange={e=>up({provisionPct:e.target.value===''?'':+e.target.value})}/></Fld>
@@ -35066,6 +35344,27 @@ function Tresorerie({data,save}){
       <Fld label="SOCIÉTÉ CRÉÉE LE"><ChampDate value={dateCreationCP(data)} onChange={v=>up({creationLe:v})}/></Fld>
       <div className="xs mut" style={{margin:'-4px 0 0',lineHeight:1.5}}>Les factures datées d’avant ont été émises par l’activité précédente : elles restent sur leur chantier,
         hors des factures, du solde et du chiffre d’affaires de la société.</div>
+    </div>
+    <div className="card" style={{marginTop:8,borderLeft:'3px solid '+NAVY}}>
+      <div className="b sm" style={{color:NAVY,marginBottom:4}}>Relevés de la banque</div>
+      <div className="xs mut" style={{lineHeight:1.5,marginBottom:6}}>Le solde lu sur le compte un jour donné, en début de journée (celui du soir d’avant).
+        Le solde de l’application repart du dernier relevé ; l’écart dit ce qui manque au journal avant lui (une opération absente, non réglée, ou réglée à tort).</div>
+      {[...d.releves].sort((a,b)=>String(b.date).localeCompare(String(a.date))).map(r=>{const e=ecartReleve(data,r,true), ok=e&&Math.abs(e.ecart)<0.005;
+        return <div key={r.id||r.date} className="sp xs fin-releve" style={{gap:8,padding:'5px 0',borderBottom:'1px solid '+RULE,alignItems:'center',flexWrap:'wrap'}}>
+          <span style={{minWidth:0}}><b>{fd(r.date)}</b> · {eurc(+r.solde||0)}
+            {e?<span style={{color:ok?GREEN:TERRA}}> — {ok?'le journal concorde':'écart de '+eurc(e.ecart)+(e.ecart<0?' (le journal donnait plus : '+eurc(e.calcule)+')':' (le journal donnait '+eurc(e.calcule)+')')}</span>
+              :<span className="mut"> — premier point de départ</span>}</span>
+          <button className="btn dg s" onClick={()=>retirerReleve(r)}>Retirer</button>
+        </div>})}
+      <div className="row" style={{gap:8,marginTop:6,flexWrap:'wrap',alignItems:'flex-end'}}>
+        {/* un champ simple, écrit à chaque frappe : la date lue au clic sur
+            « Noter le relevé » est celle affichée (ChampDate n'écrit qu'après
+            la fin du clic) */}
+        <Fld label="RELEVÉ DU (DÉBUT DE JOURNÉE)"><input className="in" type="date" value={releve.date}
+          onChange={e=>{const v=e.target.value;setReleve(x=>({...x,date:v}))}}/></Fld>
+        <Fld label="SOLDE (€)"><input className="in" type="number" step="0.01" value={releve.solde} onChange={e=>{const v=e.target.value;setReleve(x=>({...x,solde:v}))}}/></Fld>
+        <button className="btn s" disabled={!dateCorr(releve.date)||nombreCorr(releve.solde)===null} onClick={ajouterReleve} style={{marginBottom:10}}>Noter le relevé</button>
+      </div>
     </div>
     <div className="g2 fin-g" style={{marginTop:8}}>
       <Stat l="Trésorerie disponible aujourd’hui" v={solde===null?'solde à saisir':eur(solde)} c={solde<0?TERRA:NAVY}/>
@@ -35138,6 +35437,7 @@ function Tresorerie({data,save}){
     </div>
 
     <ImportDaf data={data} save={save}/>
+    <CorrectionsDaf data={data} save={save}/>
   </div>;
 }
 
@@ -35320,6 +35620,9 @@ const categorieEcheance=obl=>{const n=rechercheNorme(obl);
   if(/\bis\b|impot sur les societes|2571|2572/.test(n))return {type:'interne',categorie:'Acompte IS',nature:'Mouvement interne',sens:'sortie'};
   return {type:'depense',categorie:'Divers',nature:'Charge variable'};
 };
+/* le règlement d'une échéance, reporté au journal (une fois : src) */
+const opReglementEcheance=(e,le)=>({id:uid(),src:'echeance:'+e.id,date:le,payeLe:le,ht:r2(e.montant),tva:0,tiers:'Administration fiscale',projet:'',
+  description:[e.obligation,e.formulaire,e.periode].filter(Boolean).join(' — '),echeanceLe:dateIso(e.date)?e.date:'',...categorieEcheance(e.obligation)});
 function EcheancesFiscales({data,save}){
   const d=dafDe(data), jour=today();
   const dataRef=useRef(data);dataRef.current=data;
@@ -35339,8 +35642,7 @@ function EcheancesFiscales({data,save}){
     if(deja&&!confirm('Le journal porte déjà une sortie de '+eurc(opTTC(deja))+' le '+fd(deja.payeLe||deja.date)
       +' ('+(deja.categorie||deja.description||'sans catégorie')+'). Si c’est ce règlement, il compterait deux fois. Reporter quand même ?'))return;
     const le=dateIso(e.regleLe)?e.regleLe:jour;
-    const op={id:uid(),src:'echeance:'+e.id,date:le,payeLe:le,ht:r2(e.montant),tva:0,tiers:'Administration fiscale',projet:'',
-      description:[e.obligation,e.formulaire,e.periode].filter(Boolean).join(' — '),echeanceLe:dateIso(e.date)?e.date:'',...categorieEcheance(e.obligation)};
+    const op=opReglementEcheance(e,le);
     const d2=dafDe(dataRef.current);
     save(majDaf(dataRef.current,{operations:[...d2.operations,op],echeances:d2.echeances.map(x=>x.id===e.id?{...x,statut:'regle',regleLe:le}:x)}));
   };
@@ -35518,6 +35820,71 @@ function ImportDaf({data,save}){
       <div className="row" style={{gap:8,marginTop:8,flexWrap:'wrap'}}>
         <button className="btn s" onClick={importer}>Importer</button>
         <button className="btn gh s" onClick={()=>{setLu(null);setChoix(null)}}>Annuler</button>
+      </div>
+    </div>}
+  </div>;
+}
+
+/* ---------- corrections préparées : aperçu, puis « Appliquer » ---------- */
+const CORR_ETATS={ok:['à appliquer',NAVY],fait:['déjà fait',GREEN],conflit:['non appliquée',TERRA],introuvable:['introuvable',AMBER],invalide:['illisible',TERRA]};
+function CorrectionsDaf({data,save}){
+  const [lu,setLu]=useState(null);
+  const [coches,setCoches]=useState(null);
+  /* les doutes que l'utilisateur a vus en cochant : un doute apparu après
+     (le classeur importé entre-temps) décoche la case tant qu'il ne l'a pas
+     recochée */
+  const [vus,setVus]=useState(()=>new Set());
+  const [err,setErr]=useState('');
+  const [fait,setFait]=useState(null);
+  const dataRef=useRef(data);dataRef.current=data;
+  const lire=async files=>{
+    const f=files&&files[0];if(!f)return;
+    setErr('');setFait(null);setLu(null);setVus(new Set());
+    let texte='';
+    try{texte=await f.text()}catch(e){setErr('Ce fichier ne se lit pas.');return}
+    const r=lireCorrectionsDaf(texte);
+    if(r.erreur){setErr(r.erreur);return}
+    setLu(r);
+    setCoches(new Set(analyserCorrectionsDaf(dataRef.current,r).filter(a=>a.coche).map(a=>a.ch.id)));
+  };
+  /* recalculé à chaque rendu : une saisie faite entre-temps se voit */
+  const A=lu?analyserCorrectionsDaf(data,lu):[];
+  const actif=a=>a.etat==='ok'&&!!coches&&coches.has(a.ch.id)&&(!a.doute||vus.has(a.ch.id));
+  const n=A.filter(actif).length;
+  const deja=lu&&dafDe(data).corrections.filter(c=>c.id===lu.id);
+  const appliquer=()=>{
+    const res=appliquerCorrectionsDaf(dataRef.current,lu,new Set(A.filter(actif).map(a=>a.ch.id)));
+    save(res.data);
+    setFait({n:res.faites.length,titre:lu.titre,sautees:res.sautees});setLu(null);setCoches(null);
+  };
+  const basculer=a=>{const id=a.ch.id, on=!actif(a);
+    setCoches(c=>{const x=new Set(c);on?x.add(id):x.delete(id);return x});
+    if(on&&a.doute)setVus(v=>new Set(v).add(id))};
+  return <div className="card" style={{marginTop:8,borderLeft:'3px solid '+NAVY}}>
+    <div className="b sm" style={{color:NAVY,marginBottom:4}}>Corrections préparées</div>
+    <div className="xs mut" style={{lineHeight:1.5,marginBottom:8}}>Un fichier de corrections (.json) préparé pour vous, par exemple d’après un relevé de banque :
+      opérations à ajouter, à classer ou à marquer réglées, échéance réglée, solde relevé. Rien ne change avant « Appliquer » ;
+      une saisie déjà faite n’est jamais remplacée.</div>
+    {fait&&<div className="xs" style={{marginBottom:6,lineHeight:1.5}}>
+      <div style={{color:fait.n?GREEN:AMBER}}>{fait.n?fait.n+' correction'+(fait.n>1?'s':'')+' appliquée'+(fait.n>1?'s':'')+' (« '+fait.titre+' »).':'Aucune correction appliquée.'}</div>
+      {!!fait.sautees.length&&<div style={{color:TERRA}}>Non appliquée{fait.sautees.length>1?'s':''} au dernier moment (les données avaient changé) :
+        {fait.sautees.map(x=><div key={x.id}>• {x.libelle} — {x.raison}</div>)}</div>}</div>}
+    {err&&<div className="xs" style={{color:TERRA,marginBottom:6}}>{err}</div>}
+    {!lu&&<ZoneDepot titre="Déposer le fichier de corrections (.json)" accept=".json,application/json" onFiles={lire}/>}
+    {lu&&<div className="xs" style={{lineHeight:1.5}}>
+      <div className="b" style={{marginBottom:2}}>{lu.titre}{lu.prepareLe?' — préparé le '+fd(lu.prepareLe):''}</div>
+      {!!deja.length&&<div style={{color:AMBER,marginBottom:4}}>Ce fichier a déjà été appliqué le {deja.map(c=>fd(c.le)).join(', ')} : ce qui est fait est dit « déjà fait ».</div>}
+      {A.map(a=>{const [et,c]=CORR_ETATS[a.etat]||[a.etat,MUTED];
+        return <label key={a.ch.id} className="row fin-corr" style={{gap:6,alignItems:'flex-start',padding:'6px 0',borderBottom:'1px solid '+RULE}}>
+          <input type="checkbox" disabled={a.etat!=='ok'} checked={actif(a)} onChange={()=>basculer(a)} style={{marginTop:2}}/>
+          <span style={{minWidth:0,overflowWrap:'anywhere'}}>{a.libelle}
+            <span style={{color:c}}> — {et}{a.raison?' : '+a.raison:''}</span>
+            {a.doute&&<span style={{display:'block',color:AMBER}}>⚠ {a.doute}</span>}
+            {typeof a.ch.note==='string'&&a.ch.note&&<span className="mut" style={{display:'block'}}>{a.ch.note}</span>}</span>
+        </label>})}
+      <div className="row" style={{gap:8,marginTop:8,flexWrap:'wrap'}}>
+        <button className="btn s" disabled={!n} onClick={appliquer}>Appliquer {n} correction{n>1?'s':''}</button>
+        <button className="btn gh s" onClick={()=>{setLu(null);setCoches(null)}}>Annuler</button>
       </div>
     </div>}
   </div>;

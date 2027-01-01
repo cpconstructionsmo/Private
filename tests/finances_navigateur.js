@@ -5,7 +5,9 @@
    (classeur fictif), et sur iPhone une page qui ne déborde pas sur le côté ;
    sur iPhone encore, les factures d'avant la création de la société mises à
    part, un apport d'affaires noté au journal, une recette à classer et une
-   facture aussi notée au journal, rapprochée. Données toutes fictives. */
+   facture aussi notée au journal, rapprochée ; dans Trésorerie, un fichier
+   de corrections préparées importé après aperçu et le relevé de la banque
+   avec son écart. Données toutes fictives. */
 require('fs').mkdirSync(require('os').tmpdir()+'/cp-tests',{recursive:true});
 const {chromium,devices}=require('playwright-core');const fs=require('fs');const path=require('path');
 const {charger}=require('./harness');
@@ -172,6 +174,31 @@ const deborde=p=>p.evaluate(()=>document.documentElement.scrollWidth-document.do
     chk(await deborde(p)<=1,'encaissées : la page ne déborde pas sur le côté');
     await p.screenshot({path:OUT+'finances_iphone_apports.png',fullPage:true});
     chk(!erreurs.length,'aucune erreur JavaScript (iPhone, journal) '+erreurs.join(' | '));
+    await ctx.close();
+  }
+  /* 4. sur un iPhone : corrections préparées et relevé de la banque */
+  {
+    const D3={...DATA2,daf:{...DATA2.daf,soldeOuverture:100,soldeLe:'2026-01-01'}};
+    const {ctx,p,erreurs}=await ouvrir(b,{...devices['iPhone 13']},false,D3);
+    await onglet(p,'Trésorerie');
+    const fichier={format:'cp-daf-corrections',version:1,id:'demo-navigateur',titre:'Relevé fictif',changements:[
+      {id:'a',type:'classer',cherche:{src:'daf:o2'},categorie:"Apport d'affaires - Artisan / Entreprise"},
+      {id:'b',type:'ajout',op:{date:'2026-12-28',type:'depense',categorie:'Logiciel - Bureautique',tiers:'Éditeur Démo',description:'Abonnement à préciser, avec un libellé assez long pour passer à la ligne sur un téléphone',ht:10,tva:20,payeLe:'2026-12-28'}},
+      {id:'c',type:'releve',date:'2027-01-01',solde:2000,note:'Solde du compte au soir du 31/12.'}]};
+    await p.setInputFiles('main >> text=Déposer le fichier de corrections (.json) >> xpath=ancestor::*[.//input[@type="file"]][1] >> input[type=file]',
+      {name:'corrections.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fichier))});
+    await p.waitForSelector('main button:has-text("Appliquer 3 corrections")');
+    chk(await deborde(p)<=1,'aperçu des corrections : la page ne déborde pas sur le côté');
+    await p.screenshot({path:OUT+'finances_iphone_corrections.png',fullPage:true});
+    await p.click('main button:has-text("Appliquer 3 corrections")');
+    const d=await dernier(p);
+    chk(d&&d.daf.operations.find(o=>o.id==='o2').categorie==="Apport d'affaires - Artisan / Entreprise"&&d.daf.operations.some(o=>o.src==='corr:demo-navigateur:b')
+      &&d.daf.releves.length===1&&d.daf.releves[0].solde===2000,'appliqué : classée, ajoutée, relevé noté');
+    const t=await p.textContent('main');
+    chk(/3 corrections appliquées/.test(t)&&/01\/01\/2027 · 2\s?000,00\s?€ — écart de/.test(t),'l’écart du relevé s’affiche');
+    chk(await deborde(p)<=1,'relevé : la page ne déborde pas sur le côté');
+    await p.screenshot({path:OUT+'finances_iphone_releve.png',fullPage:true});
+    chk(!erreurs.length,'aucune erreur JavaScript (iPhone, corrections) '+erreurs.join(' | '));
     await ctx.close();
   }
   await b.close();
