@@ -427,6 +427,35 @@ qu'on ait à les redire.
   chantier sans prospect ; PV et fin de mission par `pvMaitreOuvrage`, le
   second client du chantier l'emportant sur celui du prospect). Sans second
   client, rien ne change. Tests : `t_chantier_client2.js`.
+- **Finances** (onglet FINANCES, `Bilan`, demande de CP, janvier 2027) :
+  recentré sur les factures ÉMISES par CP Constructions — honoraires
+  (`ch.honoFactures`) et rétrocessions, facture par facture
+  (`x.retroFactures` sur le lot ou la commande, `retroFacture` tenu à leur
+  somme ; l'ancien montant saisi reste lisible, ligne « saisie d'avant »,
+  `retroFacturesDe`). Budget client, engagé, coût de l'ouvrage et facturation
+  des entreprises ne s'y affichent plus (fiche du chantier). Chaque facture :
+  échéance (`echeanceLe`, d'office date + 15 jours pour les honoraires,
+  `HONO_DELAI_PAIEMENT`, + 30 jours pour les rétrocessions), encaissement
+  (`payeeLe`), statut (`factureStatut`), aussi dans l'onglet HONORAIRES du
+  chantier. Rétrocession exigible = taux × ce que l'entreprise a déjà facturé
+  (`retroSituation`). Prévisionnel mois par mois (`previsionnel`) : échéancier
+  des honoraires du contrat daté par le planning (jalons), sinon les pièces
+  cochées (`facturationHonoPrevue`, date choisie gardée dans
+  `ch.facturationDates`), rétrocessions exigibles puis à la fin du lot
+  (`facturationRetroPrevue`), sorties du journal, frais fixes, échéances
+  fiscales ; ce qui n'a pas de date est « à dater », jamais inventé. Le
+  tableau DAF est tenu dans l'application (`data.daf` : journal des
+  opérations, frais fixes, échéances fiscales, solde du compte à une date,
+  provision, objectif, exercice ; catégories `DAF_CATEGORIES`) : solde réel
+  (`soldeAu`), trésorerie par mois, résultat estimé, TVA sur les
+  encaissements. Reprise du classeur Excel une fois (`dafDepuisClasseur` : lu
+  par ses titres de colonnes ; `appliquerImportDaf` : aperçu d'abord, rien de
+  saisi remplacé, second import sans doublon, recettes déjà saisies comme
+  factures rapprochées et non recopiées, `rapprocherRecettesDaf`). Réservé aux
+  comptes qui voient les rétrocessions (`voitRetro`) : les autres n'ont que
+  les factures d'honoraires. Les chiffres réels du classeur ne vont jamais
+  dans le dépôt (tests fictifs). Tests : `t_finances.js`,
+  `finances_navigateur.js`.
 - **Rétrocessions réservées** (RÉGLAGES › Rétrocessions, `RetroReserveesReglage`,
   `data.retroReservees` : adresses de connexion) : pour les autres comptes
   (`voitRetro(data)` faux), aucune rétrocession ne s'affiche — champ du lot
