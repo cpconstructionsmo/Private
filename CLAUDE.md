@@ -476,8 +476,43 @@ qu'on ait à les redire.
   fonction (données du moment, après un envoi au Drive). Réservé aux
   comptes qui voient les rétrocessions (`voitRetro`) : les autres n'ont que
   les factures d'honoraires. Les chiffres réels du classeur ne vont jamais
-  dans le dépôt (tests fictifs). Tests : `t_finances.js`,
-  `finances_navigateur.js`.
+  dans le dépôt (tests fictifs). Société créée le 8 janvier 2026
+  (`CP_CREATION_DEFAUT`, réglable dans Trésorerie : `daf.creationLe`,
+  `dateCreationCP`) : une facture datée d'avant (activité précédente) reste
+  sur son chantier et dans ses honoraires facturés (échéancier du contrat),
+  mais sort des factures, encaissements, chiffre d'affaires, créances et du
+  prévisionnel de la société (`facturesEmisesCP` la filtre,
+  `facturesAvantCreation` les liste à part, `facturesEmisesToutes` pour la
+  suppression d'un chantier) ; l'onglet HONORAIRES le dit, FINANCES aussi
+  (une facture d'avant encaissée après la création : à noter au journal si
+  l'argent est arrivé sur le compte) ; à l'import, la recette qui règle une
+  facture d'avant est à choisir (`ambigus`), jamais donnée à une autre
+  facture ni versée au journal d'office. Factures notées au
+  journal (`facturesDuJournal`, pour qui voit les rétrocessions) : les
+  recettes d'honoraires, d'apport d'affaires (assureur, fournisseur,
+  constructeur) ou de rétrocession (jamais d'un confrère) s'affichent avec
+  les factures émises, la ligne du journal restant la seule écriture
+  (`majFactureJournal` la modifie ; TVA vidée = 20 %, HT retouché refait la
+  TVA ; échéance à 15 ou 30 jours, jamais figée, `opEcheance`) ;
+  « + Apport d'affaires » en crée une ; une recette sans catégorie se
+  propose à classer (`recettesAClasser`, `pasFacture`), sauf si elle est
+  peut-être le règlement d'une facture. Une facture de chantier aussi notée
+  au journal (même montant, même famille, même chantier — par le projet de
+  la ligne s'il est rempli, sinon par le client nommé en entier ; pour une
+  rétrocession, tiers = l'entreprise du lot ; jamais une ligne qui cite le
+  numéro d'une autre facture ; toute date si à encaisser, numéro cité ou
+  encaissement à 5 jours sinon : `doublonsJournal`, `lignePourFacture`) est
+  signalée, jamais rapprochée d'office : « C'est elle »
+  (`rapprocherFactureJournal` : l'encaissement passe à la facture, la ligne
+  quitte le journal, clé gardée dans `rapprochees` ; rien si la facture a
+  disparu) ; « Encaissée aujourd'hui » ou une date d'encaissement posée sur
+  elle demande d'abord confirmation ; « Les marquer encaissées » rapproche
+  seulement une recette encaissée, au plus tôt une semaine avant la facture
+  et candidate d'aucune autre facture, laisse les autres cas, sinon
+  l'échéance (`planEncaissementRetard`). Une ligne reprise du classeur
+  supprimée ou rapprochée ne revient pas à l'import (`retirerOpJournal`,
+  `daf.retirees`) ; corrigée dans Excel, elle est signalée
+  (`daf.sorties`, lues par `dafLignesModifiees`). Tests : `t_finances.js`, `finances_navigateur.js`.
 - **Rétrocessions réservées** (RÉGLAGES › Rétrocessions, `RetroReserveesReglage`,
   `data.retroReservees` : adresses de connexion) : pour les autres comptes
   (`voitRetro(data)` faux), aucune rétrocession ne s'affiche — champ du lot
