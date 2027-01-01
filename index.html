@@ -11704,9 +11704,12 @@ function Chantiers({data,save,open}){
         /* comptées : toute facture qui pèse dans FINANCES (datée, encaissée ou
            d'un montant) ; les rétrocessions seulement pour qui les voit */
         const vr=voitRetro(data);
-        const nF=facturesEmisesCP(data,vr).filter(fe=>fe.chantierId===f.id&&(dateIso(fe.date)||dateIso(fe.payeeLe)||Math.abs(+fe.ht||0)>0)).length;
-        if(nF&&!confirm('Supprimer le chantier « '+(f.nom||'sans nom')+' » ? Ses '+nF+' facture'+(nF>1?'s':'')
-          +(vr?' d’honoraires et de rétrocession':' d’honoraires')+' sortiront aussi du suivi financier (encaissements, solde, chiffre d’affaires).'))return;
+        const nF=facturesEmisesCP(data,true).filter(fe=>fe.chantierId===f.id&&(dateIso(fe.date)||dateIso(fe.payeeLe)||Math.abs(+fe.ht||0)>0)).length;
+        /* un compte qui ne voit pas les rétrocessions : la question est
+           toujours posée, sans chiffre (elle ne dit pas s'il y en a) */
+        if(vr?(nF&&!confirm('Supprimer le chantier « '+(f.nom||'sans nom')+' » ? Ses '+nF+' facture'+(nF>1?'s':'')
+            +' d’honoraires et de rétrocession sortiront aussi du suivi financier (encaissements, solde, chiffre d’affaires).'))
+          :!confirm('Supprimer le chantier « '+(f.nom||'sans nom')+' » ? Ses lots, achats, photos et les factures suivies dans FINANCES partiront avec lui.'))return;
         save({...data,chantiers:data.chantiers.filter(c=>c.id!==f.id),marches:data.marches.filter(m=>m.chantierId!==f.id),photos:data.photos.filter(p=>p.chantierId!==f.id),commandes:data.commandes.filter(c=>c.chantierId!==f.id)});setF(null)}:null}/>
     </div>}
     {!data.chantiers.length&&!f&&<Empty>Aucun chantier. Ajoutez le premier avec « + Chantier ».</Empty>}
@@ -15414,9 +15417,11 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
       </RubriqueLot>
       <DriveStatus/>
       <Acts onSave={ok} onCancel={()=>setF(null)} onDel={f.id?()=>{
-        /* seulement pour qui voit les rétrocessions (réservées) */
-        const nF=voitRetro(data)?retroFacturesDe((data.marches||[]).find(m=>m.id===f.id)||{}).filter(x=>dateIso(x.date)||dateIso(x.payeeLe)||Math.abs(+x.montant||0)>0).length:0;
-        if(nF&&!confirm('Supprimer ce lot ? Ses '+nF+' facture'+(nF>1?'s':'')+' de rétrocession sortiront aussi du suivi financier (encaissements, solde, chiffre d’affaires).'))return;
+        /* un compte qui ne voit pas les rétrocessions (réservées) : la
+           question est toujours posée, sans chiffre (elle ne dit pas s'il y en a) */
+        const nF=retroFacturesDe((data.marches||[]).find(m=>m.id===f.id)||{}).filter(x=>dateIso(x.date)||dateIso(x.payeeLe)||Math.abs(+x.montant||0)>0).length;
+        if(voitRetro(data)?(nF&&!confirm('Supprimer ce lot ? Ses '+nF+' facture'+(nF>1?'s':'')+' de rétrocession sortiront aussi du suivi financier (encaissements, solde, chiffre d’affaires).'))
+          :!confirm('Supprimer ce lot ? Sa fiche et ce qui y est suivi partiront avec.'))return;
         save({...data,marches:data.marches.filter(m=>m.id!==f.id)});setF(null)}:null}/>
     </div>:null;
   return <div>
@@ -17018,9 +17023,11 @@ function Commandes({data,ch,save,ouvrir,onOuvert}){
       </Fld>
       <DriveStatus/>
       <Acts onSave={ok} onCancel={()=>{setF(null);setLuFact(null);setEstimatif(false)}} onDel={f.id?()=>{
-        /* seulement pour qui voit les rétrocessions (réservées) */
-        const nF=voitRetro(data)?retroFacturesDe((data.commandes||[]).find(c=>c.id===f.id)||{}).filter(x=>dateIso(x.date)||dateIso(x.payeeLe)||Math.abs(+x.montant||0)>0).length:0;
-        if(nF&&!confirm('Supprimer cet achat ? Ses '+nF+' facture'+(nF>1?'s':'')+' de rétrocession sortiront aussi du suivi financier (encaissements, solde, chiffre d’affaires).'))return;
+        /* un compte qui ne voit pas les rétrocessions (réservées) : la
+           question est toujours posée, sans chiffre (elle ne dit pas s'il y en a) */
+        const nF=retroFacturesDe((data.commandes||[]).find(c=>c.id===f.id)||{}).filter(x=>dateIso(x.date)||dateIso(x.payeeLe)||Math.abs(+x.montant||0)>0).length;
+        if(voitRetro(data)?(nF&&!confirm('Supprimer cet achat ? Ses '+nF+' facture'+(nF>1?'s':'')+' de rétrocession sortiront aussi du suivi financier (encaissements, solde, chiffre d’affaires).'))
+          :!confirm('Supprimer cet achat ? Sa fiche et ce qui y est suivi partiront avec.'))return;
         save({...data,commandes:data.commandes.filter(c=>c.id!==f.id)});setF(null)}:null}/>
     </div>:null;
   return <div>
@@ -33534,22 +33541,42 @@ function facturationHonoPrevue(ch,data,jour){
     const d=dateIso(choisi)?{date:choisi,source:'date choisie'}
       :estProrata(e)?{date:dateOuvertureChantier(ch),source:''}:dateEcheanceHono(ch,data,e,jour);
     parts.push({e,i,mt,...d})});
-  /* les honoraires d'avenant : couverts d'abord par les factures qui les
-     nomment (« Honoraires des avenants validés », proposé par l'application,
-     « honoraires avenant n° 1 »…), le reste à la suite du contrat — une
-     facture qui ne dit pas ce qu'elle règle solde les phases dans l'ordre.
-     Sans cela, un avenant déjà facturé restait dû (il passait derrière la
-     direction des travaux au prorata, que sa facture couvrait à la place),
-     ou une phase facturée restait à dater. */
-  let couvert=r2(honoFactureHT(ch)), avReste=0;
+  /* les honoraires d'avenant. Une facture ne dit pas toujours ce qu'elle
+     règle (« Lire des factures » laisse le libellé vide) : on s'en tient à ce
+     qui est sûr.
+     - Une facture qui nomme l'avenant (« Honoraires des avenants validés »,
+       proposé par l'application, « avenant n° 1 », « AV-001 ») le couvre.
+     - Une facture antérieure au report de l'avenant ne peut pas le régler :
+       elle solde les phases, dans l'ordre (non datée : de même).
+     - Les autres factures règlent d'abord l'avenant, là où le contrat en
+       était à son report, puis la suite des phases.
+     Rien n'est couvert au-delà du facturé net (un avoir l'annule). */
+  const total=r2(honoFactureHT(ch));
+  let couvert=total, avReste=0, avDu=0, avInjecte=true, reliquat=0;
   if(av>0){
-    const nomme=r2(((ch.honoFactures)||[]).filter(f=>/avenant/.test(rechercheNorme([f.libelle,f.numero].join(' '))))
-      .reduce((s2,f)=>s2+(+f.montant||0),0));
-    const c=Math.min(Math.max(nomme,0),av);couvert=r2(couvert-c);avReste=r2(av-c);
-    if(avReste>=SOLDE_ARRONDI){const choisi=choix.hav;
-      parts.push({e:{phase:'Honoraires des avenants validés',echeance:''},i:'av',mt:avReste,
-        date:dateIso(choisi)?choisi:jour,source:dateIso(choisi)?'date choisie':'avenants validés'})}
+    const reports=((ch.avenantsClient)||[]).filter(a=>avStatut(a)==='valide'&&a.hono&&a.hono.reporteLe)
+      .map(a=>String(a.hono.reporteLe).slice(0,10)).filter(dateIso).sort();
+    const depuis=reports[0]||'';
+    const nommeAv=f=>/avenant|\bav[ -]?\d/.test(rechercheNorme([f.libelle,f.numero].join(' ')));
+    const F=((ch.honoFactures)||[]).filter(Boolean);
+    const nomme=r2(F.filter(nommeAv).reduce((s2,f)=>s2+(+f.montant||0),0));
+    const avant=r2(F.filter(f=>!nommeAv(f)&&(!dateIso(f.date)||!depuis||f.date<depuis)).reduce((s2,f)=>s2+(+f.montant||0),0));
+    const c=Math.min(Math.max(nomme,0),av,Math.max(total,0));
+    avReste=r2(av-c);
+    couvert=r2(Math.min(Math.max(avant,0),Math.max(total-c,0)));
+    reliquat=r2(Math.max(total-c-couvert,0));
+    avInjecte=!(avReste>=SOLDE_ARRONDI);
+    if(avInjecte)couvert=r2(couvert+reliquat);
   }
+  /* l'avenant prend sa place quand les factures d'avant son report sont épuisées */
+  const injecter=()=>{if(avInjecte)return;avInjecte=true;
+    const cAv=Math.min(reliquat,avReste);avDu=r2(avReste-cAv);couvert=r2(couvert+reliquat-cAv)};
+  const prendre=mt=>{
+    if(couvert<=0)injecter();
+    let c=Math.min(Math.max(couvert,0),mt);couvert=r2(couvert-c);
+    if(c<mt&&!avInjecte){injecter();const c2=Math.min(Math.max(couvert,0),mt-c);couvert=r2(couvert-c2);c=r2(c+c2)}
+    return c;
+  };
   const item=(p,ht,date,source,suffixe,choixCle)=>({cle:'h:'+ch.id+':'+p.i+(suffixe?':'+suffixe:''),
     choixCle:choixCle===undefined?'h'+p.i:choixCle,nature:'honoraires',chantierId:ch.id,chantier:ch.nom||'',
     libelle:(p.i==='av'?p.e.phase:'Phase '+(p.i+1)+'/'+E.length+' — '+p.e.phase+' ('+String(p.e.pct).replace('.',',')+' %)')
@@ -33561,13 +33588,13 @@ function facturationHonoPrevue(ch,data,jour){
          l'ouverture à la réception ; le déjà facturé couvre les premiers mois,
          les mois écoulés non facturés sont dus maintenant (en retard) */
       const a=dateOuvertureChantier(ch), b=dateReceptionChantier(ch);
-      if(!a||!b||b<a){const c=Math.min(Math.max(couvert,0),p.mt);couvert=r2(couvert-c);
+      if(!a||!b||b<a){const c=prendre(p.mt);
         const ht=r2(p.mt-c);if(ht>=SOLDE_ARRONDI)out.push(item(p,ht,'',''));continue}
       const mois=[];for(let m=a.slice(0,7);m<=b.slice(0,7);m=moisSuivant(m,1))mois.push(m);
       let reste=p.mt, acquis=0, report=0;const courant=jour.slice(0,7), pos=out.length;
       mois.forEach((m,k)=>{
         const part=k===mois.length-1?r2(reste):r2(p.mt/mois.length);reste=r2(reste-part);
-        const c=Math.min(Math.max(couvert,0),part);couvert=r2(couvert-c);
+        const c=prendre(part);
         /* quelques centimes non couverts (facture arrondie) passent au mois
            suivant : jamais une ligne « 0,07 € à facturer » */
         const ht=r2(part-c+report);report=0;if(!(ht>0))return;
@@ -33584,10 +33611,13 @@ function facturationHonoPrevue(ch,data,jour){
           dateIso(choisi)?'date choisie':'avancement des mois écoulés','acquis','h'+p.i+':acquis'))}
       continue;
     }
-    const c=Math.min(Math.max(couvert,0),p.mt);couvert=r2(couvert-c);
+    const c=prendre(p.mt);
     const ht=r2(p.mt-c);if(ht<SOLDE_ARRONDI)continue;
     out.push(item(p,ht,p.date,p.source));
   }
+  injecter();
+  if(avDu>=SOLDE_ARRONDI){const choisi=choix.hav;
+    out.push(item({e:{phase:'Honoraires des avenants validés'},i:'av'},avDu,dateIso(choisi)?choisi:jour,dateIso(choisi)?'date choisie':'avenants validés'))}
   /* l'avenant dû se montre (et se propose) avant ce qui vient plus tard */
   const j=out.findIndex(x=>x.choixCle==='hav');
   if(j>0){const [x]=out.splice(j,1);const k=out.findIndex(y=>!dateIso(y.date)||y.date>x.date);out.splice(k<0?out.length:k,0,x)}
@@ -33686,17 +33716,27 @@ const dafDe=data=>{const d=(data&&data.daf)||{};
 const dafDejaRepris=d=>new Set([...d.operations.map(o=>o.src),...d.rapprochees].filter(Boolean));
 /* une ligne du classeur corrigée dans Excel après un premier import change
    de clé (la clé tient au contenu) : elle reviendrait en double. Une ligne
-   nouvelle de même date et même montant qu'une opération importée dont la
-   clé n'est plus dans le classeur est signalée, jamais ajoutée d'office. */
+   nouvelle qui ressemble à une opération importée dont la clé n'est plus
+   dans le classeur est signalée, jamais ajoutée d'office : même date et même
+   montant (catégorie, tiers ou texte corrigés), sinon même date et même
+   catégorie (montant corrigé), sinon même contenu à une semaine près (date
+   corrigée). Les plus sûres d'abord, une opération pour une ligne. */
 function dafLignesModifiees(d,opsClasseur,nouvelles){
   const dans=new Set((opsClasseur||[]).map(o=>o.src).filter(Boolean));
   const orphelines=d.operations.filter(o=>/^daf:/.test(o.src||'')&&!dans.has(o.src));
-  const prises=new Set(), out=[];
-  for(const o of (nouvelles||[])){
-    const a=orphelines.find(x=>!prises.has(x.id)&&x.date===o.date&&Math.abs(opTTC(x)-opTTC(o))<=0.01);
-    if(a){prises.add(a.id);out.push({op:o,ancienne:a})}
+  if(!orphelines.length)return [];
+  const txt=o=>[o.categorie,o.tiers,o.description].map(normEntete).join('|');
+  const criteres=[
+    (x,o)=>x.date===o.date&&Math.abs(opTTC(x)-opTTC(o))<=0.01,
+    (x,o)=>x.date===o.date&&normEntete(x.categorie)&&normEntete(x.categorie)===normEntete(o.categorie),
+    (x,o)=>dateIso(x.date)&&dateIso(o.date)&&Math.abs(joursEntre(x.date,o.date))<=7&&Math.abs(opTTC(x)-opTTC(o))<=0.01&&txt(x)===txt(o)];
+  const prises=new Set(), trouvees=new Map();
+  for(const crit of criteres)for(const o of (nouvelles||[])){
+    if(trouvees.has(o.id))continue;
+    const a=orphelines.find(x=>!prises.has(x.id)&&crit(x,o));
+    if(a){prises.add(a.id);trouvees.set(o.id,a)}
   }
-  return out;
+  return (nouvelles||[]).filter(o=>trouvees.has(o.id)).map(o=>({op:o,ancienne:trouvees.get(o.id)}));
 }
 const dafProvision=d=>saisi(d&&d.provisionPct)?(+d.provisionPct||0):DAF_PROVISION_DEFAUT;
 const majDaf=(data,patch)=>({...data,daf:{...((data&&data.daf)||{}),...patch}});
@@ -34216,27 +34256,50 @@ function journalDafXlsx(ops){
    incomplète. Enregistrés au vol, ils déplaçaient la ligne (la suite de la
    saisie se perdait) et laissaient une fausse date, ou l'effaçaient. Rien
    n'est écrit sans frappe : une date arrivée d'un autre appareil pendant
-   qu'on est dans le champ n'est pas remplacée par l'ancienne. */
+   qu'on est dans le champ n'est pas remplacée par l'ancienne. Rien n'est
+   écrit non plus quand le champ disparaît en pleine saisie sans qu'on en
+   soit sorti (la ligne retirée par une mise à jour d'un autre appareil) : ce
+   serait sur des données dépassées (une facture ajoutée ailleurs, perdue). */
 const datePlausible=x=>x===''||(dateIso(x)&&x>='2000-01-01'&&x<='2099-12-31');
+/* sortir d'un champ en cliquant un bouton de la même carte : l'écriture
+   attend la fin du clic, sinon la carte, retriée par date, bouge entre
+   l'appui et le relâchement et le clic tombe à côté (« Réglée » non cochée) */
+let pointeurEnfonce=false;
+if(typeof document!=='undefined'&&document&&typeof document.addEventListener==='function'){
+  document.addEventListener('pointerdown',()=>{pointeurEnfonce=true},true);
+  const relache=()=>{pointeurEnfonce=false};
+  document.addEventListener('pointerup',relache,true);document.addEventListener('pointercancel',relache,true);
+}
+const apresLeClic=f=>{
+  if(!pointeurEnfonce||typeof document==='undefined'){setTimeout(f,0);return}
+  let fait=false;const une=()=>{if(fait)return;fait=true;document.removeEventListener('pointerup',suite,true);setTimeout(f,0)};
+  const suite=()=>une();document.addEventListener('pointerup',suite,true);setTimeout(une,2000);
+};
 function ChampDate({value,onChange,className,style,...reste}){
   const [v,setV]=useState(value||'');
-  const touche=useRef(false), dernier=useRef(null), rappel=useRef(onChange);rappel.current=onChange;
+  /* tour : relance le recalage après une écriture, même quand la valeur reçue
+     ne change pas (échéance vidée : celle d'office revient à l'écran) */
+  const [tour,setTour]=useState(0);
+  const touche=useRef(false), rappel=useRef(onChange);rappel.current=onChange;
   const val=useRef(value||'');val.current=value||'';
-  useEffect(()=>{if(!touche.current)setV(value||'')},[value]);
-  const valider=el=>{
+  const monte=useRef(true);useEffect(()=>()=>{monte.current=false},[]);
+  useEffect(()=>{if(!touche.current)setV(value||'')},[value,tour]);
+  const valider=(el,attendre)=>{
     if(!touche.current)return;
-    touche.current=false;dernier.current=null;
-    const x=el?el.value:v, incomplet=el&&el.validity&&el.validity.badInput;
-    if(incomplet||!datePlausible(x)){setV(val.current);return}
-    if(x!==val.current)rappel.current(x);
+    const x=el?el.value:v, incomplet=!!(el&&el.validity&&el.validity.badInput);
+    /* sorti du champ d'un clic qui ferme l'écran (un onglet) : la date
+       s'écrit quand même, avec le dernier état connu de l'écran */
+    const ecrire=()=>{
+      touche.current=false;
+      if(!incomplet&&datePlausible(x)&&x!==val.current)rappel.current(x);
+      if(monte.current)setTour(t=>t+1);
+    };
+    if(attendre)apresLeClic(ecrire);else ecrire();
   };
-  /* le champ disparaît pendant la saisie (changement d'onglet) : une date
-     complète tapée n'est pas perdue */
-  useEffect(()=>()=>{const x=dernier.current;if(touche.current&&x!==null&&dateIso(x)&&datePlausible(x)&&x!==val.current)rappel.current(x)},[]);
   return <input {...reste} type="date" className={className===undefined?'in':className} style={style} value={v}
-    onChange={e=>{touche.current=true;dernier.current=e.target.value;setV(e.target.value)}}
-    onKeyDown={e=>{if(e.key==='Enter')valider(e.target)}}
-    onBlur={e=>valider(e.target)}/>;
+    onChange={e=>{touche.current=true;setV(e.target.value)}}
+    onKeyDown={e=>{if(e.key==='Enter')valider(e.target,false)}}
+    onBlur={e=>valider(e.target,true)}/>;
 }
 const PastilleStatut=({st})=>{const s=FIN_STATUTS[st]||FIN_STATUTS.attente;
   return <span className="pill" style={{background:s.c+'1A',color:s.c,whiteSpace:'nowrap'}}>{s.l}</span>};
@@ -34355,7 +34418,7 @@ function FacturesEmises({data,save,open,avecRetro}){
     const f={montant:r2(ajout.montant),date:ajout.date,numero:ajout.numero.trim(),tva:ajout.tva===''?'':+ajout.tva};
     if(ajout.nature==='retro'){const [type,id]=ajout.lot.split(':');save(ajouterFactureRetro(dataRef.current,type,id,f))}
     else save(ajouterFactureHono(dataRef.current,ajout.chantierId,{...f,libelle:ajout.libelle||''}));
-    setAjout(null);setFiltre('attente');
+    setAjout(null);setFiltre('attente');setDetail(null);
   };
   const chAjout=ajout&&CH.find(c=>c.id===ajout.chantierId);
   const lotAjout=ajout&&ajout.nature==='retro'&&(()=>{const [type,id]=String(ajout.lot).split(':');

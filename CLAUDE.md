@@ -460,12 +460,18 @@ qu'on ait à les redire.
   se choisit, sinon la recette n'est pas importée ; recettes d'honoraires
   sans facture dites, `sansFacture`, décochées = retenues dans
   `daf.ecartees` ; ligne corrigée dans Excel après import, même date et même
-  montant qu'une opération importée disparue du classeur =
-  `dafLignesModifiees`, jamais ajoutée d'office). Échéancier : les factures
-  qui nomment l'avenant couvrent ses honoraires, les autres soldent les
-  phases dans l'ordre. Dates saisies par `ChampDate` : écrites à la sortie
-  du champ (ou Entrée), seulement une date plausible (2000–2099) ou le champ
-  vidé, jamais sans frappe. L'export CSV du
+  montant, ou même date et même catégorie, ou même contenu à une semaine
+  près, qu'une opération importée disparue du classeur = `dafLignesModifiees`,
+  jamais ajoutée d'office). Échéancier : une facture qui nomme l'avenant
+  (« avenant », « AV-001 ») couvre ses honoraires ; une facture antérieure à
+  son report solde les phases dans l'ordre ; les autres règlent l'avenant
+  puis la suite ; jamais au-delà du facturé net (avoir). Dates saisies par
+  `ChampDate` : écrites à la sortie du champ (après la fin du clic, pour que
+  la carte ne bouge pas sous le doigt) ou à Entrée, seulement une date
+  plausible (2000–2099) ou le champ vidé, jamais sans frappe ni quand le
+  champ disparaît sans qu'on en sorte. Suppression d'un chantier, d'un lot
+  ou d'un achat qui porte des factures : confirmée (texte neutre, toujours
+  posé, pour un compte qui ne voit pas les rétrocessions). L'export CSV du
   suivi des chantiers reste (`suiviChantiersCsvLignes`). `save` accepte une
   fonction (données du moment, après un envoi au Drive). Réservé aux
   comptes qui voient les rétrocessions (`voitRetro`) : les autres n'ont que

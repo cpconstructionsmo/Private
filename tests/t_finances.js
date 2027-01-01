@@ -343,12 +343,23 @@ const DAF=classeur([
   chk(!L.some(x=>x.choixCle==='hav')&&L[0].choixCle==='h4:2027-01'&&Math.abs(L[0].ht-461.54)<0.01&&L[1].choixCle==='h4:2027-02',
     'avenant déjà facturé sous son nom : plus dû ; janvier puis février au prorata (461,54 €)');
   /* neuf, phase 2 facturée sans date de jalon, avenant pas facturé : il est dû maintenant, la phase 2 n'est pas « à dater » */
-  const chN={id:'cN',nom:'Neuf',honorairesMontant:10000,typeTravaux:'neuf',avenantsClient:[av],dateOuverture:'2027-04-01',
+  const avJ={...av,hono:{...av.hono,reporteLe:'2027-01-05'}};
+  const chN={id:'cN',nom:'Neuf',honorairesMontant:10000,typeTravaux:'neuf',avenantsClient:[avJ],dateOuverture:'2027-04-01',
     docs:{contrat_moe:{fait:true,date:'2026-09-01'}},jalons:[{id:'j',label:'Obtention du permis',prevue:''}],
     honoFactures:[{id:'a',montant:1000,date:'2026-09-05'},{id:'b',montant:1000,date:'2026-11-05'}]};
   const N=M.facturationHonoPrevue(chN,base({chantiers:[chN]}),JOUR);
   chk(N[0].choixCle==='hav'&&N[0].ht===1000&&N[0].date===JOUR&&!N.some(x=>/^Phase 2\//.test(x.libelle)),
     'avenant non facturé : dû aujourd’hui, en tête ; les 2 000 € facturés couvrent les phases 1 et 2');
+  /* facture d'avenant sans libellé (« Lire des factures »), postérieure au report : elle règle l'avenant */
+  const chL={...chN,honoFactures:[...chN.honoFactures,{id:'c',montant:1000,date:'2027-01-08',numero:'F-2027-001',libelle:''}]};
+  const NL=M.facturationHonoPrevue(chL,base({chantiers:[chL]}),JOUR);
+  chk(!NL.some(x=>x.choixCle==='hav')&&/^Phase 3\//.test(NL[0].libelle)&&NL[0].date==='2027-04-01','facture sans libellé après le report : l’avenant est réglé, la phase 3 reste en avril');
+  const chA2={...chN,honoFactures:[...chN.honoFactures,{id:'c',montant:1000,date:'2026-12-01',libelle:'Honoraires AV-001'}]};
+  chk(!M.facturationHonoPrevue(chA2,base({chantiers:[chA2]}),JOUR).some(x=>x.choixCle==='hav'),'« AV-001 » nomme l’avenant, même avant son report');
+  /* une facture d'avenant annulée par un avoir qui ne la nomme pas : l'avenant redevient dû */
+  const chV={...chN,honoFactures:[{id:'c',montant:1000,date:'2027-01-06',libelle:'Honoraires avenant n° 1'},{id:'d',montant:-1000,date:'2027-01-08',libelle:'Avoir sur F-2027-001'}]};
+  const V=M.facturationHonoPrevue(chV,base({chantiers:[chV]}),JOUR);
+  chk(V.some(x=>x.choixCle==='hav'&&x.ht===1000)&&Math.abs(somme(V,x=>x.ht)-11000)<0.01,'avoir qui annule la facture d’avenant : avenant dû, total prévu = reste à facturer (11 000 €)');
 }
 /* 18. le prorata : l'avancement des mois écoulés est dû maintenant ; une date par mois */
 {
@@ -486,33 +497,40 @@ const DAF=classeur([
 /* 28. l'écran : dates plausibles seulement, journal, échéance reportée */
 {
   let recu=[];let tr;
+  const attendre=()=>new Promise(r=>setTimeout(r,5));
   TR.act(()=>{tr=TR.create(React.createElement(M.ChampDate,{value:'2027-01-05',onChange:v=>recu.push(v)}))});
   const inp=()=>tr.root.findByType('input');
   const frappe=(v,bad)=>TR.act(()=>inp().props.onChange({target:{value:v,validity:{badInput:!!bad}}}));
-  const sortie=(v,bad)=>TR.act(()=>inp().props.onBlur({target:{value:v,validity:{badInput:!!bad}}}));
+  const sortie=async(v,bad)=>{TR.act(()=>inp().props.onBlur({target:{value:v,validity:{badInput:!!bad}}}));await TR.act(async()=>{await attendre()})};
   frappe('0002-12-12');frappe('2027-01-20');frappe('',true);
   chk(!recu.length,'champ date : rien n’est enregistré pendant la frappe (0002, 20/01 en route vers le 20/11, partie incomplète)');
-  frappe('2027-11-20');sortie('2027-11-20');
+  frappe('2027-11-20');await sortie('2027-11-20');
   chk(recu.join()==='2027-11-20','la date complète s’enregistre en sortant du champ');
   TR.act(()=>tr.update(React.createElement(M.ChampDate,{value:'2027-11-20',onChange:v=>recu.push(v)})));
-  frappe('',true);sortie('',true);
+  frappe('',true);await sortie('',true);
   chk(recu.length===1&&inp().props.value==='2027-11-20','partie effacée (date incomplète) à la sortie : l’ancienne revient, rien d’effacé');
-  frappe('0020-12-12');sortie('0020-12-12');
+  frappe('0020-12-12');await sortie('0020-12-12');
   chk(recu.length===1&&inp().props.value==='2027-11-20','année impossible à la sortie : l’ancienne revient');
-  frappe('');sortie('');
+  frappe('');await sortie('');
   chk(recu[1]==='','champ vraiment vidé : la date est retirée');
+  /* vidée, mais une date d'office s'applique (échéance à 15 jours) : elle revient à l'écran */
+  chk(inp().props.value==='2027-11-20','valeur reçue inchangée après l’écriture (date d’office) : le champ la réaffiche');
   /* une date venue d'un autre appareil pendant qu'on est dans le champ, sans frappe : pas remplacée */
   recu=[];
   TR.act(()=>tr.update(React.createElement(M.ChampDate,{value:'',onChange:v=>recu.push(v)})));
   TR.act(()=>tr.update(React.createElement(M.ChampDate,{value:'2027-01-10',onChange:v=>recu.push(v)})));
-  sortie('');
+  await sortie('');
   chk(!recu.length&&inp().props.value==='2027-01-10','sortie sans frappe : rien d’écrit, la date arrivée d’ailleurs s’affiche');
-  /* Entrée valide ; le champ qui disparaît en cours de saisie garde une date complète */
   frappe('2027-02-02');TR.act(()=>inp().props.onKeyDown({key:'Enter',target:{value:'2027-02-02',validity:{badInput:false}}}));
-  chk(recu.join()==='2027-02-02','Entrée enregistre la date');
+  chk(recu.join()==='2027-02-02','Entrée enregistre la date aussitôt');
   TR.act(()=>tr.update(React.createElement(M.ChampDate,{value:'2027-02-02',onChange:v=>recu.push(v)})));
-  frappe('2027-03-03');TR.act(()=>tr.unmount());
-  chk(recu.join()==='2027-02-02,2027-03-03','champ retiré pendant la saisie : la date complète tapée est gardée');
+  frappe('2027-03-03');TR.act(()=>tr.unmount());await attendre();
+  chk(recu.join()==='2027-02-02','champ retiré en pleine saisie sans en sortir (mise à jour d’ailleurs) : rien d’écrit sur des données dépassées');
+  /* sorti d'un clic qui ferme l'écran : écrit quand même */
+  TR.act(()=>{tr=TR.create(React.createElement(M.ChampDate,{value:'2027-02-02',onChange:v=>recu.push(v)}))});
+  frappe('2027-04-04');TR.act(()=>inp().props.onBlur({target:{value:'2027-04-04',validity:{badInput:false}}}));TR.act(()=>tr.unmount());
+  await attendre();
+  chk(recu.join()==='2027-02-02,2027-04-04','sorti du champ par un clic qui ferme l’écran : la date s’écrit');
   /* journal : vider la TVA réelle, corriger le HT d'un TTC repris */
   let cur=M.majDaf(base(),{operations:[{id:'o1',date:'2027-01-08',type:'depense',categorie:'Divers',ht:100,tva:20,tvaMontant:15.5,ttc:115.5,payeLe:'2027-01-08'}]});
   const rendre=()=>React.createElement(M.JournalDaf,{data:cur,save:x=>{cur=x;TR.act(()=>tr.update(rendre()))}});
@@ -553,6 +571,7 @@ const DAF=classeur([
   const enc2=()=>tr.root.findAll(n=>n.type==='input'&&n.props.type==='date');
   TR.act(()=>enc2()[enc2().length-1].props.onChange({target:{value:'2027-01-14',validity:{badInput:false}}}));
   TR.act(()=>enc2()[enc2().length-1].props.onBlur({target:{value:'2027-01-14',validity:{badInput:false}}}));
+  await TR.act(async()=>{await new Promise(r=>setTimeout(r,5))});
   chk(tr.root.findAll(n=>n.type==='button'&&texteInst(n)==='Fermer').length===1,'facture passée encaissée depuis son détail : la carte reste ouverte');
   TR.act(()=>tr.unmount());
 }
@@ -603,6 +622,12 @@ const DAF=classeur([
   const mod=M.dafLignesModifiees(M.dafDe(imp),[neuve,autre],[neuve,autre]);
   chk(mod.length===1&&mod[0].op.id==='n'&&mod[0].ancienne.id==='x','ligne de même date et même montant qu’une opération importée disparue du classeur : signalée');
   chk(!M.dafLignesModifiees(M.dafDe(imp),[{...neuve,src:'daf:ancienne'},neuve],[neuve]).length,'l’opération importée encore dans le classeur : rien de signalé');
+  const imp2=M.majDaf(base(),{operations:[{id:'x',src:'daf:ancienne',date:'2027-01-10',type:'depense',categorie:'Loyer bureau',description:'Loyer janvier',ht:500,tva:20},
+    {id:'y',src:'daf:ancienne2',date:'2027-02-10',type:'depense',categorie:'Logiciel',description:'Abonnement',ht:50,tva:20}]});
+  const montant={id:'n3',src:'daf:n3',date:'2027-01-10',type:'depense',categorie:'Loyer bureau',description:'Loyer janvier',ht:550,tva:20};
+  const date={id:'n4',src:'daf:n4',date:'2027-02-12',type:'depense',categorie:'Logiciel',description:'Abonnement',ht:50,tva:20};
+  const mod2=M.dafLignesModifiees(M.dafDe(imp2),[montant,date],[montant,date]);
+  chk(mod2.length===2&&mod2[0].ancienne.id==='x'&&mod2[1].ancienne.id==='y','montant corrigé (même date, même catégorie) ou date corrigée (même contenu, à une semaine près) : signalés');
   const lu4={operations:[neuve,autre],fraisFixes:[],echeances:[],reglages:{},alertes:[],feuilles:[],modifiees:mod,rapprochements:[],ambigus:[],sansFacture:[]};
   const g1=M.appliquerImportDaf(imp,lu4,{...ch0,modifiees:new Set()});
   chk(M.dafDe(g1.data).operations.length===2&&g1.bilan.modifiees===1,'non cochée : pas ajoutée (le loyer de janvier n’est pas compté deux fois)');
