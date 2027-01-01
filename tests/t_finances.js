@@ -15,7 +15,10 @@ const M=charger(['Bilan','Honoraires','EMPTY','utilisateurConnecte','retroFactur
   'previsionnel','dateCellule','tauxCellule','dafDepuisClasseur','rapprocherRecettesDaf','appliquerImportDaf','lireXlsx','zipEcrire',
   'xlsxGrille','achatDepuisLot','majDaf','dafDe','facturesEmisesXlsx','journalDafXlsx','today','categorieEcheance',
   'analyserRecettesDaf','dateFinTravaux','lotVersAchat','suiviChantiersCsvLignes','JournalDaf','EcheancesFiscales','ChampDate','FacturesEmises',
-  'ImportDaf','dafLignesModifiees','dafDejaRepris']);
+  'ImportDaf','dafLignesModifiees','dafDejaRepris','facturesAvantCreation','facturesDuJournal','doublonsJournal','rapprocherFactureJournal',
+  'planEncaissementRetard','appliquerEncaissementRetard','recettesAClasser','dateCreationCP','opEcheance','honoFactureHT','Tresorerie'],{confirm:m=>REPONSE_CONFIRM(m)});
+/* confirm accepte d'office ; un test peut le faire refuser et lire la question */
+let REPONSE_CONFIRM=()=>true;
 const MOI='patron@example.fr', AUTRE='collegue@example.fr';
 const JOUR='2027-01-15';
 const chA={id:'cA',nom:'Maison Fictive A',client:'M. Fictif',tva:10,honorairesMontant:10000,typeTravaux:'neuf',
@@ -679,6 +682,192 @@ const DAF=classeur([
   TR.act(()=>tr.root.findAll(n=>n.type==='button'&&/^Encaissées/.test(texteInst(n)))[0].props.onClick());
   chk(!tr.root.findAll(n=>n.type==='button'&&texteInst(n)==='Fermer').length,'autre filtre : le détail se referme (la facture en attente ne se mêle pas aux encaissées)');
   TR.act(()=>tr.unmount());
+}
+/* 30. la société créée le 8 janvier 2026 ; les factures notées au journal ; les factures aussi au journal */
+{
+  M.utilisateurConnecte(MOI);
+  const kL={id:'kL',nom:'Maison Fictive - Bourg Fictif',client:'M. Fictif',honorairesMontant:20000,
+    honoFactures:[{id:'a0',montant:500,date:'2025-10-06',numero:'F-01',libelle:'Acompte'},{id:'a1',montant:1200,date:'2025-12-15',numero:'F-02'},
+      {id:'a2',montant:1833.33,date:'2026-05-11',numero:'F-31'},{id:'a3',montant:916.67,date:'2026-05-19',numero:'F-32'},
+      {id:'a4',montant:2750,date:'2026-05-25',numero:'F-33',payeeLe:'2026-05-27'},{id:'a5',montant:1250,date:'2026-09-01',numero:'F-34'}]};
+  const d0=base({chantiers:[kL],marches:[]});
+  const L=M.facturesEmisesCP(d0,true), A=M.facturesAvantCreation(d0,true);
+  chk(L.length===4&&A.length===2&&A.every(f=>f.date<'2026-01-08'),'factures d’avant le 08/01/2026 : hors des factures de la société, listées à part');
+  chk(M.dateCreationCP(d0)==='2026-01-08'&&M.facturesEmisesCP(M.majDaf(d0,{creationLe:'2025-01-01'}),true).length===6
+    &&M.dateCreationCP(M.majDaf(d0,{creationLe:''}))==='2026-01-08','date de création réglable ; vidée, celle d’office revient');
+  chk(Math.abs(M.honoFactureHT(kL)-8450)<0.01,'elles restent dans les honoraires facturés du chantier (l’échéancier du contrat les compte)');
+  const P=M.previsionnel(M.majDaf(d0,{soldeOuverture:1000,soldeLe:'2026-01-08'}),'2027-01-01',3);
+  chk(!P.mois.some(m=>m.items.some(x=>x.fe&&['a0','a1'].includes(x.fe.id)))&&P.mois[0].items.some(x=>x.fe&&x.fe.id==='a2'),
+    'prévisionnel : pas d’encaissement attendu pour les factures d’avant la société');
+  chk(M.caFactureHT(d0,'2025-01-01','2025-12-31',true)===0,'chiffre d’affaires : pas celui de l’activité précédente');
+  const op=(id,extra)=>({id,src:'daf:'+id,type:'recette',tva:20,tiers:'M. Fictif',projet:'Bourg Fictif',...extra});
+  const ops=[
+    op('j1',{date:'2026-02-16',categorie:"Apport d'affaires - Artisan / Entreprise",tiers:'Assureur Fictif',description:'Assureur Fictif',ht:200,payeLe:'2026-02-16'}),
+    op('j2',{date:'2026-07-13',categorie:'',tiers:'Fournisseur Fictif',projet:'Autre Bourg',ht:410.5,payeLe:'2026-07-13'}),
+    op('j3',{date:'2026-01-21',categorie:'Honoraires MOE - Phase PRO/DCE',ht:916.67,payeLe:'2026-01-26'}),
+    op('j4',{date:'2026-03-18',categorie:'Honoraires MOE - Phase DET',ht:1833.33,payeLe:'2026-03-23'}),
+    op('j5',{date:'2026-06-10',categorie:'Honoraires MOE - Phase DET',ht:1833.33,payeLe:'2026-06-15'}),
+    {id:'j6',date:'2026-03-01',type:'recette',categorie:'Rétrocession honoraires confrère',tiers:'Confrère',ht:300,tva:20,payeLe:'2026-03-01'},
+    {id:'j7',date:'2026-03-17',type:'interne',categorie:'Apport compte courant associé',ht:200,tva:0,payeLe:'2026-03-17'},
+    {id:'j8',date:'2026-11-10',type:'recette',categorie:"Apport d'affaires - Artisan / Entreprise",tiers:'Assureur Fictif',projet:'Troisième Bourg',ht:200,tva:20},
+    op('j9',{date:'2026-05-25',categorie:'Honoraires MOE - Phase DET',ht:2750,payeLe:'2026-05-29'}),
+    op('j10',{date:'2026-01-21',categorie:'Honoraires MOE - Phase DET',tiers:'Mme Autre',projet:'Ailleurs',ht:916.67,payeLe:'2026-01-27'}),
+    op('j11',{date:'2026-09-02',categorie:'Honoraires MOE - Phase DET',ht:1250,payeLe:'2026-09-12'})];
+  const d1=M.majDaf(d0,{operations:ops});
+  const J=M.facturesDuJournal(d1);
+  chk(J.map(x=>x.opId).sort().join()==='j1,j10,j11,j3,j4,j5,j8,j9','au journal : apports d’affaires et honoraires ; ni le confrère, ni un mouvement interne, ni une recette sans catégorie');
+  const a1=J.find(x=>x.opId==='j1'), a8=J.find(x=>x.opId==='j8');
+  chk(a1.nature==='apport'&&a1.ttc===240&&a1.chantierId==='kL'&&M.factureStatut(a1.f,a1.delai,JOUR)==='encaissee',
+    'apport d’affaires : 240 € TTC, encaissé, chantier retrouvé par son projet');
+  chk(a8.echeance==='2026-12-10'&&M.opEcheance(ops[7])==='2026-12-10'&&!a8.chantierId&&M.factureStatut(a8.f,a8.delai,JOUR)==='retard',
+    'sans échéance : à 30 jours (convention), au journal comme ici ; projet inconnu : pas de chantier');
+  chk(M.recettesAClasser(d1).map(o=>o.id).join()==='j2','recette sans catégorie : proposée à classer');
+  /* factures aussi au journal */
+  const D=M.doublonsJournal(d1), fe=id=>M.facturesEmisesCP(d1,true).find(f=>f.id===id);
+  chk(D.get(fe('a3').cle).map(j=>j.opId).join()==='j3','facture à encaisser : sa recette au journal (même montant, même chantier), à toute date ; pas celle d’un autre chantier');
+  chk(D.get(fe('a2').cle).map(j=>j.opId).join()==='j5,j4','deux recettes possibles : la plus proche de la date de facture d’abord');
+  chk(D.get(fe('a4').cle).map(j=>j.opId).join()==='j9'&&D.size===4,'facture déjà encaissée et recette encaissée à 2 jours : comptée deux fois');
+  chk(!M.doublonsJournal(M.majDaf(d0,{operations:[{...ops[8],payeLe:'2026-07-29'}]})).size,'facture encaissée, recette du même montant deux mois plus tard : pas un doublon');
+  const avec=d=>M.majDaf(d,{soldeOuverture:0,soldeLe:'2026-01-08'});
+  const r=M.rapprocherFactureJournal(d1,fe('a3'),D.get(fe('a3').cle)[0]);
+  chk(r.chantiers[0].honoFactures.find(f=>f.id==='a3').payeeLe==='2026-01-26'&&!M.dafDe(r).operations.some(o=>o.id==='j3')
+    &&M.dafDejaRepris(M.dafDe(r)).has('daf:j3'),'rapprocher : la facture prend l’encaissement, la ligne quitte le journal (et ne revient pas à l’import)');
+  chk(M.soldeAu(avec(r),JOUR,true)===M.soldeAu(avec(d1),JOUR,true),'le solde ne bouge pas : le même argent, une seule fois');
+  chk(Math.abs(M.caFactureHT(d1,'2026-01-01','2026-12-31',true)-M.caFactureHT(r,'2026-01-01','2026-12-31',true)-916.67)<0.01,
+    'le chiffre d’affaires ne compte plus la facture deux fois');
+  /* « ces factures en retard sont réglées » */
+  const retard=[...M.facturesEmisesCP(d1,true),a8].filter(f=>M.factureStatut(f.f,f.delai,JOUR)==='retard');
+  const plan=M.planEncaissementRetard(retard,D,JOUR), mode=id=>(plan.find(p=>p.fe.id===id)||{}).mode;
+  chk(mode('a5')==='journal'&&mode('a2')==='plusieurs'&&mode('j8')==='echeance','encaissement groupé : par sa recette, à rapprocher une à une, ou à l’échéance');
+  chk(mode('a3')==='plusieurs','une recette encaissée des mois avant la facture n’est pas prise d’office (à rapprocher sur la facture)');
+  const d2=M.appliquerEncaissementRetard(d1,plan), h2=d2.chantiers[0].honoFactures;
+  chk(h2.find(f=>f.id==='a5').payeeLe==='2026-09-12'&&!h2.find(f=>f.id==='a2').payeeLe&&!h2.find(f=>f.id==='a3').payeeLe&&!M.dafDe(d2).operations.some(o=>o.id==='j11')
+    &&M.dafDe(d2).operations.find(o=>o.id==='j8').payeLe==='2026-12-10','appliqué : F-34 par sa recette (retirée du journal), F-31 et F-32 laissées, l’apport encaissé à l’échéance');
+  /* modifier, supprimer une facture notée au journal */
+  const o8=M.dafDe(M.majFactureEmise(d1,a8,{montant:'250',tva:'10'})).operations.find(o=>o.id==='j8');
+  chk(o8.ht==='250'&&o8.tva==='10'&&M.opTTC(o8)===275,'modifier une facture du journal : sa ligne change, le TTC suit');
+  const x=M.retirerFactureEmise(d1,a1);
+  chk(!M.dafDe(x).operations.some(o=>o.id==='j1')&&M.dafDejaRepris(M.dafDe(x)).has('daf:j1'),'supprimer : la ligne part du journal et ne revient pas à l’import');
+  /* l'écran */
+  let cur=d1, tr;
+  const rendre=()=>React.createElement(M.FacturesEmises,{data:cur,open(){},avecRetro:true,save:v=>{cur=typeof v==='function'?v(cur):v;TR.act(()=>tr.update(rendre()))}});
+  TR.act(()=>{tr=TR.create(rendre())});
+  const t=()=>texte(tr.root), bouton=re=>tr.root.findAll(n=>n.type==='button'&&re.test(norm(texteInst(n))))[0];
+  chk(/2 factures d’avant la création de CP Constructions \(le 08\/01\/2026\)/.test(t())&&bouton(/^Aussi au journal \(4\)$/),
+    'écran : les 2 factures d’avant la société dites à part ; 4 factures aussi au journal');
+  chk(/Recette du journal sans catégorie \(1\)/.test(t()),'écran : la recette sans catégorie à classer');
+  TR.act(()=>bouton(/^Apport d’affaires$/).props.onClick());
+  chk(M.dafDe(cur).operations.find(o=>o.id==='j2').categorie==="Apport d'affaires - Artisan / Entreprise"&&!/sans catégorie/.test(t()),
+    'classée « apport d’affaires » : elle rejoint les factures émises');
+  const carte=re=>tr.root.findAll(n=>n.props&&typeof n.props.className==='string'&&n.props.className.includes('fin-facture')&&re.test(norm(texteInst(n))))[0];
+  TR.act(()=>carte(/n° F-32/).findAll(n=>n.type==='button'&&norm(texteInst(n))==='C’est elle')[0].props.onClick());
+  chk(cur.chantiers[0].honoFactures.find(f=>f.id==='a3').payeeLe==='2026-01-26'&&!M.dafDe(cur).operations.some(o=>o.id==='j3'),'« C’est elle » : rapprochée');
+  TR.act(()=>bouton(/^Encaissées$/).props.onClick());
+  TR.act(()=>tr.root.findAll(n=>n.type==='select'&&n.props['aria-label']==='Année')[0].props.onChange({target:{value:'2026'}}));
+  chk(/Apport d’affaires — Bourg Fictif/.test(t())&&/noté au journal/.test(t()),'encaissées : l’apport d’affaires noté au journal y est');
+  TR.act(()=>bouton(/^\+ Apport d’affaires$/).props.onClick());
+  const champ=l=>tr.root.findAll(n=>n.type==='input'&&n.parent&&/./.test(l)&&norm(texteInst(n.parent.parent||n.parent)).startsWith(l))[0];
+  TR.act(()=>champ('FACTURÉE À').props.onChange({target:{value:'Assureur Fictif'}}));
+  TR.act(()=>champ('MONTANT HT').props.onChange({target:{value:'200'}}));
+  TR.act(()=>bouton(/^Enregistrer la facture$/).props.onClick());
+  const nv=M.dafDe(cur).operations.find(o=>!ops.some(p=>p.id===o.id));
+  const fnv=nv&&M.facturesDuJournal(cur).find(x=>x.opId===nv.id);
+  chk(nv&&nv.type==='recette'&&/^Apport d'affaires/.test(nv.categorie)&&nv.tiers==='Assureur Fictif'&&nv.ht===200&&nv.tva===20&&!nv.payeLe&&!nv.echeanceLe
+    &&(Date.parse(fnv.echeance)-Date.parse(nv.date))===30*86400000,'+ Apport d’affaires : une recette du journal, à 30 jours (échéance non figée), à encaisser');
+  const redatee=M.facturesDuJournal(M.majFactureEmise(cur,fnv,{date:'2026-10-01'})).find(x=>x.opId===nv.id);
+  chk(redatee.echeance==='2026-10-31','redatée : son échéance suit');
+  TR.act(()=>tr.unmount());
+  /* un compte qui ne voit pas les rétrocessions : ni journal, ni apports */
+  let tr2;TR.act(()=>{tr2=TR.create(React.createElement(M.FacturesEmises,{data:d1,open(){},avecRetro:false,save(){}}))});
+  chk(!/journal|Apport d’affaires/.test(texte(tr2.root))&&/2 factures d’avant la création/.test(texte(tr2.root)),'sans rétrocessions : ni journal, ni apports d’affaires ; les factures d’avant la société dites à part');
+  TR.act(()=>tr2.unmount());
+  /* relecture : les cas où la recette n'est pas celle de la facture */
+  {
+    const kD={id:'kD',nom:'Maison Durand',client:'Mme Marie Durand',honorairesMontant:9000,
+      honoFactures:[{id:'b1',montant:1500,date:'2026-03-01',numero:'F-70',payeeLe:'2026-03-20'},{id:'b2',montant:1500,date:'2026-10-01',numero:'F-71'},
+        {id:'b0',montant:800,date:'2025-12-15',numero:'F-60'},{id:'b3',montant:800,date:'2026-06-01',numero:'F-72'}]};
+    const lot={id:'mL',chantierId:'kD',lot:'ÉLECTRICITÉ',artisanId:'a1',montantHT:10000,retroPct:2,retroFactures:[{id:'rL',montant:200,date:'2026-06-01',numero:'R-01'}]};
+    const dd=ops=>M.majDaf(base({chantiers:[kD],marches:[lot]}),{operations:ops});
+    const rec=(id,extra)=>({id,src:'daf:'+id,type:'recette',tva:20,categorie:'Honoraires MOE - Phase DET',...extra});
+    const fk=(d,id)=>M.facturesEmisesCP(d,true).find(f=>f.id===id);
+    /* la ligne cite le numéro d'une autre facture */
+    let d=dd([rec('q1',{date:'2026-03-18',ht:1500,projet:'Maison Durand',description:'Règlement F-70',payeLe:'2026-03-21'})]);
+    let D=M.doublonsJournal(d);
+    chk(D.has(fk(d,'b1').cle)&&!D.has(fk(d,'b2').cle),'une ligne qui cite F-70 n’est pas proposée pour F-71');
+    /* sans numéro : candidate d'une facture encaissée aussi, jamais prise d'office pour l'autre */
+    d=dd([rec('q2',{date:'2026-03-18',ht:1500,projet:'Maison Durand',payeLe:'2026-03-21'})]);D=M.doublonsJournal(d);
+    const p2=M.planEncaissementRetard([{...fk(d,'b2'),st:'retard'}],D,JOUR);
+    chk(D.has(fk(d,'b1').cle)&&p2[0].mode==='plusieurs','recette aussi candidate de la facture déjà encaissée : F-71 à rapprocher à la main');
+    /* un autre client au prénom commun, un autre projet */
+    d=dd([rec('q3',{date:'2026-10-05',ht:1500,tiers:'Mme Marie Dupont',payeLe:'2026-10-10'}),rec('q4',{date:'2026-10-05',ht:1500,tiers:'Mme Marie Durand',projet:'Villa Dupont',payeLe:'2026-10-10'})]);
+    chk(!M.doublonsJournal(d).size,'« Mme Marie Dupont » n’est pas « Mme Marie Durand » ; un autre projet, un autre dossier');
+    d=dd([rec('q5',{date:'2026-10-05',ht:1500,tiers:'Mme Marie Durand',payeLe:'2026-10-10'})]);
+    chk(M.doublonsJournal(d).has(fk(d,'b2').cle),'sans projet, le client nommé en entier suffit');
+    /* la commission d'un assureur n'est pas la rétrocession de l'artisan */
+    d=dd([{id:'q6',type:'recette',tva:20,categorie:"Apport d'affaires - Artisan / Entreprise",tiers:'Assureur Fictif',projet:'Maison Durand',date:'2026-06-05',ht:200,payeLe:'2026-06-10'},
+      {id:'q7',type:'recette',tva:20,categorie:'',tiers:'SARL Électro Fictive',projet:'Maison Durand',date:'2026-06-05',ht:200,payeLe:'2026-06-10'}]);
+    D=M.doublonsJournal(d);
+    chk(D.get('r:marche:mL:rL').map(j=>j.opId).join()==='q7','rétrocession : la recette de l’entreprise du lot, pas l’apport d’un assureur');
+    chk(!M.recettesAClasser(d,D).length,'une recette sans catégorie qui est peut-être le règlement d’une facture : rapprochée sur la facture, pas proposée à classer');
+    /* « pas une facture » : encore le règlement possible d'une facture */
+    chk(M.doublonsJournal(M.majDaf(d,{operations:M.dafDe(d).operations.map(o=>o.id==='q7'?{...o,pasFacture:true}:o)})).size===1,'« pas une facture » reste candidate au rapprochement');
+    /* import : la recette d'une facture d'avant la société n'est ni donnée à une autre, ni versée au journal d'office */
+    const imp=o=>M.analyserRecettesDaf(base({chantiers:[kD],marches:[]}),[o]);
+    const Ai=[imp(rec('q8',{date:'2026-01-10',ht:800,projet:'Maison Durand',description:'Facture F-60',payeLe:'2026-01-10'})),
+      imp(rec('q9',{date:'2026-01-05',ht:800,projet:'Maison Durand',payeLe:'2026-01-05'}))];
+    chk(Ai.every(A=>!A.rapprochements.length&&!A.sansFacture.length&&A.ambigus.length===1&&A.ambigus[0].candidats.map(c=>c.id).join()==='b0'
+      &&/d’avant la création de la société/.test(A.ambigus[0].raison)),'import : la recette d’une facture d’avant la société est à choisir, jamais rapprochée d’office ni versée au journal');
+    /* une ligne rapprochée puis corrigée dans Excel : signalée, pas reversée */
+    d=dd([rec('q10',{date:'2026-10-05',ht:1500,projet:'Maison Durand',payeLe:'2026-10-10'})]);D=M.doublonsJournal(d);
+    const r=M.rapprocherFactureJournal(d,fk(d,'b2'),D.get(fk(d,'b2').cle)[0]);
+    const corrigee={...rec('q10b',{date:'2026-10-05',ht:1500,projet:'Maison Durand',tiers:'Mme Durand',payeLe:'2026-10-10'})};
+    chk(M.dafLignesModifiees(M.dafDe(r),[corrigee],[corrigee]).length===1,'rapprochée puis corrigée dans Excel : signalée « modifiée », pas reversée au journal');
+    const sansFacture={...d,chantiers:[{...kD,honoFactures:kD.honoFactures.filter(f=>f.id!=='b2')}]};
+    chk(M.rapprocherFactureJournal(sansFacture,fk(d,'b2'),D.get(fk(d,'b2').cle)[0])===sansFacture,'facture supprimée entre-temps : la ligne reste au journal');
+    /* une facture du journal : TVA vidée = 20 %, HT retouché d'une ligne à TVA réelle */
+    const dj=M.majDaf(base(),{operations:[{id:'t1',type:'recette',categorie:"Apport d'affaires - Artisan / Entreprise",tiers:'Assureur Fictif',date:'2026-06-01',ht:200,tva:0,tvaMontant:40}]});
+    const fj=M.facturesDuJournal(dj)[0];
+    const o1=M.dafDe(M.majFactureEmise(dj,fj,{montant:'250'})).operations[0];
+    chk(M.opTTC(o1)===300&&o1.tvaMontant===undefined,'HT retouché : la TVA réelle reprise du classeur tombe, le taux s’applique (300 TTC)');
+    const o2=M.dafDe(M.majFactureEmise(dj,fj,{tva:''})).operations[0];
+    chk(o2.tva===20&&M.opTTC(o2)===240,'TVA vidée : 20 %, comme l’indique le champ');
+  }
+  /* l'écran : filtre « Aussi au journal » vidé, facture redatée d'avant la société */
+  {
+    const kE={id:'kE',nom:'Maison Fictive - Bourg Fictif',client:'M. Fictif',honorairesMontant:9000,honoFactures:[{id:'e1',montant:916.67,date:'2026-05-19',numero:'F-32'}]};
+    let cur=M.majDaf(base({chantiers:[kE],marches:[]}),{operations:[{id:'z1',src:'daf:z1',type:'recette',tva:20,categorie:'Honoraires MOE - Phase DET',projet:'Bourg Fictif',date:'2026-05-20',ht:916.67,payeLe:'2026-05-30'}]});
+    let tr;const rendre=()=>React.createElement(M.FacturesEmises,{data:cur,open(){},avecRetro:true,save:v=>{cur=typeof v==='function'?v(cur):v;TR.act(()=>tr.update(rendre()))}});
+    TR.act(()=>{tr=TR.create(rendre())});
+    const bouton=re=>tr.root.findAll(n=>n.type==='button'&&re.test(norm(texteInst(n))))[0];
+    let question='';REPONSE_CONFIRM=m=>{question=m;return false};
+    TR.act(()=>bouton(/^Encaissée aujourd’hui$/).props.onClick());
+    REPONSE_CONFIRM=()=>true;
+    chk(/déjà au journal/.test(question)&&/C’est elle/.test(question)&&!cur.chantiers[0].honoFactures[0].payeeLe,
+      '« Encaissée aujourd’hui » d’une facture aussi au journal : la question d’abord, rien si on refuse');
+    TR.act(()=>bouton(/^Aussi au journal \(1\)$/).props.onClick());
+    TR.act(()=>bouton(/^C’est elle$/).props.onClick());
+    chk(!bouton(/^Aussi au journal/)&&bouton(/^À encaisser/).props.className==='btn s','dernier rapprochement : le filtre revient à « À encaisser », sélectionné');
+    TR.act(()=>bouton(/^Encaissées$/).props.onClick());
+    TR.act(()=>tr.root.findAll(n=>n.type==='select'&&n.props['aria-label']==='Année')[0].props.onChange({target:{value:'2026'}}));
+    TR.act(()=>bouton(/^Détail$/).props.onClick());
+    const inp=v=>tr.root.findAll(n=>n.type==='input'&&n.props.type==='date'&&n.props.value===v)[0];
+    TR.act(()=>inp('2026-05-19').props.onChange({target:{value:'2025-05-19'}}));
+    TR.act(()=>inp('2025-05-19').props.onBlur({target:{value:'2025-05-19',validity:{badInput:false}}}));
+    await TR.act(async()=>{await new Promise(r=>setTimeout(r,5))});
+    chk(cur.chantiers[0].honoFactures[0].date==='2025-05-19'&&bouton(/^Fermer$/)&&/Datée d’avant la création de CP Constructions/.test(texte(tr.root)),
+      'redatée d’avant la société : son détail reste ouvert et le dit');
+    TR.act(()=>bouton(/^Fermer$/).props.onClick());
+    chk(!bouton(/^Fermer$/)&&/1 facture d’avant la création/.test(texte(tr.root)),'refermé : elle rejoint les factures d’avant la société');
+    TR.act(()=>tr.unmount());
+  }
+  /* HONORAIRES et Trésorerie */
+  let tr3;TR.act(()=>{tr3=TR.create(React.createElement(M.Honoraires,{data:d0,ch:kL,save(){}}))});
+  chk((texte(tr3.root).match(/Facture d’avant la création de CP Constructions/g)||[]).length===2,'HONORAIRES : les 2 factures d’avant la société le disent');
+  TR.act(()=>tr3.unmount());
+  let tr4;TR.act(()=>{tr4=TR.create(React.createElement(M.Tresorerie,{data:d0,save(){}}))});
+  chk(/SOCIÉTÉ CRÉÉE LE/.test(texte(tr4.root))&&tr4.root.findAll(n=>n.type==='input'&&n.props.type==='date'&&n.props.value==='2026-01-08').length===1,
+    'Trésorerie : la date de création, d’office le 08/01/2026');
+  TR.act(()=>tr4.unmount());
 }
 fin();
 })().catch(e=>{console.error(e);process.exitCode=1});

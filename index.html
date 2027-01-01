@@ -285,7 +285,7 @@ const GOOGLE_CLIENT_ID='587680123573-hcqogjqntf39rflu3bmme0oqvj91scmi.apps.googl
 /* Affiché dans l'onglet Données. À monter à chaque changement visible, pour
    qu'on puisse dire « vous devez voir tel numéro » au lieu de deviner si la
    page servie est à jour ou sortie du cache du navigateur. */
-const VERSION='2027-01-01 · FINANCES : factures émises (honoraires, rétrocessions), prévisionnel et solde, tableau DAF dans l’application';
+const VERSION='2027-01-01 · FINANCES : factures d’avant la création de la société à part, apports d’affaires notés au journal, factures aussi au journal rapprochées';
 /* les corps d'état s'écrivent en majuscules partout — sur les marchés comme
    sur les documents imprimés — à la façon des bordereaux fournisseurs
    (« 033 FACADES », « 058 GOUTTIERES ALU »…) : .toUpperCase() plutôt que de
@@ -11704,7 +11704,7 @@ function Chantiers({data,save,open}){
         /* comptées : toute facture qui pèse dans FINANCES (datée, encaissée ou
            d'un montant) ; les rétrocessions seulement pour qui les voit */
         const vr=voitRetro(data);
-        const nF=facturesEmisesCP(data,true).filter(fe=>fe.chantierId===f.id&&(dateIso(fe.date)||dateIso(fe.payeeLe)||Math.abs(+fe.ht||0)>0)).length;
+        const nF=facturesEmisesToutes(data,true).filter(fe=>fe.chantierId===f.id&&(dateIso(fe.date)||dateIso(fe.payeeLe)||Math.abs(+fe.ht||0)>0)).length;
         /* un compte qui ne voit pas les rétrocessions : la question est
            toujours posée, sans chiffre (elle ne dit pas s'il y en a) */
         if(vr?(nF&&!confirm('Supprimer le chantier « '+(f.nom||'sans nom')+' » ? Ses '+nF+' facture'+(nF>1?'s':'')
@@ -25499,6 +25499,8 @@ function Honoraires({data,ch,save}){
             onChange={v=>upd(x.id,{echeanceLe:v})}/></Fld>
         <Fld label="ENCAISSÉE LE"><ChampDate value={x.payeeLe||''} onChange={v=>upd(x.id,{payeeLe:v})}/></Fld>
       </div>
+      {avantCreationCP(data,x.date)&&<div className="xs mut" style={{margin:'-2px 0 6px',lineHeight:1.5}}>Facture d’avant la création de CP Constructions
+        (le {fd(dateCreationCP(data))}) : elle compte dans les honoraires facturés du chantier, pas dans les factures ni la trésorerie de la société (FINANCES).</div>}
       <div className="sp" style={{flexWrap:'wrap',gap:8}}>
         <span className="xs mut">{eur((+x.montant||0)*(1+honoFactTva(x,ch)/100))} TTC · TVA {honoFactTva(x,ch)} %</span>
         <div className="row" style={{gap:14,alignItems:'center',flexWrap:'wrap'}}>
@@ -33396,14 +33398,29 @@ const factureStatut=(f,delai,jour)=>{
   if(!dateIso(f&&f.date))return 'nondatee';
   return factureEcheance(f,delai)<(jour||today())?'retard':'attente';
 };
+/* ---------- la date de création de la société ----------
+   CP Constructions est créée le 8 janvier 2026 (dit par CP, janvier 2027).
+   Une facture datée d'avant a été émise par l'activité précédente : elle
+   reste sur son chantier (le client l'a reçue, l'échéancier du contrat la
+   compte dans le déjà facturé) mais n'est ni une créance, ni un
+   encaissement, ni du chiffre d'affaires de la société. La date se corrige
+   dans Trésorerie ; vidée, celle-ci revient. */
+const CP_CREATION_DEFAUT='2026-01-08';
+const dateCreationCP=data=>{const d=(data&&data.daf)||{};return dateIso(d.creationLe)?d.creationLe:CP_CREATION_DEFAUT};
+const avantCreationCP=(data,date)=>dateIso(date)&&date<dateCreationCP(data);
 /* toutes les factures émises par CP : honoraires de chaque chantier et,
-   pour les comptes qui les voient, rétrocessions de chaque lot */
+   pour les comptes qui les voient, rétrocessions de chaque lot — sans
+   celles d'avant la création de la société (facturesAvantCreation) */
 function facturesEmisesCP(data,avecRetro){
+  return facturesEmisesToutes(data,avecRetro).filter(fe=>!avantCreationCP(data,fe.date));
+}
+const facturesAvantCreation=(data,avecRetro)=>facturesEmisesToutes(data,avecRetro).filter(fe=>avantCreationCP(data,fe.date));
+function facturesEmisesToutes(data,avecRetro){
   const L=[], CH=(data&&data.chantiers)||[];
   for(const ch of CH)for(const f of (ch.honoFactures||[])){
     if(!f)continue;
     const ht=+f.montant||0, taux=honoFactTva(f,ch);
-    L.push({cle:'h:'+ch.id+':'+f.id,nature:'honoraires',id:f.id,chantierId:ch.id,chantier:ch.nom||'',client:ch.client||'',
+    L.push({cle:'h:'+ch.id+':'+f.id,nature:'honoraires',id:f.id,chantierId:ch.id,chantier:ch.nom||'',client:ch.client||'',adresse:ch.adresse||'',
       numero:f.numero||'',date:f.date||'',libelle:f.libelle||'',ht,taux,ttc:r2(ht*(1+taux/100)),
       delai:HONO_DELAI_PAIEMENT,echeance:factureEcheance(f,HONO_DELAI_PAIEMENT),payeeLe:f.payeeLe||'',lien:f.lien||'',f});
   }
@@ -33414,7 +33431,7 @@ function facturesEmisesCP(data,avecRetro){
       for(const f of retroFacturesDe(x)){
         const ht=+f.montant||0, taux=retroFactTva(f);
         L.push({cle:'r:'+type+':'+x.id+':'+f.id,nature:'retro',type,lotId:x.id,id:f.id,chantierId:x.chantierId||'',
-          chantier:ch.nom||'',client:ch.client||'',lot:nomDuLot(x,type),tiers:tiersDuLot(data,x,type),
+          chantier:ch.nom||'',client:ch.client||'',adresse:ch.adresse||'',lot:nomDuLot(x,type),tiers:tiersDuLot(data,x,type),
           numero:f.numero||'',date:f.date||'',libelle:f.libelle||'',ht,taux,ttc:r2(ht*(1+taux/100)),
           delai:RETRO_DELAI_PAIEMENT,echeance:factureEcheance(f,RETRO_DELAI_PAIEMENT),payeeLe:f.payeeLe||'',
           lien:f.lien||'',avant:!!f.avant,f});
@@ -33426,6 +33443,7 @@ function facturesEmisesCP(data,avecRetro){
 /* modifier, ajouter, retirer une facture émise là où elle est rangée :
    honoraires du chantier, ou rétrocessions du lot */
 function majFactureEmise(data,fe,patch){
+  if(fe.journal)return majFactureJournal(data,fe,patch);
   if(fe.nature==='honoraires')return {...data,chantiers:(data.chantiers||[]).map(c=>c.id!==fe.chantierId?c
     :{...c,honoFactures:(c.honoFactures||[]).map(f=>f&&f.id===fe.id?{...f,...patch}:f)})};
   const cle=fe.type==='marche'?'marches':'commandes';
@@ -33433,6 +33451,7 @@ function majFactureEmise(data,fe,patch){
     :avecRetroFactures(x,retroFacturesDe(x).map(f=>f.id===fe.id?{...f,...patch}:f)))};
 }
 function retirerFactureEmise(data,fe){
+  if(fe.journal)return retirerOpJournal(data,fe.opId);
   if(fe.nature==='honoraires')return {...data,chantiers:(data.chantiers||[]).map(c=>c.id!==fe.chantierId?c
     :{...c,honoFactures:(c.honoFactures||[]).filter(f=>!(f&&f.id===fe.id))})};
   const cle=fe.type==='marche'?'marches':'commandes';
@@ -33709,11 +33728,11 @@ const dafCategorie=nom=>{const n=rechercheNorme(nom).trim();return n?DAF_CATEGOR
 const categorieFactureCP=nom=>/^(honoraires moe|apport d'affaires - artisan|retrocession(?! honoraires confrere))/.test(rechercheNorme(nom));
 const dafDe=data=>{const d=(data&&data.daf)||{};
   return {...d,operations:(d.operations||[]).filter(Boolean),fraisFixes:(d.fraisFixes||[]).filter(Boolean),echeances:(d.echeances||[]).filter(Boolean),
-    rapprochees:(d.rapprochees||[]).filter(Boolean),ecartees:(d.ecartees||[]).filter(Boolean)}};
-/* les lignes du classeur déjà reprises : versées au journal, ou rapprochées
-   d'une facture de l'application (elles ne doivent pas y revenir au
-   second import) */
-const dafDejaRepris=d=>new Set([...d.operations.map(o=>o.src),...d.rapprochees].filter(Boolean));
+    rapprochees:(d.rapprochees||[]).filter(Boolean),ecartees:(d.ecartees||[]).filter(Boolean),retirees:(d.retirees||[]).filter(Boolean),sorties:(d.sorties||[]).filter(Boolean)}};
+/* les lignes du classeur déjà reprises : versées au journal, rapprochées
+   d'une facture de l'application, ou retirées du journal après coup (elles
+   ne doivent pas y revenir au second import) */
+const dafDejaRepris=d=>new Set([...d.operations.map(o=>o.src),...d.rapprochees,...(d.retirees||[])].filter(Boolean));
 /* une ligne du classeur corrigée dans Excel après un premier import change
    de clé (la clé tient au contenu) : elle reviendrait en double. Une ligne
    nouvelle qui ressemble à une opération importée dont la clé n'est plus
@@ -33723,7 +33742,9 @@ const dafDejaRepris=d=>new Set([...d.operations.map(o=>o.src),...d.rapprochees].
    corrigée). Les plus sûres d'abord, une opération pour une ligne. */
 function dafLignesModifiees(d,opsClasseur,nouvelles){
   const dans=new Set((opsClasseur||[]).map(o=>o.src).filter(Boolean));
-  const orphelines=d.operations.filter(o=>/^daf:/.test(o.src||'')&&!dans.has(o.src));
+  /* aussi les lignes sorties du journal après coup (rapprochées d'une
+     facture, supprimées) : corrigées dans Excel, elles ne reviennent pas */
+  const orphelines=[...d.operations,...(d.sorties||[])].filter(o=>/^daf:/.test(o.src||'')&&!dans.has(o.src));
   if(!orphelines.length)return [];
   const txt=o=>[o.categorie,o.tiers,o.description].map(normEntete).join('|');
   const criteres=[
@@ -33754,7 +33775,26 @@ const opSens=o=>{
   return (dafCategorie(o.categorie)||{}).sens==='entree'?1:-1;
 };
 const opNature=o=>o.nature||((dafCategorie(o.categorie)||{}).nature)||(o.type==='interne'?'Mouvement interne':'');
-const opEcheance=o=>dateIso(o&&o.echeanceLe)?o.echeanceLe:(dateIso(o&&o.date)?o.date:'');
+/* une recette du journal qui est une facture de CP : honoraires, apport
+   d'affaires (un assureur pour un dommages-ouvrage, un fournisseur, un
+   constructeur), rétrocession — pas le reversement d'un confrère, ni un
+   mouvement interne */
+const natureFactureJournal=o=>{
+  if(!o||o.type!=='recette'||opInterne(o))return '';
+  const n=rechercheNorme(o.categorie);
+  return /^honoraires moe/.test(n)?'honoraires':/^apport d'affaires/.test(n)?'apport'
+    :/^retrocession(?! honoraires confrere)/.test(n)?'retro':'';
+};
+const delaiNature=nature=>nature==='honoraires'?HONO_DELAI_PAIEMENT:RETRO_DELAI_PAIEMENT;
+/* sans échéance saisie : la date de l'opération, et pour une facture notée
+   au journal, sa date plus le délai du contrat ou de la convention (comme
+   dans « Factures émises ») */
+const opEcheance=o=>{
+  if(dateIso(o&&o.echeanceLe))return o.echeanceLe;
+  if(!dateIso(o&&o.date))return '';
+  const n=natureFactureJournal(o);
+  return n?plusJours(o.date,delaiNature(n)):o.date;
+};
 const opEstCA=o=>o.type==='recette'&&!opInterne(o);
 const opEstCharge=o=>o.type==='depense'&&!opInterne(o)&&!['Investissement','Mouvement interne'].includes(opNature(o));
 
@@ -33818,7 +33858,7 @@ function soldeAu(data,jour,avecRetro){
 function caFactureHT(data,debut,fin,avecRetro){
   const dans=d=>dateIso(d)&&d>=debut&&d<=fin;
   return r2(sommeC(facturesEmisesCP(data,avecRetro!==false).filter(fe=>dans(fe.date)),fe=>fe.ht)
-    +sommeC(dafDe(data).operations.filter(o=>opEstCA(o)&&dans(o.date)),o=>+o.ht||0));
+    +sommeC(dafDe(data).operations.filter(o=>opEstCA(o)&&dans(o.date)&&!avantCreationCP(data,o.date)),o=>+o.ht||0));
 }
 function tresorerieMois(data,annee){
   const F=fluxReels(data,true);
@@ -33852,6 +33892,198 @@ function syntheseDaf(data,debut,fin){
   const charges=r2(achats+fixes+variables+indemnites), resultat=r2(ca-charges);
   const provision=r2(Math.max(0,resultat)*dafProvision(d)/100);
   return {ca,achats,fixes,variables,indemnites,charges,resultat,provision,net:r2(resultat-provision),objectif:+d.objectifCA||0};
+}
+
+/* ---------- les factures notées au journal ----------
+   Des factures de CP n'ont pas de place dans un chantier : l'apport
+   d'affaires d'un assureur (dommages-ouvrage) ou d'un fournisseur, ou des
+   honoraires repris du tableau DAF sans leur facture dans l'application.
+   Elles restent au journal — une seule écriture, rien n'est compté deux
+   fois — et FINANCES les montre avec les autres factures émises. */
+const MOTS_VIDES_TIERS=new Set(['mr','mme','mlle','monsieur','madame','mademoiselle','et','ou','les','sarl','sas','sasu','eurl','ste',
+  'societe','maison','renovation','construction','constructions','assurance','assurances','chantier','entreprise']);
+const motsDe=s=>rechercheNorme(s==null?'':String(s)).match(/[a-z0-9]+/g)||[];
+/* un texte en mots entiers dans un autre : « Roux » ne désigne pas
+   « Rouxel » */
+const phraseDans=(t,cible)=>{const p=motsDe(t).join(' ');return p.length>=3&&(' '+motsDe(cible).join(' ')+' ').includes(' '+p+' ')};
+/* tous les mots d'un nom (sans civilité ni forme de société) dans un autre :
+   « Mme Marie Dupont » ne désigne pas « Mme Marie Durand » */
+const nomDans=(t,cible)=>{
+  const M=motsDe(t).filter(w=>w.length>=3&&!MOTS_VIDES_TIERS.has(w)), c=' '+motsDe(cible).join(' ')+' ';
+  return !!M.length&&M.every(w=>c.includes(' '+w+' '));
+};
+/* une ligne du journal nomme-t-elle ce chantier ? Par son projet (« Bourg
+   Fictif ») s'il est rempli — un autre projet, c'est un autre dossier — ;
+   sans projet, et seulement si parTiers, par son tiers en entier */
+const nommeDans=(o,cible,parTiers)=>{
+  if(motsDe(o&&o.projet).length)return phraseDans(o.projet,cible);
+  return parTiers!==false&&nomDans(o&&o.tiers,cible);
+};
+/* le chantier d'une ligne, s'il n'y en a qu'un ; par son tiers seulement
+   pour des honoraires (le tiers est alors le client ; d'un apport
+   d'affaires, c'est l'assureur ou le fournisseur) */
+function chantierDeLigne(data,o,nature){
+  const C=((data&&data.chantiers)||[]).filter(ch=>ch&&nommeDans(o,[ch.nom,ch.client,ch.client2,ch.adresse].join(' '),nature==='honoraires'));
+  return C.length===1?C[0]:null;
+}
+const opTaux=o=>saisi(o&&o.tvaMontant)?((+o.ht||0)?r2(opTVA(o)/(+o.ht)*100):0):(+(o&&o.tva)||0);
+function factureDuJournal(data,o,nature){
+  const ch=chantierDeLigne(data,o,nature)||{}, delai=delaiNature(nature);
+  const f={date:o.date||'',numero:o.numero||'',montant:o.ht,tva:o.tva,echeanceLe:dateIso(o.echeanceLe)?o.echeanceLe:'',
+    payeeLe:dateIso(o.payeLe)?o.payeLe:'',lien:o.lien||''};
+  return {cle:'j:'+o.id,nature,journal:true,opId:o.id,op:o,id:o.id,chantierId:ch.id||'',chantier:o.projet||ch.nom||'',
+    client:ch.client||'',tiers:o.tiers||'',numero:o.numero||'',date:o.date||'',libelle:o.description||'',
+    ht:r2(o.ht),taux:opTaux(o),ttc:opTTC(o),delai,echeance:opEcheance(o),payeeLe:f.payeeLe,lien:o.lien||'',f};
+}
+function facturesDuJournal(data){
+  const L=[];
+  for(const o of dafDe(data).operations){const n=natureFactureJournal(o);if(n)L.push(factureDuJournal(data,o,n))}
+  return L.sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+}
+/* une recette sans catégorie (reprise d'un classeur) est peut-être une
+   facture d'apport d'affaires : FINANCES la propose à classer, sauf si on
+   a répondu « ce n'est pas une facture » (pasFacture) */
+const recettesAClasser=(data,D)=>{
+  /* celle qui est peut-être le règlement d'une facture de chantier se
+     rapproche sur la facture (« Aussi au journal ») : pas à classer ici */
+  const candidates=new Set();for(const J of (D||doublonsJournal(data)).values())for(const j of J)candidates.add(j.opId);
+  return dafDe(data).operations.filter(o=>o.type==='recette'&&!opInterne(o)&&!normEntete(o.categorie)&&!o.pasFacture&&!candidates.has(o.id));
+};
+/* modifier une facture notée au journal, c'est modifier sa ligne ; un
+   montant ou un taux retouché refait le TTC (celui repris du classeur tombe) */
+function majFactureJournal(data,fe,patch){
+  const p={};
+  for(const [k,v] of Object.entries(patch||{})){
+    if(k==='payeeLe')p.payeLe=v;
+    /* la TVA réelle d'un ticket ne suit pas un HT retouché : elle tombe, le
+       taux s'applique */
+    else if(k==='montant'){p.ht=v;p.ttc=undefined;if(saisi(fe.op&&fe.op.tvaMontant)){p.tvaMontant=undefined;p.tva=opTaux(fe.op)}}
+    /* vidé : le taux d'office (20 %), comme pour une facture de chantier */
+    else if(k==='tva'){p.tva=saisi(v)?v:(fe.nature==='honoraires'?HONO_TVA_DEFAUT:RETRO_TVA_DEFAUT);p.ttc=undefined;p.tvaMontant=undefined}
+    else if(['date','numero','echeanceLe','lien','description','tiers','projet','categorie','pasFacture'].includes(k))p[k]=v;
+  }
+  const d=dafDe(data);
+  return majDaf(data,{operations:d.operations.map(o=>{
+    if(o.id!==fe.opId)return o;
+    const n={...o,...p};for(const k of ['ttc','tvaMontant'])if(n[k]===undefined)delete n[k];
+    return n;
+  })});
+}
+/* retirer une ligne du journal : reprise du classeur, sa clé est gardée
+   (retirees) et le prochain import ne la reverse pas */
+function retirerOpJournal(data,opId){
+  const d=dafDe(data), o=d.operations.find(x=>x.id===opId);
+  if(!o)return data;
+  return majDaf(data,{operations:d.operations.filter(x=>x.id!==opId),
+    ...(/^daf:/.test(o.src||'')?{retirees:[...d.retirees,o.src],sorties:[...d.sorties,copieSortie(o)]}:{})});
+}
+/* ce qu'il faut d'une ligne sortie du journal pour reconnaître, au prochain
+   import, la même ligne corrigée dans Excel (dafLignesModifiees) */
+const copieSortie=o=>{const c={};for(const k of ['id','src','date','type','categorie','tiers','projet','description','ht','tva','tvaMontant','ttc'])if(o[k]!==undefined)c[k]=o[k];return c};
+
+/* ---------- une facture de chantier aussi notée au journal ----------
+   Le même argent compté deux fois (solde, chiffre d'affaires, TVA) : une
+   facture de l'application et une recette du journal de même montant (HT
+   ou TTC, à 50 centimes près), du même chantier (le projet ou le tiers de
+   la ligne nomme le chantier, son client, ou l'entreprise d'une
+   rétrocession), de la même famille (honoraires avec honoraires ;
+   rétrocession avec rétrocession, apport d'affaires ou recette sans
+   catégorie). Reprise du classeur, la ligne était souvent datée autrement
+   que la facture (l'import ne rapproche qu'à 31 jours) : pour une facture
+   encore à encaisser, toute date ; pour une facture déjà encaissée,
+   seulement si la ligne cite son numéro ou a été encaissée à 5 jours près.
+   Rien n'est rapproché d'office. */
+const ecartJours=(a,b)=>dateIso(a)&&dateIso(b)?Math.abs(joursEntre(a,b)):1e9;
+/* la ligne parle-t-elle de cette facture ? Même chantier (par le projet
+   de la ligne s'il est rempli, sinon par son client pour des honoraires) ;
+   pour une rétrocession, un tiers rempli doit être l'entreprise du lot (la
+   commission d'un assureur n'est pas la rétrocession d'un artisan) */
+const lignePourFacture=(o,fe)=>{
+  /* le projet du classeur est souvent la commune : l'adresse du chantier
+     compte avec son nom et son client */
+  const ch=[fe.chantier,fe.client,fe.adresse].join(' ');
+  if(fe.nature==='retro'){
+    if(motsDe(o.projet).length&&!phraseDans(o.projet,ch))return false;
+    if(motsDe(o.tiers).length)return nomDans(o.tiers,fe.tiers);
+    return phraseDans(o.projet,ch);
+  }
+  return nommeDans(o,ch,true);
+};
+const jetonsLigne=o=>new Set((rechercheNorme([o.description,o.numero].join(' ')).match(/[a-z0-9]+(?:[-\/_.][a-z0-9]+)*/g)||[]).map(normNumero));
+function doublonsJournal(data){
+  const out=new Map();
+  /* « pas une facture » reste candidate : ce peut être le règlement d'une
+     facture de chantier */
+  const J=dafDe(data).operations.filter(o=>o.type==='recette'&&!opInterne(o)&&(natureFactureJournal(o)||!normEntete(o.categorie)));
+  if(!J.length)return out;
+  /* les numéros de toutes les factures (celles d'avant la société
+     comprises) : une ligne qui en cite un autre n'est pas à celle-ci */
+  const numeros=new Set(facturesEmisesToutes(data,true).map(fe=>normNumero(fe.numero)).filter(n=>n.length>=3));
+  for(const fe of facturesEmisesCP(data,true)){
+    if(!dateIso(fe.date))continue;
+    const encaissee=dateIso(fe.payeeLe), num=normNumero(fe.numero);
+    const c=J.filter(o=>{
+      const n=natureFactureJournal(o);
+      if(fe.nature==='honoraires'?n&&n!=='honoraires':n==='honoraires')return false;
+      if(!(Math.abs(fe.ht-r2(o.ht))<=0.5||Math.abs(fe.ttc-opTTC(o))<=0.5))return false;
+      if(!lignePourFacture(o,fe))return false;
+      const cites=[...jetonsLigne(o)].filter(j=>numeros.has(j));
+      if(cites.length&&!(num.length>=3&&cites.includes(num)))return false;
+      if(!encaissee)return true;
+      return (num.length>=3&&cites.includes(num))||ecartJours(fe.payeeLe,o.payeLe)<=5;
+    }).map(o=>factureDuJournal(data,o,natureFactureJournal(o)||(fe.nature==='honoraires'?'honoraires':'apport')))
+      .sort((a,b)=>ecartJours(a.date,fe.date)-ecartJours(b.date,fe.date));
+    if(c.length)out.set(fe.cle,c);
+  }
+  return out;
+}
+/* rapprocher : la facture prend l'encaissement (et l'échéance, le lien, le
+   numéro qui lui manquent) de la ligne, et la ligne quitte le journal — sa
+   clé gardée avec les lignes rapprochées : le prochain import ne la
+   reverse pas */
+function rapprocherFactureJournal(data,fe0,j){
+  const o=dafDe(data).operations.find(x=>x.id===j.opId);
+  if(!o)return data;
+  /* la facture telle qu'elle est maintenant (un autre appareil a pu noter
+     son encaissement entre-temps : il n'est pas remplacé) */
+  const fe=facturesEmisesToutes(data,true).find(x=>x.cle===fe0.cle);
+  /* supprimée entre-temps : la ligne reste au journal */
+  if(!fe)return data;
+  const patch={};
+  if(!dateIso(fe.payeeLe)&&dateIso(o.payeLe))patch.payeeLe=o.payeLe;
+  if(!dateIso(fe.f&&fe.f.echeanceLe)&&dateIso(o.echeanceLe))patch.echeanceLe=o.echeanceLe;
+  if(!fe.lien&&o.lien)patch.lien=o.lien;
+  if(!fe.numero&&o.numero)patch.numero=o.numero;
+  const d=Object.keys(patch).length?majFactureEmise(data,fe,patch):data, D=dafDe(d);
+  return majDaf(d,{operations:D.operations.filter(x=>x.id!==o.id),
+    ...(o.src?{rapprochees:[...D.rapprochees,o.src],...(/^daf:/.test(o.src)?{sorties:[...D.sorties,copieSortie(o)]}:{})}:{})});
+}
+/* « ces factures en retard sont réglées » : une facture qui n'a qu'une
+   recette au journal — encaissée, au plus tôt une semaine avant la facture,
+   et candidate d'aucune autre facture (encaissée ou non) — prend sa date et
+   la ligne quitte le journal ; sinon, s'il y a une recette possible : à
+   rapprocher sur la facture ; aucune : encaissée à son échéance (la date
+   réelle n'est pas connue). Une facture notée au journal qui est elle-même
+   la recette possible d'une facture de chantier n'est pas marquée. */
+function planEncaissementRetard(retard,D,jour){
+  const compte=new Map();
+  for(const J of D.values())for(const j of J)compte.set(j.opId,(compte.get(j.opId)||0)+1);
+  return retard.map(fe=>{
+    if(fe.journal&&compte.has(fe.opId))return {fe,mode:'plusieurs'};
+    const J=D.get(fe.cle)||[];
+    if(J.length===1&&dateIso(J[0].payeeLe)&&compte.get(J[0].opId)===1&&!(dateIso(fe.date)&&ecartJours(J[0].payeeLe,fe.date)>7&&J[0].payeeLe<fe.date))
+      return {fe,mode:'journal',j:J[0],date:J[0].payeeLe};
+    if(J.length)return {fe,mode:'plusieurs'};
+    return {fe,mode:'echeance',date:fe.echeance&&fe.echeance<=jour?fe.echeance:jour};
+  });
+}
+function appliquerEncaissementRetard(data,plan){
+  let d=data;
+  for(const p of plan){
+    if(p.mode==='journal')d=rapprocherFactureJournal(d,p.fe,p.j);
+    else if(p.mode==='echeance')d=majFactureEmise(d,p.fe,{payeeLe:p.date});
+  }
+  return d;
 }
 
 /* ---------- le prévisionnel, mois par mois ----------
@@ -34080,8 +34312,16 @@ function dafDepuisClasseur(feuilles){
    (sansFacture) : elle peut venir d'avant l'application. */
 const normNumero=s=>rechercheNorme(s).replace(/[^a-z0-9]/g,'');
 function analyserRecettesDaf(data,ops){
-  const F=facturesEmisesCP(data,true).filter(fe=>!fe.avant||dateIso(fe.date));
+  /* les factures d'avant la création de la société restent candidates : la
+     recette qui en règle une ne doit ni aller à une autre facture du même
+     montant, ni entrer au journal comme une facture de CP ; elle est à
+     choisir, jamais rapprochée d'office */
+  const F=facturesEmisesToutes(data,true).filter(fe=>!fe.avant||dateIso(fe.date));
   const pris=new Set(), rapprochements=[], ambigus=[], sansFacture=[];
+  const pousser=(o,fe,mode)=>{pris.add(fe.cle);
+    if(avantCreationCP(data,fe.date))ambigus.push({op:o,candidats:[fe],raison:'règle sans doute la facture'+(fe.numero?' n° '+fe.numero:'')
+      +' du '+fd(fe.date)+', d’avant la création de la société (choisie, son encaissement reste hors de la trésorerie de CP)'});
+    else rapprochements.push({op:o,fe,mode})};
   for(const o of (ops||[])){
     if(o.type!=='recette'||opInterne(o))continue;
     const texte=rechercheNorme([o.description,o.projet,o.tiers].join(' '));
@@ -34091,7 +34331,7 @@ function analyserRecettesDaf(data,ops){
     const cite=F.filter(fe=>normNumero(fe.numero).length>=3&&jetons.has(normNumero(fe.numero)));
     if(cite.length){
       const c=cite.filter(fe=>libre(fe)&&(Math.abs(fe.ht-htO)<=1||(tvaO>0&&Math.abs(fe.ttc-ttcO)<=1)));
-      if(c.length===1){pris.add(c[0].cle);rapprochements.push({op:o,fe:c[0],mode:'numero'});continue}
+      if(c.length===1){pousser(o,c[0],'numero');continue}
       const cand=cite.filter(libre);
       ambigus.push({op:o,candidats:cand.length?cand:cite,
         raison:c.length>1?'plusieurs factures portent ce numéro':'facture '+cite.map(fe=>fe.numero).join(', ')+' citée, montant ou encaissement différent'});
@@ -34110,7 +34350,7 @@ function analyserRecettesDaf(data,ops){
         return k.length>=3&&mots.includes(' '+k+' ')}));
       if(d.length)c=d;
     }
-    if(c.length===1){pris.add(c[0].cle);rapprochements.push({op:o,fe:c[0],mode:'montant'})}
+    if(c.length===1)pousser(o,c[0],'montant');
     else if(c.length>1)ambigus.push({op:o,candidats:c,raison:'plusieurs factures du même montant'});
     /* la facture de ce montant est déjà notée encaissée (à une autre date, ou
        la ligne du classeur n'est pas réglée) : c'est peut-être elle — à
@@ -34231,11 +34471,13 @@ function exporterSuiviChantiersCsv(data,vr){
 /* ---------- exports Excel ---------- */
 const FIN_STATUTS={encaissee:{l:'Encaissée',c:GREEN},attente:{l:'En attente',c:AMBER},retard:{l:'En retard',c:TERRA},
   nondatee:{l:'Saisie d’avant, non datée',c:MUTED}};
+const NATURES_FE={honoraires:'Honoraires',retro:'Rétrocession',apport:'Apport d’affaires'};
+const NATURES_XLSX={honoraires:'Honoraires MOE',retro:'Rétrocession',apport:'Apport d’affaires'};
 function facturesEmisesXlsx(L,jour){
   return xlsxOctets('Factures émises',[
     ['Date','N°','Nature','Chantier','Client','Lot / entreprise','Libellé','Montant HT','TVA %','Montant TTC','Échéance','Statut','Encaissée le'],
-    ...L.map(fe=>[fe.date?fd(fe.date):'',fe.numero,fe.nature==='honoraires'?'Honoraires MOE':'Rétrocession',fe.chantier,fe.client,
-      fe.nature==='retro'?fe.lot+(fe.tiers?' — '+fe.tiers:''):'',fe.libelle,r2(fe.ht),fe.taux,fe.ttc,fe.echeance?fd(fe.echeance):'',
+    ...L.map(fe=>[fe.date?fd(fe.date):'',fe.numero,NATURES_XLSX[fe.nature]+(fe.journal?' (journal)':''),fe.chantier,fe.client,
+      fe.journal?fe.tiers:fe.nature==='retro'?fe.lot+(fe.tiers?' — '+fe.tiers:''):'',fe.libelle,r2(fe.ht),fe.taux,fe.ttc,fe.echeance?fd(fe.echeance):'',
       FIN_STATUTS[factureStatut(fe.f,fe.delai,jour)].l,fe.payeeLe?fd(fe.payeeLe):''])],
     [11,12,14,26,22,28,26,12,7,12,11,16,12]);
 }
@@ -34340,8 +34582,19 @@ function FacturesEmises({data,save,open,avecRetro}){
   const [ajout,setAjout]=useState(null);
   const [toutes,setToutes]=useState(false);
   const [busy,setBusy]=useState(null);
+  const [voirAvant,setVoirAvant]=useState(false);
   const CH=data.chantiers||[];
-  const L=facturesEmisesCP(data,avecRetro).map(fe=>({...fe,st:factureStatut(fe.f,fe.delai,jour)}));
+  /* les factures des chantiers et, pour qui voit le journal, celles qui n'y
+     sont notées qu'au journal (apport d'affaires d'un assureur, d'un
+     fournisseur…) */
+  const tout=[...facturesEmisesToutes(data,avecRetro),...(avecRetro?facturesDuJournal(data):[])]
+    .sort((a,b)=>(b.date||'').localeCompare(a.date||'')).map(fe=>({...fe,st:factureStatut(fe.f,fe.delai,jour),ant:avantCreationCP(data,fe.date)}));
+  /* les factures de la société ; celles d'avant sa création à part */
+  const L=tout.filter(fe=>!fe.ant), avantC=tout.filter(fe=>fe.ant);
+  const D=avecRetro?doublonsJournal(data):new Map();
+  const aClasser=avecRetro?recettesAClasser(data,D):[];
+  /* plus rien à rapprocher : le filtre « Aussi au journal » revient à « À encaisser » */
+  const filtreV=filtre==='doublons'&&!D.size?'attente':filtre;
   const annees=[...new Set([jour.slice(0,4),...L.map(fe=>fe.date.slice(0,4)).filter(Boolean)])].sort().reverse();
   const dansAnnee=d=>annee==='toutes'||String(d||'').slice(0,4)===annee;
   const factHT=sommeC(L.filter(fe=>annee==='toutes'||dansAnnee(fe.date)),fe=>fe.ht);
@@ -34358,28 +34611,58 @@ function FacturesEmises({data,save,open,avecRetro}){
   }).filter(l=>l.du>0||l.fac>0||l.rDu>0||l.rFac>0);
   const T=k=>sommeC(lignesCh,l=>l[k]);
   const filtrer=fe=>{
-    if(filtre==='attente')return fe.st==='attente'||fe.st==='retard';
-    if(filtre==='retard')return fe.st==='retard';
-    if(filtre==='encaissee')return fe.st==='encaissee'&&dansAnnee(fe.date||fe.payeeLe);
+    if(filtreV==='doublons')return D.has(fe.cle);
+    if(filtreV==='attente')return fe.st==='attente'||fe.st==='retard';
+    if(filtreV==='retard')return fe.st==='retard';
+    if(filtreV==='encaissee')return fe.st==='encaissee'&&dansAnnee(fe.date||fe.payeeLe);
     return annee==='toutes'||dansAnnee(fe.date);
   };
   /* la facture dont le détail est ouvert reste là quand son statut change ;
      un autre filtre ou une autre année referment le détail, et l'export ne
      prend que la sélection */
   const selection=L.filter(filtrer);
-  const vues=L.filter(fe=>fe.cle===detail||filtrer(fe));
+  /* même redatée d'avant la création de la société, la facture dont le
+     détail est ouvert reste là (et le dit) */
+  const vues=tout.filter(fe=>fe.cle===detail||(!fe.ant&&filtrer(fe)));
   const maj=(fe,patch)=>save(majFactureEmise(dataRef.current,fe,patch));
+  /* encaisser une facture dont la recette est peut-être déjà au journal :
+     le dire avant, sinon le même argent compte deux fois */
+  const encaisser=(fe,date)=>{
+    const J=date&&!dateIso(fe.payeeLe)&&D.get(fe.cle);
+    if(J&&!confirm('Une recette de même montant pour ce chantier est déjà au journal (le '+fd(J[0].date)+', '+eurc(J[0].ttc)+' TTC). '
+      +'Si c’est ce règlement, choisissez plutôt « C’est elle » : sinon le même argent comptera deux fois. Noter quand même la facture encaissée le '+fd(date)+' ?'))return false;
+    maj(fe,{payeeLe:date});return true;
+  };
   const retirer=fe=>{
-    if(!confirm('Supprimer cette facture '+(fe.nature==='honoraires'?'d’honoraires':'de rétrocession')
-      +(fe.numero?' n° '+fe.numero:'')+' ('+eurc(fe.ht)+' HT) ? Le fichier reste sur le Drive.'))return;
+    if(!confirm(fe.journal
+      ?'Supprimer cette facture'+(fe.numero?' n° '+fe.numero:'')+' ('+eurc(fe.ht)+' HT'+(fe.tiers?', '+fe.tiers:'')+') ? Elle est notée au journal des opérations'
+        +' et en sera retirée (encaissement, solde, chiffre d’affaires).'+(/^daf:/.test(fe.op.src||'')?' Reprise du tableau DAF, elle ne reviendra pas à un prochain import.':'')
+      :'Supprimer cette facture '+(fe.nature==='honoraires'?'d’honoraires':'de rétrocession')
+        +(fe.numero?' n° '+fe.numero:'')+' ('+eurc(fe.ht)+' HT) ? Le fichier reste sur le Drive.'))return;
     setDetail(null);save(retirerFactureEmise(dataRef.current,fe));
   };
+  /* la même facture au journal : rapprochée, elle ne compte qu'une fois */
+  const rapprocher=(fe,j)=>{
+    const num=fe.numero?' n° '+fe.numero:'';
+    if(!confirm(fe.st==='encaissee'
+      ?'Retirer du journal la recette du '+fd(j.date)+' ('+eurc(j.ttc)+' TTC) ? La facture'+num+' porte déjà cet encaissement : la ligne le comptait une deuxième fois.'
+      :'Rapprocher la facture'+num+' ('+eurc(fe.ttc)+' TTC) de la recette du journal du '+fd(j.date)+' ?'
+        +(j.payeeLe?' Elle sera notée encaissée le '+fd(j.payeeLe)+'.':'')+' La ligne du journal sera retirée : le même argent ne comptera qu’une fois.'))return;
+    save(d=>rapprocherFactureJournal(d,fe,j));
+  };
+  /* une recette sans catégorie : apport d'affaires, ou pas une facture */
+  const classer=(o,patch)=>save(d=>majDaf(d,{operations:dafDe(d).operations.map(x=>x.id===o.id?{...x,...patch}:x)}));
   const joindre=async(fe,file)=>{
     setBusy(fe.cle);
     try{
       const token=await getDriveToken();
       const ch=CH.find(c=>c.id===fe.chantierId)||{};
-      const dossier=fe.nature==='retro'?await driveRetroFolder(token,ch.id,ch.nom):await driveHonoFolder(token,ch.id,ch.nom);
+      /* le dossier suit la nature : honoraires, rétrocessions, apports
+         d'affaires — sous le chantier s'il est connu, sinon à la racine */
+      const SOUS={honoraires:'Honoraires',retro:'Rétrocessions',apport:'Apports d’affaires'};
+      const dossier=ch.id&&fe.nature==='honoraires'?await driveHonoFolder(token,ch.id,ch.nom)
+        :ch.id&&fe.nature==='retro'?await driveRetroFolder(token,ch.id,ch.nom)
+        :await driveFindOrCreateSubfolder(token,ch.id?await driveChantierFolder(token,ch.id,ch.nom):await driveFolder(token),SOUS[fe.nature]||SOUS.apport);
       const {webViewLink}=await uploadToDrive(file,dossier);
       /* l'envoi a pu durer : on écrit sur les données du moment, pas sur
          celles de l'écran (peut-être quitté entre-temps) */
@@ -34389,11 +34672,9 @@ function FacturesEmises({data,save,open,avecRetro}){
     }
     setBusy(null);
   };
-  const toutEncaisser=()=>{
-    let d=dataRef.current;
-    for(const fe of retard)d=majFactureEmise(d,fe,{payeeLe:fe.echeance&&fe.echeance<=jour?fe.echeance:jour});
-    save(d);setToutes(false);
-  };
+  const plan=toutes?planEncaissementRetard(retard,D,jour):[];
+  const nPlan=plan.filter(x=>x.mode!=='plusieurs').length;
+  const toutEncaisser=()=>{save(appliquerEncaissementRetard(dataRef.current,plan));setToutes(false)};
   /* une nouvelle facture : le montant proposé est la prochaine échéance du
      contrat (honoraires) ou la rétrocession exigible, à vérifier */
   const propositionHono=chId=>{const ch=CH.find(c=>c.id===chId);const p=ch?facturationHonoPrevue(ch,data,jour)[0]:null;
@@ -34402,6 +34683,7 @@ function FacturesEmises({data,save,open,avecRetro}){
     const x=((type==='marche'?data.marches:data.commandes)||[]).find(y=>y&&y.id===id);
     if(!x)return '';const s=retroSituation(x);return s.maintenant>0?String(s.maintenant):s.reste>0?String(s.reste):''};
   const nouvelle=nature=>{
+    if(nature==='apport'){setAjout({nature,tiers:'',projet:'',categorie:"Apport d'affaires - Artisan / Entreprise",montant:'',date:jour,numero:'',tva:''});return}
     const chId=(CH.find(c=>(nature==='retro'?lotsDe(c.id).some(l=>+l.x.retroPct>0):honoResteHT(c)>0.5))||CH[0]||{}).id||'';
     if(nature==='retro'){
       const l=lotsDe(chId).find(y=>+y.x.retroPct>0)||lotsDe(chId)[0];
@@ -34415,6 +34697,17 @@ function FacturesEmises({data,save,open,avecRetro}){
     else setAjout({...ajout,chantierId:chId,...propositionHono(chId)});
   };
   const enregistrer=()=>{
+    if(ajout.nature==='apport'){
+      /* un apport d'affaires hors chantier (assureur, fournisseur…) : une
+         recette du journal ; sans échéance saisie, elle suit la date de la
+         facture à 30 jours (opEcheance), même redatée */
+      const d0=dataRef.current;
+      const op={id:uid(),date:ajout.date,type:'recette',categorie:ajout.categorie,tiers:ajout.tiers.trim(),projet:ajout.projet.trim(),
+        description:'',numero:ajout.numero.trim(),ht:r2(ajout.montant),tva:ajout.tva===''?RETRO_TVA_DEFAUT:+ajout.tva,
+        echeanceLe:'',payeLe:'',nature:''};
+      save(majDaf(d0,{operations:[...dafDe(d0).operations,op]}));
+      setAjout(null);setFiltre('attente');setDetail(null);return;
+    }
     const f={montant:r2(ajout.montant),date:ajout.date,numero:ajout.numero.trim(),tva:ajout.tva===''?'':+ajout.tva};
     if(ajout.nature==='retro'){const [type,id]=ajout.lot.split(':');save(ajouterFactureRetro(dataRef.current,type,id,f))}
     else save(ajouterFactureHono(dataRef.current,ajout.chantierId,{...f,libelle:ajout.libelle||''}));
@@ -34450,10 +34743,37 @@ function FacturesEmises({data,save,open,avecRetro}){
       <span className="row" style={{gap:6,flexWrap:'wrap'}}>
         <button className="btn acc s" onClick={()=>nouvelle('honoraires')}>+ Honoraires</button>
         {avecRetro&&<button className="btn acc s" onClick={()=>nouvelle('retro')}>+ Rétrocession</button>}
+        {avecRetro&&<button className="btn acc s" onClick={()=>nouvelle('apport')}>+ Apport d’affaires</button>}
         <button className="btn gh s" onClick={exporter}>Excel</button>
       </span>
     </div>
-    {ajout&&<div className="card" style={{borderLeft:'3px solid '+NAVY}}>
+    {ajout&&ajout.nature==='apport'&&<div className="card" style={{borderLeft:'3px solid '+NAVY}}>
+      <div className="b sm" style={{color:NAVY,marginBottom:4}}>Nouvelle facture d’apport d’affaires</div>
+      <div className="xs mut" style={{marginBottom:8,lineHeight:1.5}}>Une commission hors marché (un assureur pour un dommages-ouvrage, un fournisseur…) : elle est notée au journal des opérations et suivie ici jusqu’à l’encaissement.</div>
+      <div className="g2 fin-g">
+        <Fld label="FACTURÉE À"><input className="in" list="fin-tiers-apport" placeholder="Assureur, fournisseur…" value={ajout.tiers} onChange={e=>setAjout({...ajout,tiers:e.target.value})}/></Fld>
+        <Fld label="CHANTIER / PROJET"><input className="in" list="fin-projets-apport" value={ajout.projet} onChange={e=>setAjout({...ajout,projet:e.target.value})}/></Fld>
+      </div>
+      <datalist id="fin-tiers-apport">{[...new Set(facturesDuJournal(data).filter(x=>x.nature==='apport').map(x=>x.tiers).filter(Boolean))].map(t=><option key={t} value={t}/>)}</datalist>
+      <datalist id="fin-projets-apport">{CH.map(c=>c.nom).filter(Boolean).map(n=><option key={n} value={n}/>)}</datalist>
+      <Fld label="CATÉGORIE"><select className="in" value={ajout.categorie} onChange={e=>setAjout({...ajout,categorie:e.target.value})}>
+        <option value="Apport d'affaires - Artisan / Entreprise">Apport d’affaires — artisan, entreprise, fournisseur, assureur</option>
+        <option value="Apport d'affaires - Constructeur CCMI">Apport d’affaires — constructeur CCMI</option>
+      </select></Fld>
+      <div className="g2 fin-g">
+        <Fld label="MONTANT HT (€)"><input className="in" type="number" step="0.01" value={ajout.montant} onChange={e=>setAjout({...ajout,montant:e.target.value})}/></Fld>
+        <Fld label="DATE DE LA FACTURE"><input className="in" type="date" value={ajout.date} onChange={e=>setAjout({...ajout,date:e.target.value})}/></Fld>
+      </div>
+      <div className="g2 fin-g">
+        <Fld label="N° DE FACTURE"><input className="in" value={ajout.numero} onChange={e=>setAjout({...ajout,numero:e.target.value})}/></Fld>
+        <Fld label="TVA (%)"><input className="in" type="number" step="0.1" placeholder={String(RETRO_TVA_DEFAUT)} value={ajout.tva} onChange={e=>setAjout({...ajout,tva:e.target.value})}/></Fld>
+      </div>
+      <div className="row" style={{gap:8,flexWrap:'wrap'}}>
+        <button className="btn s" disabled={!(+ajout.montant)||!dateIso(ajout.date)||!datePlausible(ajout.date)||!ajout.tiers.trim()} onClick={enregistrer}>Enregistrer la facture</button>
+        <button className="btn gh s" onClick={()=>setAjout(null)}>Annuler</button>
+      </div>
+    </div>}
+    {ajout&&ajout.nature!=='apport'&&<div className="card" style={{borderLeft:'3px solid '+NAVY}}>
       <div className="b sm" style={{color:NAVY,marginBottom:8}}>{ajout.nature==='retro'?'Nouvelle facture de rétrocession':'Nouvelle facture d’honoraires'}</div>
       <Fld label="CHANTIER"><select className="in" value={ajout.chantierId} onChange={e=>changerChantier(e.target.value)}>
         {!CH.length&&<option value="">Aucun chantier</option>}
@@ -34486,41 +34806,71 @@ function FacturesEmises({data,save,open,avecRetro}){
         <button className="btn gh s" onClick={()=>setAjout(null)}>Annuler</button>
       </div>
     </div>}
+    {aClasser.length>0&&<div className="card xs" style={{borderLeft:'3px solid '+AMBER,lineHeight:1.6}}>
+      <div className="b sm" style={{color:NAVY}}>Recette{aClasser.length>1?'s':''} du journal sans catégorie ({aClasser.length})</div>
+      <div className="mut">Une facture d’apport d’affaires (assureur, fournisseur…) ? Classée, elle rejoint les factures émises. Autre chose : choisissez sa catégorie dans le Journal.</div>
+      {aClasser.map(o=><div key={o.id} className="sp" style={{gap:8,flexWrap:'wrap',alignItems:'center',padding:'5px 0',borderTop:'1px solid '+RULE}}>
+        <span style={{minWidth:0,overflowWrap:'anywhere'}}>{fd(o.date)}{o.tiers?' · '+o.tiers:''}{o.projet?' · '+o.projet:''}{o.description?' · '+o.description:''} · <b>{eurc(opTTC(o))} TTC</b></span>
+        <span className="row" style={{gap:6,flexWrap:'wrap'}}>
+          <button className="btn s" onClick={()=>classer(o,{categorie:"Apport d'affaires - Artisan / Entreprise"})}>Apport d’affaires</button>
+          <button className="btn gh s" onClick={()=>classer(o,{pasFacture:true})}>Pas une facture</button>
+        </span>
+      </div>)}
+    </div>}
     <div className="row" style={{gap:6,marginBottom:8,flexWrap:'wrap'}}>
-      {[['attente','À encaisser',attente.length],['retard','En retard',retard.length],['encaissee','Encaissées'],['toutes','Toutes']].map(([id,l,n])=>
-        <button key={id} className={'btn s'+(filtre===id?'':' gh')} onClick={()=>{setFiltre(id);setDetail(null)}}>{l}{n!==undefined?' ('+n+')':''}</button>)}
+      {[['attente','À encaisser',attente.length],['retard','En retard',retard.length],['encaissee','Encaissées'],['toutes','Toutes'],
+        ...(D.size?[['doublons','Aussi au journal',D.size]]:[])].map(([id,l,n])=>
+        <button key={id} className={'btn s'+(filtreV===id?'':' gh')} onClick={()=>{setFiltre(id);setDetail(null)}}>{l}{n!==undefined?' ('+n+')':''}</button>)}
     </div>
-    {retard.length>0&&(filtre==='attente'||filtre==='retard')&&<div style={{marginBottom:8}}>
+    {D.size>0&&filtreV!=='doublons'&&<div className="xs" style={{marginBottom:8,padding:8,borderLeft:'3px solid '+AMBER,background:'#FBF3E2',lineHeight:1.5}}>
+      {D.size} facture{D.size>1?'s':''} de chantier {D.size>1?'ont':'a'} aussi {D.size>1?'leur':'sa'} recette au journal (même montant, même chantier) :
+      sans rapprochement, le même argent compte deux fois. <button className="btn gh s" style={{padding:'2px 8px'}} onClick={()=>{setFiltre('doublons');setDetail(null)}}>Les voir</button></div>}
+    {retard.length>0&&(filtreV==='attente'||filtreV==='retard')&&<div style={{marginBottom:8}}>
       {!toutes
         ?<button className="btn gh s" style={{whiteSpace:'normal',textAlign:'left'}} onClick={()=>setToutes(true)}>Ces factures en retard sont réglées ? Les marquer encaissées…</button>
         :<div className="card xs" style={{borderLeft:'3px solid '+AMBER,lineHeight:1.6}}>
-          Les <b>{retard.length}</b> factures en retard ({eur(retTTC)} TTC) seront marquées encaissées, chacune à sa date d’échéance :
-          la date réelle n’est pas connue, corrigez-la dans le détail si besoin.
+          Les <b>{retard.length}</b> factures en retard ({eur(retTTC)} TTC) :
+          {plan.map(x=><div key={x.fe.cle} style={{padding:'3px 0',borderTop:'1px solid '+RULE}}>
+            <b>{NATURES_FE[x.fe.nature]}{x.fe.numero?' n° '+x.fe.numero:''}</b> — {x.fe.chantier||x.fe.tiers} ({eurc(x.fe.ttc)} TTC) :{' '}
+            {x.mode==='journal'?'encaissée le '+fd(x.date)+', date de sa recette au journal (la ligne du journal est retirée : elle compterait deux fois)'
+              :x.mode==='plusieurs'?<span style={{color:TERRA}}>une ou plusieurs recettes possibles au journal : à rapprocher sur la facture, elle n’est pas marquée ici</span>
+              :'encaissée à son échéance, le '+fd(x.date)+' (date réelle inconnue : corrigez-la dans le détail si besoin)'}
+          </div>)}
           <div className="row" style={{gap:8,marginTop:8,flexWrap:'wrap'}}>
-            <button className="btn s" onClick={toutEncaisser}>Marquer les {retard.length} factures encaissées</button>
+            <button className="btn s" disabled={!nPlan} onClick={toutEncaisser}>Marquer {nPlan>1?'les '+nPlan+' factures encaissées':nPlan?'la facture encaissée':'encaissées'}</button>
             <button className="btn gh s" onClick={()=>setToutes(false)}>Annuler</button>
           </div>
         </div>}
     </div>}
-    {!vues.length&&<Empty>{filtre==='attente'?'Aucune facture à encaisser.':'Aucune facture ici.'}</Empty>}
+    {!vues.length&&<Empty>{filtreV==='attente'?'Aucune facture à encaisser.':'Aucune facture ici.'}</Empty>}
     {vues.map(fe=><div key={fe.cle} className="card fin-facture" style={{padding:10,borderLeft:'3px solid '+FIN_STATUTS[fe.st].c}}>
       <div className="sp" style={{gap:8,alignItems:'flex-start'}}>
-        <span className="b sm" style={{color:NAVY,minWidth:0,overflowWrap:'anywhere'}}>{fe.nature==='honoraires'?'Honoraires':'Rétrocession'} — {fe.chantier||'chantier ?'}</span>
+        <span className="b sm" style={{color:NAVY,minWidth:0,overflowWrap:'anywhere'}}>{NATURES_FE[fe.nature]} — {fe.chantier||(fe.journal?fe.tiers:'')||'chantier ?'}</span>
         <span className="b sm" style={{whiteSpace:'nowrap'}}>{eurc(fe.ttc)} TTC</span>
       </div>
       <div className="sp xs mut" style={{gap:8,alignItems:'flex-start'}}>
         <span style={{minWidth:0,overflowWrap:'anywhere'}}>{fe.date?fd(fe.date):'non datée'}{fe.numero?' · n° '+fe.numero:''}
-          {fe.nature==='retro'?' · '+fe.lot+(fe.tiers?' ('+fe.tiers+')':''):fe.libelle?' · '+fe.libelle:''}</span>
+          {fe.journal?(fe.tiers&&fe.chantier?' · '+fe.tiers:'')+(fe.libelle&&fe.libelle!==fe.tiers?' · '+fe.libelle:'')+' · noté au journal'
+            :fe.nature==='retro'?' · '+fe.lot+(fe.tiers?' ('+fe.tiers+')':''):fe.libelle?' · '+fe.libelle:''}</span>
         <span style={{whiteSpace:'nowrap'}}>{eurc(fe.ht)} HT · {nb2(fe.taux)} %</span>
       </div>
       <div className="sp" style={{marginTop:6,gap:8,flexWrap:'wrap',alignItems:'center'}}>
         <span className="row" style={{gap:8,alignItems:'center',flexWrap:'wrap'}}><PastilleStatut st={fe.st}/>
           <span className="xs mut">{fe.st==='encaissee'?'le '+fd(fe.payeeLe):fe.echeance?'échéance '+fd(fe.echeance):''}</span></span>
         <span className="row" style={{gap:8,flexWrap:'wrap'}}>
-          {fe.st!=='encaissee'&&<button className="btn s" onClick={()=>maj(fe,{payeeLe:jour})}>Encaissée aujourd’hui</button>}
+          {fe.st!=='encaissee'&&<button className="btn s" onClick={()=>encaisser(fe,jour)}>Encaissée aujourd’hui</button>}
           <button className="btn gh s" aria-expanded={detail===fe.cle} onClick={()=>setDetail(detail===fe.cle?null:fe.cle)}>{detail===fe.cle?'Fermer':'Détail'}</button>
         </span>
       </div>
+      {D.has(fe.cle)&&<div className="xs" style={{marginTop:6,padding:'6px 8px',borderLeft:'3px solid '+AMBER,background:'#FBF3E2',lineHeight:1.5}}>
+        {fe.st==='encaissee'?'Aussi notée au journal : le même encaissement compte deux fois (solde, chiffre d’affaires, TVA).'
+          :'Déjà notée au journal ? Une recette de même montant pour ce chantier :'}
+        {D.get(fe.cle).slice(0,3).map(j=><div key={j.opId} className="sp" style={{gap:8,alignItems:'center',flexWrap:'wrap',marginTop:4}}>
+          <span style={{minWidth:0,overflowWrap:'anywhere'}}>Recette du {fd(j.date)}{j.tiers?' — '+j.tiers:''}{j.op.projet?' · '+j.op.projet:''} · {eurc(j.ttc)} TTC
+            {j.payeeLe?' · encaissée le '+fd(j.payeeLe):' · non encaissée'}</span>
+          <button className="btn s" style={{padding:'2px 8px'}} onClick={()=>rapprocher(fe,j)}>{fe.st==='encaissee'?'Retirer la ligne du journal':'C’est elle'}</button>
+        </div>)}
+      </div>}
       {detail===fe.cle&&<div style={{marginTop:8,paddingTop:8,borderTop:'1px solid '+RULE}}>
         <div className="g2 fin-g">
           <Fld label="DATE DE LA FACTURE"><ChampDate value={fe.f.date||''} onChange={v=>maj(fe,{date:v})}/></Fld>
@@ -34529,13 +34879,13 @@ function FacturesEmises({data,save,open,avecRetro}){
         <div className="g2 fin-g">
           <Fld label="MONTANT HT (€)"><input className="in" type="number" step="0.01" value={fe.f.montant===undefined||fe.f.montant===null?'':fe.f.montant}
             onChange={e=>maj(fe,{montant:e.target.value})}/></Fld>
-          <Fld label="TVA (%)"><input className="in" type="number" step="0.1" placeholder={String(fe.nature==='retro'?RETRO_TVA_DEFAUT:fe.taux)}
+          <Fld label="TVA (%)"><input className="in" type="number" step="0.1" placeholder={String(fe.nature==='honoraires'&&!fe.journal?fe.taux:RETRO_TVA_DEFAUT)}
             value={saisi(fe.f.tva)?fe.f.tva:''} onChange={e=>maj(fe,{tva:e.target.value})}/></Fld>
         </div>
         <div className="g2 fin-g">
           <Fld label={'ÉCHÉANCE'+(dateIso(fe.f.echeanceLe)?'':' (à '+fe.delai+' jours)')}>
             <ChampDate value={dateIso(fe.f.echeanceLe)?fe.f.echeanceLe:(fe.echeance||'')} onChange={v=>maj(fe,{echeanceLe:v})}/></Fld>
-          <Fld label="ENCAISSÉE LE"><ChampDate value={fe.payeeLe||''} onChange={v=>maj(fe,{payeeLe:v})}/></Fld>
+          <Fld label="ENCAISSÉE LE"><ChampDate value={fe.payeeLe||''} onChange={v=>encaisser(fe,v)}/></Fld>
         </div>
         <div className="sp" style={{gap:8,flexWrap:'wrap',alignItems:'center'}}>
           <span className="xs">{fe.lien
@@ -34543,14 +34893,30 @@ function FacturesEmises({data,save,open,avecRetro}){
             :<ZoneDepot lien titre={busy===fe.cle?'Envoi…':'Joindre la facture'} accept={DOC_ACCEPT+',image/*'} occupe={busy===fe.cle}
               onFiles={fs=>joindre(fe,fs[0])}/>}</span>
           <span className="row" style={{gap:8,flexWrap:'wrap'}}>
-            {fe.nature==='honoraires'&&open&&<button className="btn gh s" onClick={()=>open(fe.chantierId)}>Ouvrir le chantier</button>}
+            {fe.chantierId&&(fe.nature==='honoraires'||fe.journal)&&open&&<button className="btn gh s" onClick={()=>open(fe.chantierId)}>Ouvrir le chantier</button>}
             <button className="btn dg s" onClick={()=>retirer(fe)}>Supprimer</button>
           </span>
         </div>
         {fe.avant&&!fe.date&&<div className="xs mut" style={{marginTop:6,lineHeight:1.5}}>Montant « facturé » saisi avant le suivi facture par facture :
           datez-le (et notez son encaissement) pour qu’il compte dans la trésorerie.</div>}
+        {fe.journal&&<div className="xs mut" style={{marginTop:6,lineHeight:1.5}}>Notée au journal des opérations (catégorie « {fe.op.categorie} ») : c’est cette ligne qui est modifiée.</div>}
+        {fe.ant&&<div className="xs" style={{marginTop:6,lineHeight:1.5,color:TERRA}}>Datée d’avant la création de CP Constructions (le {fd(dateCreationCP(data))}) :
+          elle sort des factures de la société en refermant ce détail.</div>}
       </div>}
     </div>)}
+    {avantC.length>0&&<div className="card xs" style={{marginTop:8,lineHeight:1.6,borderLeft:'3px solid '+MUTED}}>
+      <b>{avantC.length} facture{avantC.length>1?'s':''} d’avant la création de CP Constructions</b> (le {fd(dateCreationCP(data))}) :
+      émise{avantC.length>1?'s':''} par l’activité précédente, {avantC.length>1?'elles ne comptent':'elle ne compte'} ni dans les encaissements, ni dans le chiffre d’affaires, ni dans le solde de la société.
+      {avantC.length>1?' Elles restent':' Elle reste'} sur {avantC.length>1?'leur':'son'} chantier, dans les honoraires déjà facturés.{avecRetro?' Date de création réglable dans Trésorerie.':''}
+      {avecRetro&&avantC.some(fe=>!fe.journal&&dateIso(fe.payeeLe)&&!avantCreationCP(data,fe.payeeLe))&&<span style={{color:TERRA}}> Une facture d’avant encaissée après la création : si l’argent est arrivé sur le compte de la société, notez-le au journal (il ne compte plus dans le solde).</span>}
+      {' '}<button className="btn gh s" style={{padding:'2px 8px'}} aria-expanded={voirAvant} onClick={()=>setVoirAvant(!voirAvant)}>{voirAvant?'Masquer':'Les voir'}</button>
+      {voirAvant&&avantC.map(fe=><div key={fe.cle} className="sp" style={{gap:8,flexWrap:'wrap',alignItems:'center',padding:'4px 0',borderTop:'1px solid '+RULE}}>
+        <span style={{minWidth:0,overflowWrap:'anywhere'}}>{NATURES_FE[fe.nature]} — {fe.chantier||fe.tiers||'chantier ?'} · {fd(fe.date)}{fe.numero?' · n° '+fe.numero:''}{fe.libelle?' · '+fe.libelle:''}
+          {fe.journal?' · noté au journal':''}{dateIso(fe.payeeLe)?' · encaissée le '+fd(fe.payeeLe):''}</span>
+        <span className="row" style={{gap:8,alignItems:'center'}}><b>{eurc(fe.ttc)} TTC</b>
+          {open&&fe.chantierId&&<button className="btn gh s" style={{padding:'2px 8px'}} onClick={()=>open(fe.chantierId)}>Ouvrir le chantier</button>}</span>
+      </div>)}
+    </div>}
 
     {!!lignesCh.length&&<React.Fragment>
       <div className="sp" style={{margin:'18px 0 8px'}}><span className="h2">PAR CHANTIER</span></div>
@@ -34697,6 +35063,9 @@ function Tresorerie({data,save}){
         <Fld label="EXERCICE DU"><ChampDate value={d.exerciceDebut||''} onChange={v=>up({exerciceDebut:v})}/></Fld>
         <Fld label="AU"><ChampDate value={d.exerciceFin||''} onChange={v=>up({exerciceFin:v})}/></Fld>
       </div>
+      <Fld label="SOCIÉTÉ CRÉÉE LE"><ChampDate value={dateCreationCP(data)} onChange={v=>up({creationLe:v})}/></Fld>
+      <div className="xs mut" style={{margin:'-4px 0 0',lineHeight:1.5}}>Les factures datées d’avant ont été émises par l’activité précédente : elles restent sur leur chantier,
+        hors des factures, du solde et du chiffre d’affaires de la société.</div>
     </div>
     <div className="g2 fin-g" style={{marginTop:8}}>
       <Stat l="Trésorerie disponible aujourd’hui" v={solde===null?'solde à saisir':eur(solde)} c={solde<0?TERRA:NAVY}/>
@@ -34811,8 +35180,9 @@ function JournalDaf({data,save}){
     save(majDaf(data,{operations:n?[...d.operations,propre]:d.operations.map(x=>x.id===o.id?propre:x)}));
     setEdit(null);
   };
-  const supprimer=()=>{if(!confirm('Supprimer cette opération du journal ?'))return;
-    save(majDaf(data,{operations:d.operations.filter(x=>x.id!==edit.id)}));setEdit(null)};
+  /* une ligne reprise du classeur ne revient pas au prochain import */
+  const supprimer=()=>{if(!confirm('Supprimer cette opération du journal ?'+(/^daf:/.test(edit.src||'')?' Reprise du tableau DAF, elle ne reviendra pas à un prochain import.':'')))return;
+    save(retirerOpJournal(data,edit.id));setEdit(null)};
   const cats=DAF_CATEGORIES;
   const formulaire=edit&&<div className="card" style={{borderLeft:'3px solid '+NAVY}}>
     <div className="b sm" style={{color:NAVY,marginBottom:8}}>{edit.nouvelle?'Nouvelle opération':'Modifier l’opération'}</div>
@@ -34866,7 +35236,7 @@ function JournalDaf({data,save}){
         <button className="btn gh s" onClick={()=>telechargerOctets(journalDafXlsx(vues),'Journal_'+jour+'.xlsx',PTR_MIME.xlsx)}>Excel</button>
       </span>
     </div>
-    <div className="xs mut" style={{marginBottom:8,lineHeight:1.5}}>Toutes les sorties réelles (frais fixes prélevés, notes de frais, IK, TVA reversée…) et les recettes qui ne sont pas des factures de chantier. Les factures d’honoraires et de rétrocession se suivent dans « Factures émises ».</div>
+    <div className="xs mut" style={{marginBottom:8,lineHeight:1.5}}>Toutes les sorties réelles (frais fixes prélevés, notes de frais, IK, TVA reversée…) et les recettes qui ne sont pas des factures de chantier. Les factures d’honoraires et de rétrocession se suivent dans « Factures émises » ; les apports d’affaires notés ici (assureur, fournisseur…) y apparaissent aussi.</div>
     {edit&&edit.nouvelle&&formulaire}
     <div className="row" style={{gap:6,marginBottom:8,flexWrap:'wrap'}}>
       <select className="in" aria-label="Mois" style={{width:'auto',padding:'5px 8px',fontSize:13}} value={mois} onChange={e=>setMois(e.target.value)}>
@@ -35123,7 +35493,7 @@ function ImportDaf({data,save}){
           </div>})}
       </div>}
       {choix.operations&&!!lu.sansFacture.length&&<div style={{margin:'4px 0 6px 20px'}}>
-        <div className="mut">Recettes d’honoraires ou de rétrocession sans facture correspondante dans l’application (d’avant, par exemple) : elles vont au journal. Décochez celles qui y sont déjà sous une autre forme :</div>
+        <div className="mut">Recettes d’honoraires, d’apport d’affaires ou de rétrocession sans facture correspondante dans l’application : elles vont au journal et se suivent aussi dans « Factures émises ». Décochez celles qui y sont déjà sous une autre forme :</div>
         {lu.sansFacture.map(x=><label key={x.op.id} className="row" style={{gap:6,alignItems:'flex-start',margin:'2px 0'}}>
           <input type="checkbox" checked={choix.sansFacture.has(x.op.id)} onChange={()=>basculer('sansFacture',x.op.id)}/>
           <span>{fd(x.op.date)} · {x.op.categorie} · {eurc(+x.op.ht||0)} HT{x.op.tiers?' · '+x.op.tiers:''}

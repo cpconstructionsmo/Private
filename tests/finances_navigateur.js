@@ -2,8 +2,10 @@
    émises par CP Constructions : les six rubriques, « Encaissée aujourd'hui »
    enregistré, une facture de rétrocession ajoutée, une opération au journal,
    le solde saisi qui fait le prévisionnel, la reprise d'un tableau DAF
-   (classeur fictif), et sur iPhone une page qui ne déborde pas sur le côté.
-   Données toutes fictives. */
+   (classeur fictif), et sur iPhone une page qui ne déborde pas sur le côté ;
+   sur iPhone encore, les factures d'avant la création de la société mises à
+   part, un apport d'affaires noté au journal, une recette à classer et une
+   facture aussi notée au journal, rapprochée. Données toutes fictives. */
 require('fs').mkdirSync(require('os').tmpdir()+'/cp-tests',{recursive:true});
 const {chromium,devices}=require('playwright-core');const fs=require('fs');const path=require('path');
 const {charger}=require('./harness');
@@ -16,7 +18,15 @@ const DATA={chantiers:[{id:'c1',nom:'Maison Fictive',client:'Client Fictif',stat
   artisans:[{id:'a1',nom:'SARL Électro Fictive'}],commandes:[],prospects:[],
   marches:[{id:'m1',chantierId:'c1',lot:'ÉLECTRICITÉ',artisanId:'a1',montantHT:20000,retroPct:5,statut:'signe',
     factures:[{id:'af1',montant:6000,date:'2026-12-10'}],facture:6000}]};
-const FAUX_SUPA=`window.__sauve=[];window.supabase={createClient:()=>{const q={select:()=>q,eq:()=>q,single:()=>Promise.resolve({data:{data:${JSON.stringify(DATA)}},error:null}),
+/* un second jeu : une facture d'avant la société (08/01/2026), des lignes du journal reprises d'un classeur */
+const DATA2={chantiers:[{id:'c2',nom:'Maison Témoin - Bourg Témoin',client:'M. Témoin',statut:'travaux',map:{},tva:20,docs:{},honorairesMontant:9000,
+    honoFactures:[{id:'x0',montant:500,date:'2025-10-06',numero:'F-01',libelle:'Acompte'},{id:'x1',montant:916.67,date:'2026-05-19',numero:'F-32'}]}],
+  artisans:[],commandes:[],prospects:[],marches:[],
+  daf:{operations:[
+    {id:'o1',src:'daf:o1',date:'2026-02-16',type:'recette',categorie:"Apport d'affaires - Artisan / Entreprise",tiers:'Assureur Démo',projet:'Bourg Témoin',ht:200,tva:20,payeLe:'2026-02-16'},
+    {id:'o2',src:'daf:o2',date:'2026-07-13',type:'recette',categorie:'',tiers:'Fournisseur Démo',projet:'Autre Bourg',ht:410.5,tva:20,payeLe:'2026-07-13'},
+    {id:'o3',src:'daf:o3',date:'2026-01-21',type:'recette',categorie:'Honoraires MOE - Phase PRO/DCE',tiers:'M. Témoin',projet:'Bourg Témoin',ht:916.67,tva:20,payeLe:'2026-01-26'}]}};
+const fauxSupa=data=>`window.__sauve=[];window.supabase={createClient:()=>{const q={select:()=>q,eq:()=>q,single:()=>Promise.resolve({data:{data:${JSON.stringify(data)}},error:null}),
  update:p=>{window.__sauve.push(p);const u={eq:()=>u,select:()=>Promise.resolve({data:[{updated_at:p.updated_at}],error:null})};return u},
  upsert:p=>{window.__sauve.push(p);return {select:()=>Promise.resolve({data:[{updated_at:p.updated_at}],error:null})}}};return {auth:{getSession:()=>Promise.resolve({data:{session:{user:{email:'cp@x.fr'}}}}),
  onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}}),signOut:()=>Promise.resolve({})},from:()=>q,
@@ -40,7 +50,8 @@ const XLSX=Buffer.from(M.zipEcrire([
   {nom:'xl/workbook.xml',data:enc.encode('<?xml version="1.0"?><workbook><sheets>'+FEUILLES.map((f,i)=>'<sheet name="'+f.nom.replace(/&/g,'&amp;')+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>').join('')+'</sheets></workbook>')},
   ...FEUILLES.map((f,i)=>({nom:'xl/worksheets/sheet'+(i+1)+'.xml',data:enc.encode(feuille(f.L))}))],{utf8:true}));
 let ko=0;const chk=(c,m)=>{console.log((c?'OK  ':'KO  ')+m);if(!c)ko++};
-async function ouvrir(b,options,bureau){
+async function ouvrir(b,options,bureau,data){
+  const FAUX_SUPA=fauxSupa(data||DATA);
   const ctx=await b.newContext(options);
   await ctx.route('**/*',r=>{const u=r.request().url();
     if(/react\.production/.test(u))return r.fulfill({path:NM+'/react/umd/react.production.min.js',contentType:'text/javascript'});
@@ -137,6 +148,30 @@ const deborde=p=>p.evaluate(()=>document.documentElement.scrollWidth-document.do
     }
     await onglet(p,'Prévisionnel');await p.screenshot({path:OUT+'finances_iphone_prev.png',fullPage:true});
     chk(!erreurs.length,'aucune erreur JavaScript (iPhone) '+erreurs.join(' | '));
+    await ctx.close();
+  }
+  /* 3. sur un iPhone : la société créée le 08/01/2026, les factures notées au journal */
+  {
+    const {ctx,p,erreurs}=await ouvrir(b,{...devices['iPhone 13']},false,DATA2);
+    const t=await p.textContent('main');
+    chk(/1 facture d’avant la création de CP Constructions/.test(t)&&/Recette du journal sans catégorie \(1\)/.test(t)&&/Aussi au journal \(1\)/.test(t),
+      'factures d’avant la société à part, recette à classer, facture aussi au journal');
+    chk(await deborde(p)<=1,'la page ne déborde pas sur le côté');
+    await p.screenshot({path:OUT+'finances_iphone_journal.png',fullPage:true});
+    await p.click('main .fin-facture:has-text("n° F-32") >> button:text-is("C’est elle")');
+    let d=await dernier(p);
+    chk(d&&d.chantiers[0].honoFactures.find(f=>f.id==='x1').payeeLe==='2026-01-26'&&!d.daf.operations.some(o=>o.id==='o3')&&d.daf.rapprochees.includes('daf:o3'),
+      '« C’est elle » : la facture encaissée à la date de sa recette, la ligne retirée du journal');
+    await p.click('main button:text-is("Apport d’affaires")');
+    d=await dernier(p);
+    chk(d&&d.daf.operations.find(o=>o.id==='o2').categorie==="Apport d'affaires - Artisan / Entreprise",'recette sans catégorie classée en apport d’affaires');
+    await p.selectOption('main select[aria-label="Année"]','2026');
+    await p.click('main button:text-is("Encaissées")');await p.waitForTimeout(250);
+    const te=await p.textContent('main');
+    chk(/Apport d’affaires — Bourg Témoin/.test(te)&&/Apport d’affaires — Autre Bourg/.test(te)&&/noté au journal/.test(te),'encaissées en 2026 : les apports d’affaires notés au journal');
+    chk(await deborde(p)<=1,'encaissées : la page ne déborde pas sur le côté');
+    await p.screenshot({path:OUT+'finances_iphone_apports.png',fullPage:true});
+    chk(!erreurs.length,'aucune erreur JavaScript (iPhone, journal) '+erreurs.join(' | '));
     await ctx.close();
   }
   await b.close();
