@@ -11701,9 +11701,12 @@ function Chantiers({data,save,open}){
       <Acts onSave={ok} onCancel={()=>setF(null)} onDel={f.id?()=>{
         /* ses factures d'honoraires et de rétrocession partent avec lui : le
            solde, le chiffre d'affaires et la TVA de FINANCES changeraient */
-        const nF=facturesEmisesCP(data,true).filter(fe=>fe.chantierId===f.id&&dateIso(fe.date)).length;
+        /* comptées : toute facture qui pèse dans FINANCES (datée, encaissée ou
+           d'un montant) ; les rétrocessions seulement pour qui les voit */
+        const vr=voitRetro(data);
+        const nF=facturesEmisesCP(data,vr).filter(fe=>fe.chantierId===f.id&&(dateIso(fe.date)||dateIso(fe.payeeLe)||Math.abs(+fe.ht||0)>0)).length;
         if(nF&&!confirm('Supprimer le chantier « '+(f.nom||'sans nom')+' » ? Ses '+nF+' facture'+(nF>1?'s':'')
-          +' d’honoraires et de rétrocession sortiront aussi du suivi financier (encaissements, solde, chiffre d’affaires).'))return;
+          +(vr?' d’honoraires et de rétrocession':' d’honoraires')+' sortiront aussi du suivi financier (encaissements, solde, chiffre d’affaires).'))return;
         save({...data,chantiers:data.chantiers.filter(c=>c.id!==f.id),marches:data.marches.filter(m=>m.chantierId!==f.id),photos:data.photos.filter(p=>p.chantierId!==f.id),commandes:data.commandes.filter(c=>c.chantierId!==f.id)});setF(null)}:null}/>
     </div>}
     {!data.chantiers.length&&!f&&<Empty>Aucun chantier. Ajoutez le premier avec « + Chantier ».</Empty>}
@@ -15411,7 +15414,8 @@ function Marches({data,ch,save,eng,fac,onFacturerCmd,onFacturerHono}){
       </RubriqueLot>
       <DriveStatus/>
       <Acts onSave={ok} onCancel={()=>setF(null)} onDel={f.id?()=>{
-        const nF=retroFacturesDe((data.marches||[]).find(m=>m.id===f.id)||{}).filter(x=>dateIso(x.date)).length;
+        /* seulement pour qui voit les rétrocessions (réservées) */
+        const nF=voitRetro(data)?retroFacturesDe((data.marches||[]).find(m=>m.id===f.id)||{}).filter(x=>dateIso(x.date)||dateIso(x.payeeLe)||Math.abs(+x.montant||0)>0).length:0;
         if(nF&&!confirm('Supprimer ce lot ? Ses '+nF+' facture'+(nF>1?'s':'')+' de rétrocession sortiront aussi du suivi financier (encaissements, solde, chiffre d’affaires).'))return;
         save({...data,marches:data.marches.filter(m=>m.id!==f.id)});setF(null)}:null}/>
     </div>:null;
@@ -17014,7 +17018,8 @@ function Commandes({data,ch,save,ouvrir,onOuvert}){
       </Fld>
       <DriveStatus/>
       <Acts onSave={ok} onCancel={()=>{setF(null);setLuFact(null);setEstimatif(false)}} onDel={f.id?()=>{
-        const nF=retroFacturesDe((data.commandes||[]).find(c=>c.id===f.id)||{}).filter(x=>dateIso(x.date)).length;
+        /* seulement pour qui voit les rétrocessions (réservées) */
+        const nF=voitRetro(data)?retroFacturesDe((data.commandes||[]).find(c=>c.id===f.id)||{}).filter(x=>dateIso(x.date)||dateIso(x.payeeLe)||Math.abs(+x.montant||0)>0).length:0;
         if(nF&&!confirm('Supprimer cet achat ? Ses '+nF+' facture'+(nF>1?'s':'')+' de rétrocession sortiront aussi du suivi financier (encaissements, solde, chiffre d’affaires).'))return;
         save({...data,commandes:data.commandes.filter(c=>c.id!==f.id)});setF(null)}:null}/>
     </div>:null;
@@ -25558,10 +25563,13 @@ function Honoraires({data,ch,save}){
                     <td style={{padding:'6px 4px',textAlign:'right',whiteSpace:'nowrap'}}>
                       {Array.isArray(src.retroFactures)
                         /* suivies une à une : chaque facture porte son fichier, joint depuis FINANCES */
-                        ?(src.retroFactures.filter(f=>f&&f.lien).length
-                          ?src.retroFactures.filter(f=>f&&f.lien).map((f,k,T)=><a key={f.id} href={f.lien} target="_blank" rel="noreferrer"
+                        /* le fichier joint avant le suivi une à une (sans montant saisi) reste lisible */
+                        ?(()=>{const T=[...src.retroFactures.filter(f=>f&&f.lien).map(f=>({id:f.id,lien:f.lien})),
+                            ...(src.retroLien&&!src.retroFactures.some(f=>f&&f.lien===src.retroLien)?[{id:'avant',lien:src.retroLien,avant:true}]:[])];
+                          return T.length
+                            ?T.map((f,k)=><a key={f.id} href={f.lien} target="_blank" rel="noreferrer" title={f.avant?'Fichier joint avant le suivi facture par facture':undefined}
                               style={{color:TERRA,marginLeft:k?6:0}}>{T.length>1?'Voir '+(k+1):'Voir'}</a>)
-                          :<span className="mut" title="Joindre le fichier depuis FINANCES › Factures émises">dans FINANCES</span>)
+                            :<span className="mut" title="Joindre le fichier depuis FINANCES › Factures émises">dans FINANCES</span>})()
                         :src.retroLien
                         ?<a href={src.retroLien} target="_blank" rel="noreferrer" style={{color:TERRA}}>Voir</a>
                         :<label style={{color:NAVY}}>{busyRetro===src.id?'Envoi…':'Joindre'}
@@ -33526,13 +33534,22 @@ function facturationHonoPrevue(ch,data,jour){
     const d=dateIso(choisi)?{date:choisi,source:'date choisie'}
       :estProrata(e)?{date:dateOuvertureChantier(ch),source:''}:dateEcheanceHono(ch,data,e,jour);
     parts.push({e,i,mt,...d})});
+  /* les honoraires d'avenant : couverts d'abord par les factures qui les
+     nomment (« Honoraires des avenants validés », proposé par l'application,
+     « honoraires avenant n° 1 »…), le reste à la suite du contrat — une
+     facture qui ne dit pas ce qu'elle règle solde les phases dans l'ordre.
+     Sans cela, un avenant déjà facturé restait dû (il passait derrière la
+     direction des travaux au prorata, que sa facture couvrait à la place),
+     ou une phase facturée restait à dater. */
+  let couvert=r2(honoFactureHT(ch)), avReste=0;
   if(av>0){
-    let k=0;parts.forEach((p,j)=>{if(dateIso(p.date)&&p.date<=jour)k=j+1});
-    const choisi=choix.hav;
-    parts.splice(k,0,{e:{phase:'Honoraires des avenants validés',echeance:''},i:'av',mt:av,
-      date:dateIso(choisi)?choisi:jour,source:dateIso(choisi)?'date choisie':'avenants validés'});
+    const nomme=r2(((ch.honoFactures)||[]).filter(f=>/avenant/.test(rechercheNorme([f.libelle,f.numero].join(' '))))
+      .reduce((s2,f)=>s2+(+f.montant||0),0));
+    const c=Math.min(Math.max(nomme,0),av);couvert=r2(couvert-c);avReste=r2(av-c);
+    if(avReste>=SOLDE_ARRONDI){const choisi=choix.hav;
+      parts.push({e:{phase:'Honoraires des avenants validés',echeance:''},i:'av',mt:avReste,
+        date:dateIso(choisi)?choisi:jour,source:dateIso(choisi)?'date choisie':'avenants validés'})}
   }
-  let couvert=r2(honoFactureHT(ch));
   const item=(p,ht,date,source,suffixe,choixCle)=>({cle:'h:'+ch.id+':'+p.i+(suffixe?':'+suffixe:''),
     choixCle:choixCle===undefined?'h'+p.i:choixCle,nature:'honoraires',chantierId:ch.id,chantier:ch.nom||'',
     libelle:(p.i==='av'?p.e.phase:'Phase '+(p.i+1)+'/'+E.length+' — '+p.e.phase+' ('+String(p.e.pct).replace('.',',')+' %)')
@@ -33547,19 +33564,23 @@ function facturationHonoPrevue(ch,data,jour){
       if(!a||!b||b<a){const c=Math.min(Math.max(couvert,0),p.mt);couvert=r2(couvert-c);
         const ht=r2(p.mt-c);if(ht>=SOLDE_ARRONDI)out.push(item(p,ht,'',''));continue}
       const mois=[];for(let m=a.slice(0,7);m<=b.slice(0,7);m=moisSuivant(m,1))mois.push(m);
-      let reste=p.mt, acquis=0;const courant=jour.slice(0,7);
+      let reste=p.mt, acquis=0, report=0;const courant=jour.slice(0,7), pos=out.length;
       mois.forEach((m,k)=>{
         const part=k===mois.length-1?r2(reste):r2(p.mt/mois.length);reste=r2(reste-part);
         const c=Math.min(Math.max(couvert,0),part);couvert=r2(couvert-c);
-        const ht=r2(part-c);if(!(ht>0))return;
+        /* quelques centimes non couverts (facture arrondie) passent au mois
+           suivant : jamais une ligne « 0,07 € à facturer » */
+        const ht=r2(part-c+report);report=0;if(!(ht>0))return;
+        if(ht<SOLDE_ARRONDI){if(k<mois.length-1)report=ht;return}
         const choisi=choix['h'+p.i+':'+m];
         if(dateIso(choisi)){out.push(item(p,ht,choisi,'date choisie',m,'h'+p.i+':'+m));return}
         if(m<courant){acquis=r2(acquis+ht);return}
         const fm=finDeMois(m);
         out.push(item(p,ht,fm>b?b:fm,'avancement des travaux',m,'h'+p.i+':'+m));
       });
+      /* à sa place dans l'ordre du contrat (après les phases d'avant encore dues) */
       if(acquis>=SOLDE_ARRONDI){const choisi=choix['h'+p.i+':acquis'];
-        out.unshift(item(p,acquis,dateIso(choisi)?choisi:finDeMois(moisSuivant(courant,-1)),
+        out.splice(pos,0,item(p,acquis,dateIso(choisi)?choisi:finDeMois(moisSuivant(courant,-1)),
           dateIso(choisi)?'date choisie':'avancement des mois écoulés','acquis','h'+p.i+':acquis'))}
       continue;
     }
@@ -33567,6 +33588,9 @@ function facturationHonoPrevue(ch,data,jour){
     const ht=r2(p.mt-c);if(ht<SOLDE_ARRONDI)continue;
     out.push(item(p,ht,p.date,p.source));
   }
+  /* l'avenant dû se montre (et se propose) avant ce qui vient plus tard */
+  const j=out.findIndex(x=>x.choixCle==='hav');
+  if(j>0){const [x]=out.splice(j,1);const k=out.findIndex(y=>!dateIso(y.date)||y.date>x.date);out.splice(k<0?out.length:k,0,x)}
   return out;
 }
 /* les rétrocessions restant à facturer : l'exigible tout de suite, le reste
@@ -33650,14 +33674,30 @@ const DAF_NATURES=['Frais fixe','Charge variable','Achat direct','Indemnité (fr
 const dafCategorie=nom=>{const n=rechercheNorme(nom).trim();return n?DAF_CATEGORIES.find(c=>rechercheNorme(c.nom)===n)||null:null};
 /* les catégories qui sont des factures émises de l'application : les
    saisir aussi au journal les compterait deux fois */
-const categorieFactureCP=nom=>/^(honoraires moe|apport d'affaires - artisan|retrocession)/.test(rechercheNorme(nom));
+/* « Rétrocession honoraires confrère » est un reversement reçu d'un confrère,
+   pas une facture de l'application */
+const categorieFactureCP=nom=>/^(honoraires moe|apport d'affaires - artisan|retrocession(?! honoraires confrere))/.test(rechercheNorme(nom));
 const dafDe=data=>{const d=(data&&data.daf)||{};
   return {...d,operations:(d.operations||[]).filter(Boolean),fraisFixes:(d.fraisFixes||[]).filter(Boolean),echeances:(d.echeances||[]).filter(Boolean),
-    rapprochees:(d.rapprochees||[]).filter(Boolean)}};
+    rapprochees:(d.rapprochees||[]).filter(Boolean),ecartees:(d.ecartees||[]).filter(Boolean)}};
 /* les lignes du classeur déjà reprises : versées au journal, ou rapprochées
    d'une facture de l'application (elles ne doivent pas y revenir au
    second import) */
 const dafDejaRepris=d=>new Set([...d.operations.map(o=>o.src),...d.rapprochees].filter(Boolean));
+/* une ligne du classeur corrigée dans Excel après un premier import change
+   de clé (la clé tient au contenu) : elle reviendrait en double. Une ligne
+   nouvelle de même date et même montant qu'une opération importée dont la
+   clé n'est plus dans le classeur est signalée, jamais ajoutée d'office. */
+function dafLignesModifiees(d,opsClasseur,nouvelles){
+  const dans=new Set((opsClasseur||[]).map(o=>o.src).filter(Boolean));
+  const orphelines=d.operations.filter(o=>/^daf:/.test(o.src||'')&&!dans.has(o.src));
+  const prises=new Set(), out=[];
+  for(const o of (nouvelles||[])){
+    const a=orphelines.find(x=>!prises.has(x.id)&&x.date===o.date&&Math.abs(opTTC(x)-opTTC(o))<=0.01);
+    if(a){prises.add(a.id);out.push({op:o,ancienne:a})}
+  }
+  return out;
+}
 const dafProvision=d=>saisi(d&&d.provisionPct)?(+d.provisionPct||0):DAF_PROVISION_DEFAUT;
 const majDaf=(data,patch)=>({...data,daf:{...((data&&data.daf)||{}),...patch}});
 
@@ -34019,14 +34059,24 @@ function analyserRecettesDaf(data,ops){
     }
     const facture=categorieFactureCP(o.categorie);
     if(!facture&&normEntete(o.categorie))continue;
-    let c=F.filter(fe=>libre(fe)&&(Math.abs(fe.ht-htO)<=0.5||(tvaO>0&&Math.abs(fe.ttc-ttcO)<=0.5))
+    const memeMontant=F.filter(fe=>!pris.has(fe.cle)&&(Math.abs(fe.ht-htO)<=0.5||(tvaO>0&&Math.abs(fe.ttc-ttcO)<=0.5))
       &&dateIso(fe.date)&&dateIso(o.date)&&Math.abs(joursEntre(fe.date,o.date))<=31);
+    let c=memeMontant.filter(libre);
     if(c.length>1){
-      const d=c.filter(fe=>[fe.chantier,fe.client].some(n=>{const k=rechercheNorme(n).trim();return k.length>=3&&texte.includes(k)}));
+      /* départage par le chantier ou le client cité, en mots entiers :
+         « Maison Roux » ne désigne pas « Maison Rouxel » */
+      const mots=' '+(texte.match(/[a-z0-9]+/g)||[]).join(' ')+' ';
+      const d=c.filter(fe=>[fe.chantier,fe.client].some(n=>{const k=(rechercheNorme(n).match(/[a-z0-9]+/g)||[]).join(' ');
+        return k.length>=3&&mots.includes(' '+k+' ')}));
       if(d.length)c=d;
     }
     if(c.length===1){pris.add(c[0].cle);rapprochements.push({op:o,fe:c[0],mode:'montant'})}
     else if(c.length>1)ambigus.push({op:o,candidats:c,raison:'plusieurs factures du même montant'});
+    /* la facture de ce montant est déjà notée encaissée (à une autre date, ou
+       la ligne du classeur n'est pas réglée) : c'est peut-être elle — à
+       dire, jamais versé au journal d'office */
+    else if(memeMontant.length)ambigus.push({op:o,candidats:memeMontant,
+      raison:'facture du même montant déjà notée encaissée'+(memeMontant.length===1&&dateIso(memeMontant[0].payeeLe)?' le '+fd(memeMontant[0].payeeLe):'')});
     else if(facture)sansFacture.push({op:o});
   }
   return {rapprochements,ambigus,sansFacture};
@@ -34035,7 +34085,10 @@ const rapprocherRecettesDaf=(data,ops)=>analyserRecettesDaf(data,ops).rapprochem
 /* choix : {operations, frais, echeances, reglages, rapprocher : Set des
    opérations rapprochées gardées, ambigus : {id d'opération : clé de la
    facture choisie | 'journal' | '' (pas importée)}, sansFacture : Set des
-   recettes sans facture à verser au journal (toutes si absent)} */
+   recettes sans facture à verser au journal (si absent : toutes, sauf celles
+   écartées à un import précédent), modifiees : Set des lignes signalées
+   « modifiées depuis le premier import » à ajouter quand même (aucune si
+   absent)} */
 function appliquerImportDaf(data,lu,choix){
   let d=data;
   const daf=dafDe(d), bilan={operations:0,rapprochees:0,encaissees:0,ecartees:0,frais:0,echeances:0,reglages:[],gardes:[]};
@@ -34043,6 +34096,8 @@ function appliquerImportDaf(data,lu,choix){
   /* journal décoché : rien du journal, pas même les rapprochements */
   const rapp=!choix.operations?[]:(lu.rapprochements||[]).filter(r=>choix.rapprocher&&choix.rapprocher.has(r.op.id)&&!srcs.has(r.op.src));
   const sortis=new Set(rapp.map(r=>r.op.id)), versJournal=new Set();
+  if(choix.operations)for(const m of (lu.modifiees||[]))
+    if(!(choix.modifiees&&choix.modifiees.has(m.op.id))){sortis.add(m.op.id);bilan.modifiees=(bilan.modifiees||0)+1}
   if(choix.operations)for(const a of (lu.ambigus||[])){
     const v=(choix.ambigus||{})[a.op.id]||'';
     if(srcs.has(a.op.src)){sortis.add(a.op.id);continue}
@@ -34052,8 +34107,14 @@ function appliquerImportDaf(data,lu,choix){
     else bilan.ecartees++;
     sortis.add(a.op.id);
   }
-  if(choix.operations&&choix.sansFacture)for(const x of (lu.sansFacture||[]))
-    if(!choix.sansFacture.has(x.op.id)){sortis.add(x.op.id);bilan.ecartees++}
+  /* une recette sans facture décochée est retenue : le prochain import la
+     repropose décochée, au lieu de la verser au journal */
+  const ecartees=new Set(daf.ecartees);
+  if(choix.operations)for(const x of (lu.sansFacture||[])){
+    const garder=choix.sansFacture?choix.sansFacture.has(x.op.id):!ecartees.has(x.op.src);
+    if(garder){ecartees.delete(x.op.src);continue}
+    sortis.add(x.op.id);bilan.ecartees++;if(x.op.src)ecartees.add(x.op.src);
+  }
   for(const r of rapp){
     bilan.rapprochees++;
     const patch={};
@@ -34085,7 +34146,7 @@ function appliquerImportDaf(data,lu,choix){
     }
   }
   d=majDaf(d,{...reg,operations:[...daf.operations,...nouvelles],fraisFixes:[...daf.fraisFixes,...frais],echeances:[...daf.echeances,...ech],
-    rapprochees:[...daf.rapprochees,...rapp.map(r=>r.op.src).filter(Boolean)],importeLe:today()});
+    rapprochees:[...daf.rapprochees,...rapp.map(r=>r.op.src).filter(Boolean)],ecartees:[...ecartees],importeLe:today()});
   return {data:d,bilan};
 }
 
@@ -34148,18 +34209,34 @@ function journalDafXlsx(ops){
 }
 
 /* ---------------- FINANCES (l'onglet) ---------------- */
-/* un champ date qui n'enregistre qu'une date plausible (ou le champ vidé) :
-   l'année tapée au clavier passe par 0002, 0020, 0202… que chaque frappe
-   aurait enregistrés — une facture « encaissée le 12/12/0002 » */
+/* un champ date qui n'enregistre qu'en sortant du champ (ou à Entrée), et
+   seulement une date plausible ou le champ vraiment vidé. À chaque frappe,
+   le navigateur donne un état intermédiaire : l'année 0002, 0020, 0202…, le
+   20/01 en route vers le 20/11, ou rien du tout tant qu'une partie est
+   incomplète. Enregistrés au vol, ils déplaçaient la ligne (la suite de la
+   saisie se perdait) et laissaient une fausse date, ou l'effaçaient. Rien
+   n'est écrit sans frappe : une date arrivée d'un autre appareil pendant
+   qu'on est dans le champ n'est pas remplacée par l'ancienne. */
 const datePlausible=x=>x===''||(dateIso(x)&&x>='2000-01-01'&&x<='2099-12-31');
 function ChampDate({value,onChange,className,style,...reste}){
   const [v,setV]=useState(value||'');
-  const [dedans,setDedans]=useState(false);
-  useEffect(()=>{if(!dedans)setV(value||'')},[value,dedans]);
+  const touche=useRef(false), dernier=useRef(null), rappel=useRef(onChange);rappel.current=onChange;
+  const val=useRef(value||'');val.current=value||'';
+  useEffect(()=>{if(!touche.current)setV(value||'')},[value]);
+  const valider=el=>{
+    if(!touche.current)return;
+    touche.current=false;dernier.current=null;
+    const x=el?el.value:v, incomplet=el&&el.validity&&el.validity.badInput;
+    if(incomplet||!datePlausible(x)){setV(val.current);return}
+    if(x!==val.current)rappel.current(x);
+  };
+  /* le champ disparaît pendant la saisie (changement d'onglet) : une date
+     complète tapée n'est pas perdue */
+  useEffect(()=>()=>{const x=dernier.current;if(touche.current&&x!==null&&dateIso(x)&&datePlausible(x)&&x!==val.current)rappel.current(x)},[]);
   return <input {...reste} type="date" className={className===undefined?'in':className} style={style} value={v}
-    onFocus={()=>setDedans(true)}
-    onChange={e=>{const x=e.target.value;setV(x);if(datePlausible(x)&&x!==(value||''))onChange(x)}}
-    onBlur={e=>{setDedans(false);const x=e.target.value;if(!datePlausible(x))setV(value||'');else if(x!==(value||''))onChange(x)}}/>;
+    onChange={e=>{touche.current=true;dernier.current=e.target.value;setV(e.target.value)}}
+    onKeyDown={e=>{if(e.key==='Enter')valider(e.target)}}
+    onBlur={e=>valider(e.target)}/>;
 }
 const PastilleStatut=({st})=>{const s=FIN_STATUTS[st]||FIN_STATUTS.attente;
   return <span className="pill" style={{background:s.c+'1A',color:s.c,whiteSpace:'nowrap'}}>{s.l}</span>};
@@ -34217,14 +34294,17 @@ function FacturesEmises({data,save,open,avecRetro}){
       rReste:sommeC(S,s=>s.reste),rMaint:sommeC(S,s=>s.maintenant)};
   }).filter(l=>l.du>0||l.fac>0||l.rDu>0||l.rFac>0);
   const T=k=>sommeC(lignesCh,l=>l[k]);
-  const vues=L.filter(fe=>{
-    /* la facture dont le détail est ouvert reste là quand son statut change */
-    if(fe.cle===detail)return true;
+  const filtrer=fe=>{
     if(filtre==='attente')return fe.st==='attente'||fe.st==='retard';
     if(filtre==='retard')return fe.st==='retard';
     if(filtre==='encaissee')return fe.st==='encaissee'&&dansAnnee(fe.date||fe.payeeLe);
     return annee==='toutes'||dansAnnee(fe.date);
-  });
+  };
+  /* la facture dont le détail est ouvert reste là quand son statut change ;
+     un autre filtre ou une autre année referment le détail, et l'export ne
+     prend que la sélection */
+  const selection=L.filter(filtrer);
+  const vues=L.filter(fe=>fe.cle===detail||filtrer(fe));
   const maj=(fe,patch)=>save(majFactureEmise(dataRef.current,fe,patch));
   const retirer=fe=>{
     if(!confirm('Supprimer cette facture '+(fe.nature==='honoraires'?'d’honoraires':'de rétrocession')
@@ -34280,11 +34360,11 @@ function FacturesEmises({data,save,open,avecRetro}){
   const chAjout=ajout&&CH.find(c=>c.id===ajout.chantierId);
   const lotAjout=ajout&&ajout.nature==='retro'&&(()=>{const [type,id]=String(ajout.lot).split(':');
     const x=((type==='marche'?data.marches:data.commandes)||[]).find(y=>y&&y.id===id);return x?retroSituation(x):null})();
-  const exporter=()=>telechargerOctets(facturesEmisesXlsx(vues,jour),'Factures_emises_'+jour+'.xlsx',PTR_MIME.xlsx);
+  const exporter=()=>telechargerOctets(facturesEmisesXlsx(selection,jour),'Factures_emises_'+jour+'.xlsx',PTR_MIME.xlsx);
   return <div>
     <div className="row" style={{gap:8,alignItems:'center',marginBottom:8,flexWrap:'wrap'}}>
       <span className="xs mut">Période :</span>
-      <select className="in" aria-label="Année" style={{width:'auto',padding:'5px 8px',fontSize:13}} value={annee} onChange={e=>setAnnee(e.target.value)}>
+      <select className="in" aria-label="Année" style={{width:'auto',padding:'5px 8px',fontSize:13}} value={annee} onChange={e=>{setAnnee(e.target.value);setDetail(null)}}>
         {annees.map(a=><option key={a} value={a}>{a}</option>)}
         <option value="toutes">Depuis le début</option>
       </select>
@@ -34345,7 +34425,7 @@ function FacturesEmises({data,save,open,avecRetro}){
     </div>}
     <div className="row" style={{gap:6,marginBottom:8,flexWrap:'wrap'}}>
       {[['attente','À encaisser',attente.length],['retard','En retard',retard.length],['encaissee','Encaissées'],['toutes','Toutes']].map(([id,l,n])=>
-        <button key={id} className={'btn s'+(filtre===id?'':' gh')} onClick={()=>setFiltre(id)}>{l}{n!==undefined?' ('+n+')':''}</button>)}
+        <button key={id} className={'btn s'+(filtre===id?'':' gh')} onClick={()=>{setFiltre(id);setDetail(null)}}>{l}{n!==undefined?' ('+n+')':''}</button>)}
     </div>
     {retard.length>0&&(filtre==='attente'||filtre==='retard')&&<div style={{marginBottom:8}}>
       {!toutes
@@ -34899,11 +34979,16 @@ function ImportDaf({data,save}){
       if(!r.operations.length&&!r.fraisFixes.length&&!r.echeances.length&&!Object.keys(r.reglages).length)throw new Error('vide');
       const srcs=dafDejaRepris(d);
       r.dejaImportees=r.operations.filter(o=>srcs.has(o.src)).length;
-      const A=analyserRecettesDaf(data,r.operations.filter(o=>!srcs.has(o.src)));
+      const nouvelles=r.operations.filter(o=>!srcs.has(o.src));
+      r.modifiees=dafLignesModifiees(d,r.operations,nouvelles);
+      const signalees=new Set(r.modifiees.map(m=>m.op.id));
+      const A=analyserRecettesDaf(data,nouvelles.filter(o=>!signalees.has(o.id)));
       r.rapprochements=A.rapprochements;r.ambigus=A.ambigus;r.sansFacture=A.sansFacture;
       r.nom=f.name;
+      const ecartees=new Set(d.ecartees);
       setLu(r);
-      setChoix({rapprocher:new Set(r.rapprochements.map(x=>x.op.id)),ambigus:{},sansFacture:new Set(r.sansFacture.map(x=>x.op.id)),
+      setChoix({rapprocher:new Set(r.rapprochements.map(x=>x.op.id)),ambigus:{},modifiees:new Set(),
+        sansFacture:new Set(r.sansFacture.filter(x=>!ecartees.has(x.op.src)).map(x=>x.op.id)),
         operations:true,frais:true,echeances:true,reglages:true});
     }catch(e){
       setErr(e&&e.message==='vide'?'Ce classeur ne ressemble pas au tableau DAF : ni journal, ni frais fixes, ni échéancier n’y ont été trouvés.'
@@ -34912,13 +34997,21 @@ function ImportDaf({data,save}){
     setBusy(false);
   };
   const importer=()=>{const res=appliquerImportDaf(data,lu,choix);save(res.data);setFait(res.bilan);setLu(null)};
-  const basculer=(k,id)=>{const s=new Set(choix[k]);s.has(id)?s.delete(id):s.add(id);setChoix({...choix,[k]:s})};
+  const basculer=(k,id)=>{const s=new Set(choix[k]);s.has(id)?s.delete(id):s.add(id);
+    /* un rapprochement recoché reprend sa facture : une recette ambiguë qui
+       l'avait choisie entre-temps revient à « ne pas importer », à l'écran
+       comme à l'import */
+    let ambigus=choix.ambigus;
+    if(k==='rapprocher'&&s.has(id)){const r=lu.rapprochements.find(x=>x.op.id===id);
+      ambigus=Object.fromEntries(Object.entries(ambigus||{}).map(([a,v])=>[a,r&&v===r.fe.cle?'':v]))}
+    setChoix({...choix,[k]:s,ambigus})};
   /* une facture choisie pour une recette ambiguë n'est plus proposée aux autres */
   const facturesPrises=()=>new Set([...lu.rapprochements.filter(r=>choix.rapprocher.has(r.op.id)).map(r=>r.fe.cle),
     ...Object.values(choix.ambigus||{}).filter(v=>v&&v!=='journal')]);
   const aJournal=()=>{const sortis=lu.rapprochements.filter(r=>choix.rapprocher.has(r.op.id)).length
       +lu.ambigus.filter(a=>(choix.ambigus[a.op.id]||'')!=='journal').length
-      +lu.sansFacture.filter(x=>!choix.sansFacture.has(x.op.id)).length;
+      +lu.sansFacture.filter(x=>!choix.sansFacture.has(x.op.id)).length
+      +lu.modifiees.filter(m=>!choix.modifiees.has(m.op.id)).length;
     return lu.operations.length-lu.dejaImportees-sortis};
   const nb=(k,t)=>lu.operations.filter(o=>o.type===t).length;
   const caseC=(k,l)=><label className="xs row" style={{gap:6,alignItems:'center',margin:'3px 0'}}>
@@ -34936,6 +35029,7 @@ function ImportDaf({data,save}){
       Importé : {fait.operations} opération{fait.operations>1?'s':''} au journal, {fait.frais} frais fixe{fait.frais>1?'s':''}, {fait.echeances} échéance{fait.echeances>1?'s':''} fiscale{fait.echeances>1?'s':''}
       {fait.rapprochees?', '+fait.rapprochees+' recette'+(fait.rapprochees>1?'s':'')+' rapprochée'+(fait.rapprochees>1?'s':'')+' de factures de l’application ('+fait.encaissees+' notée'+(fait.encaissees>1?'s':'')+' encaissée'+(fait.encaissees>1?'s':'')+')':''}
       {fait.ecartees?' ; '+fait.ecartees+' recette'+(fait.ecartees>1?'s':'')+' laissée'+(fait.ecartees>1?'s':'')+' de côté':''}
+      {fait.modifiees?' ; '+fait.modifiees+' ligne'+(fait.modifiees>1?'s':'')+' modifiée'+(fait.modifiees>1?'s':'')+' non ajoutée'+(fait.modifiees>1?'s':''):''}
       {fait.reglages.length?' ; réglages repris : '+fait.reglages.join(', '):''}.
       {fait.gardes.length?<span style={{color:AMBER}}> Déjà saisis, gardés tels quels : {fait.gardes.join(', ')}.</span>:null}</div>}
     {lu&&choix&&<div className="xs" style={{lineHeight:1.6}}>
@@ -34946,7 +35040,7 @@ function ImportDaf({data,save}){
         <div className="mut">Recettes déjà saisies comme factures dans l’application — rapprochées, elles ne vont pas au journal (elles compteraient deux fois) ; la facture prend la date d’encaissement si elle n’en a pas :</div>
         {lu.rapprochements.map(r=><label key={r.op.id} className="row" style={{gap:6,alignItems:'flex-start',margin:'2px 0'}}>
           <input type="checkbox" checked={choix.rapprocher.has(r.op.id)} onChange={()=>basculer('rapprocher',r.op.id)}/>
-          <span>{fd(r.op.date)} · {r.op.categorie||'sans catégorie'} · {eurc(+r.op.ht||0)} HT ↔ {r.fe.nature==='honoraires'?'honoraires':'rétrocession'} {r.fe.chantier}{r.fe.numero?' n° '+r.fe.numero:''} ({fd(r.fe.date)}, {eurc(r.fe.ht)} HT)
+          <span>{fd(r.op.date)} · {r.op.categorie||'sans catégorie'} · {eurc(+r.op.ht||0)} HT{[r.op.projet,r.op.tiers].filter(Boolean).length?' ('+[r.op.projet,r.op.tiers].filter(Boolean).join(', ')+')':''} ↔ {r.fe.nature==='honoraires'?'honoraires':'rétrocession'} {r.fe.chantier}{r.fe.numero?' n° '+r.fe.numero:''} ({fd(r.fe.date)}, {eurc(r.fe.ht)} HT)
             <span className="mut"> — {r.mode==='numero'?'même numéro':'même montant'}</span></span>
         </label>)}
       </div>}
@@ -34954,7 +35048,7 @@ function ImportDaf({data,save}){
         <div style={{color:AMBER}}>À vous de dire quelle facture ces recettes règlent — sans choix, elles ne sont pas importées (le second import les reproposera) :</div>
         {lu.ambigus.map(a=>{const v=choix.ambigus[a.op.id]||'', prises=facturesPrises();
           return <div key={a.op.id} style={{margin:'4px 0'}}>
-            <div>{fd(a.op.date)} · {a.op.categorie||'sans catégorie'} · {eurc(+a.op.ht||0)} HT{a.op.description?' · '+a.op.description:''}
+            <div>{fd(a.op.date)} · {a.op.categorie||'sans catégorie'} · {eurc(+a.op.ht||0)} HT{[a.op.projet,a.op.tiers,a.op.description].filter(Boolean).map(x=>' · '+x).join('')}
               <span className="mut"> — {a.raison}</span></div>
             <select className="in" aria-label="Facture réglée par cette recette" style={{width:'auto',maxWidth:'100%',padding:'4px 8px',fontSize:12}} value={v}
               onChange={e=>setChoix({...choix,ambigus:{...choix.ambigus,[a.op.id]:e.target.value}})}>
@@ -34969,7 +35063,16 @@ function ImportDaf({data,save}){
         <div className="mut">Recettes d’honoraires ou de rétrocession sans facture correspondante dans l’application (d’avant, par exemple) : elles vont au journal. Décochez celles qui y sont déjà sous une autre forme :</div>
         {lu.sansFacture.map(x=><label key={x.op.id} className="row" style={{gap:6,alignItems:'flex-start',margin:'2px 0'}}>
           <input type="checkbox" checked={choix.sansFacture.has(x.op.id)} onChange={()=>basculer('sansFacture',x.op.id)}/>
-          <span>{fd(x.op.date)} · {x.op.categorie} · {eurc(+x.op.ht||0)} HT{x.op.tiers?' · '+x.op.tiers:''}</span>
+          <span>{fd(x.op.date)} · {x.op.categorie} · {eurc(+x.op.ht||0)} HT{x.op.tiers?' · '+x.op.tiers:''}
+            {d.ecartees.includes(x.op.src)&&<span className="mut"> — écartée au précédent import</span>}</span>
+        </label>)}
+      </div>}
+      {choix.operations&&!!lu.modifiees.length&&<div style={{margin:'4px 0 6px 20px'}}>
+        <div style={{color:AMBER}}>Lignes modifiées dans Excel depuis le premier import ? Même date et même montant qu’une opération déjà importée qui n’est plus dans le classeur. Non ajoutées, sauf si vous les cochez (l’opération déjà au journal reste, à corriger ou supprimer dans le journal) :</div>
+        {lu.modifiees.map(m=><label key={m.op.id} className="row" style={{gap:6,alignItems:'flex-start',margin:'2px 0'}}>
+          <input type="checkbox" checked={choix.modifiees.has(m.op.id)} onChange={()=>basculer('modifiees',m.op.id)}/>
+          <span>{fd(m.op.date)} · {m.op.categorie||'sans catégorie'} · {eurc(opTTC(m.op))} TTC{m.op.description?' · '+m.op.description:''}
+            <span className="mut"> — au journal : {m.ancienne.categorie||'sans catégorie'}{m.ancienne.description?' · '+m.ancienne.description:''}</span></span>
         </label>)}
       </div>}
       {caseC('frais',<span>Frais fixes : <b>{lu.fraisFixes.length}</b> lu(s) ({eur(sommeC(lu.fraisFixes,fraisCoutAnnuel))} par an)</span>)}
