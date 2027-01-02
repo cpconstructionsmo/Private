@@ -525,7 +525,32 @@ qu'on ait à les redire.
   régler, montant, échéance réglée et reportée, relevé, solde d'ouverture),
   une saisie déjà faite jamais remplacée (conflit dit, non appliqué), une
   ligne ressemblante au journal décochée, rien en double au second import
-  (`corr:<fichier>:<id>`, `daf.corrections`). Année affichée d'office
+  (`corr:<fichier>:<id>`, `daf.corrections`) ; « regler » peut changer ou
+  effacer une date déjà posée si elle est celle attendue (`avant`, texte ou
+  liste, '' = non réglée), « echeance » corrige la date d'une échéance déjà
+  réglée et la ligne reportée qui la porte encore (`deplacer`). Prévisionnel
+  lisible (demande de CP, janvier 2027) : ce qui est en retard va dans une
+  ligne « En retard » à part (`previsionnel().retard`, compté avant les
+  mois, qui ne montrent que le prévu), une facture dont une recette du
+  journal est peut-être le règlement n'est pas comptée (`nonComptees`), un
+  chantier clos ne compte plus ce que son contrat laisse à facturer
+  (`clos`) ; aide « Comment le lire ». Règlement groupé : une recette du
+  journal qui règle 2 à 4 factures du même chantier d'un seul virement
+  (`reglementsGroupes`, somme HT ou TTC à 50 centimes, numéros cités
+  respectés) se rapproche sur la facture (« Ce sont elles »,
+  `rapprocherGroupeJournal`), jamais d'office ; comptée dans « Aussi au
+  journal », jamais encaissée à l'échéance par « Les marquer encaissées ».
+  Recettes d'honoraires notées au journal seulement (`recettesARattacher`) :
+  rattachées à leur chantier après aperçu (`rattacherRecettes`,
+  `RattacherRecettes`, dans Factures émises et le prévisionnel), elles
+  deviennent des factures encaissées du chantier (`depuisJournal`) et
+  quittent le journal, clé gardée ; le solde ne change pas. Échéance
+  fiscale cochée « Réglée » : d'office sa date limite passée, sinon
+  aujourd'hui (`regleDefaut`) ; changer la date déplace la ligne reportée
+  si elle la porte encore (`majRegleEcheance`). Relevé qui ne concorde pas :
+  piste d'un mouvement noté juste après (ou juste avant) dont la date
+  expliquerait l'écart (`ecartReleve().pistes`), jamais corrigé d'office.
+  Tests : `t_previsionnel_lisible.js`. Année affichée d'office
   (Factures émises, Trésorerie) : celle de la dernière activité
   (`anneeActivite`). Tests : `t_daf_corrections.js`. Tests : `t_finances.js`, `finances_navigateur.js`.
 - **Rétrocessions réservées** (RÉGLAGES › Rétrocessions, `RetroReserveesReglage`,
