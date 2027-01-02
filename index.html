@@ -285,7 +285,7 @@ const GOOGLE_CLIENT_ID='587680123573-hcqogjqntf39rflu3bmme0oqvj91scmi.apps.googl
 /* Affiché dans l'onglet Données. À monter à chaque changement visible, pour
    qu'on puisse dire « vous devez voir tel numéro » au lieu de deviner si la
    page servie est à jour ou sortie du cache du navigateur. */
-const VERSION='2027-01-02 · Prévisionnel lisible : retards à part, règlements groupés (« Ce sont elles »), recettes d’honoraires du journal rattachées, échéance réglée à sa date, piste du relevé';
+const VERSION='2027-01-02 · Prévisionnel retiré de FINANCES (pas au point) : calculs gardés, à remettre plus tard';
 /* les corps d'état s'écrivent en majuscules partout — sur les marchés comme
    sur les documents imprimés — à la façon des bordereaux fournisseurs
    (« 033 FACADES », « 058 GOUTTIERES ALU »…) : .toUpperCase() plutôt que de
@@ -35071,8 +35071,14 @@ function ChampDate({value,onChange,className,style,...reste}){
 }
 const PastilleStatut=({st})=>{const s=FIN_STATUTS[st]||FIN_STATUTS.attente;
   return <span className="pill" style={{background:s.c+'1A',color:s.c,whiteSpace:'nowrap'}}>{s.l}</span>};
+/* Le prévisionnel est retiré de l'écran à la demande de CP (janvier 2027 :
+   « pas au point ») : ses calculs (previsionnel, facturationHonoPrevue…) et
+   son écran (Previsionnel) restent dans le code, testés, et reviennent en
+   passant ce drapeau à vrai. Les dates de facturation déjà choisies
+   (ch.facturationDates) restent dans les données, rien n'est effacé. */
+const PREVISIONNEL_VISIBLE=false;
 const FIN_ONGLETS=[['factures','Factures émises'],['prev','Prévisionnel'],['treso','Trésorerie'],
-  ['journal','Journal'],['frais','Frais fixes'],['fiscal','Échéances fiscales']];
+  ['journal','Journal'],['frais','Frais fixes'],['fiscal','Échéances fiscales']].filter(([id])=>id!=='prev'||PREVISIONNEL_VISIBLE);
 const champDate={display:'inline-block',width:'auto',padding:'3px 6px',fontSize:12};
 function Bilan({data,open,save}){
   const vr=voitRetro(data);
@@ -35090,7 +35096,7 @@ function Bilan({data,open,save}){
         className={'btn s'+(onglet===id?'':' gh')} style={{flex:'0 0 auto'}} onClick={()=>setOnglet(id)}>{l}</button>)}
     </div>
     {onglet==='factures'&&<FacturesEmises data={data} save={save} open={open} avecRetro/>}
-    {onglet==='prev'&&<Previsionnel data={data} save={save}/>}
+    {onglet==='prev'&&PREVISIONNEL_VISIBLE&&<Previsionnel data={data} save={save}/>}
     {onglet==='treso'&&<Tresorerie data={data} save={save}/>}
     {onglet==='journal'&&<JournalDaf data={data} save={save}/>}
     {onglet==='frais'&&<FraisFixes data={data} save={save}/>}
@@ -35498,7 +35504,6 @@ function FacturesEmises({data,save,open,avecRetro}){
   </div>;
 }
 
-/* ---------- le prévisionnel : quand facturer, quand encaisser, le solde ---------- */
 /* ---------- des recettes d'honoraires du journal, rattachées à leur chantier ---------- */
 function RattacherRecettes({data,save,D,G,titre}){
   const dataRef=useRef(data);dataRef.current=data;
@@ -35530,7 +35535,7 @@ function RattacherRecettes({data,save,D,G,titre}){
     {fait>0&&<div style={{color:GREEN}}>{fait} recette{fait>1?'s':''} rattachée{fait>1?'s':''}.</div>}
     <div className="b sm" style={{color:NAVY}}>{titre||'Recettes d’honoraires notées au journal seulement'} ({L.length})</div>
     <div className="mut">{L.length>1?L.length+' recettes d’honoraires':'Une recette d’honoraires'} ({eur(totalHT)} HT) {L.length>1?'sont':'est'} au journal sans facture sur un chantier :
-      le chantier ne {L.length>1?'les':'la'} connaît pas, et son échéancier {L.length>1?'les':'la'} croit encore à facturer (d’où des « à facturer » en retard au prévisionnel).
+      le chantier ne {L.length>1?'les':'la'} connaît pas, et l’échéancier de son contrat {L.length>1?'les':'la'} croit encore à facturer.
       Rattachée à son chantier, la recette en devient une facture, encaissée à la même date ; elle quitte le journal, le solde ne change pas.</div>
     {!ouvert?<button className="btn gh s" style={{marginTop:6}} onClick={()=>setOuvert(true)}>Les voir et les rattacher</button>:<React.Fragment>
       {L.map(x=>{const o=x.op, c=chDe(x);
@@ -35975,7 +35980,7 @@ function FraisFixes({data,save}){
       <Stat l="Coût annuel TTC" v={eur(total)} c={NAVY}/>
       <Stat l="En moyenne par mois" v={eur(total/12)}/>
     </div>
-    <div className="xs mut" style={{margin:'8px 0',lineHeight:1.5}}>Ils alimentent le prévisionnel (à leur jour de prélèvement). Une fois prélevés, notez-les au journal : c’est lui qui fait le solde réel.</div>
+    <div className="xs mut" style={{margin:'8px 0',lineHeight:1.5}}>Leur coût sur l’année, prélèvement par prélèvement{PREVISIONNEL_VISIBLE?' (ils alimentent aussi le prévisionnel)':''}. Une fois prélevés, notez-les au journal : c’est lui qui fait le solde réel.</div>
     <datalist id="fin-cat-frais">{DAF_CATEGORIES.filter(c=>c.nature==='Frais fixe').map(c=><option key={c.nom} value={c.nom}/>)}</datalist>
     {!d.fraisFixes.length&&<Empty>Aucun frais fixe.</Empty>}
     {d.fraisFixes.map(f=>{const M=fraisMois(f);return <div key={f.id} className="card" style={{padding:10}}>
@@ -36066,7 +36071,7 @@ function EcheancesFiscales({data,save}){
       <Stat l="À venir" v={aVenir.length} c={NAVY}/>
       <Stat l="Montant prévu à payer" v={eur(sommeC(aVenir,e=>+e.montant||0))} c={aVenir.some(e=>dateIso(e.date)&&e.date<jour)?TERRA:INK}/>
     </div>
-    <div className="xs mut" style={{margin:'8px 0',lineHeight:1.5}}>Acomptes et déclarations de TVA, CFE, IS… Une échéance non réglée et chiffrée entre dans le prévisionnel ; réglée, reportez-la au journal (une fois) pour qu’elle compte dans le solde. Dates et montants à confirmer avec votre expert-comptable.</div>
+    <div className="xs mut" style={{margin:'8px 0',lineHeight:1.5}}>Acomptes et déclarations de TVA, CFE, IS… {PREVISIONNEL_VISIBLE?'Une échéance non réglée et chiffrée entre dans le prévisionnel ; réglée, r':'Une échéance réglée : r'}eportez-la au journal (une fois) pour qu’elle compte dans le solde. Dates et montants à confirmer avec votre expert-comptable.</div>
     {!L.length&&<Empty>Aucune échéance. Elles se reprennent aussi du tableau DAF (onglet Trésorerie).</Empty>}
     {L.map(e=>{const regle=e.statut==='regle'||dateIso(e.regleLe), retard=!regle&&dateIso(e.date)&&e.date<jour;
       return <div key={e.id} className="card" style={{padding:10,borderLeft:'3px solid '+(regle?GREEN:retard?TERRA:NAVY),opacity:regle?.8:1}}>
