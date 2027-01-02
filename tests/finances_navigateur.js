@@ -201,6 +201,38 @@ const deborde=p=>p.evaluate(()=>document.documentElement.scrollWidth-document.do
     chk(!erreurs.length,'aucune erreur JavaScript (iPhone, corrections) '+erreurs.join(' | '));
     await ctx.close();
   }
+  /* 5. sur un iPhone : règlement groupé, prévisionnel « En retard », recette d'honoraires rattachée */
+  {
+    const D5={chantiers:[{id:'c5',nom:'Maison Démo',client:'M. Démo',adresse:'Bourg Démo',statut:'travaux',map:{},tva:20,docs:{contrat_moe:{fait:true,date:'2026-02-01'}},honorairesMontant:6000,
+        honoFactures:[{id:'y1',montant:1000,date:'2026-04-02',numero:'F-2026-0201',tva:20},{id:'y2',montant:500,date:'2026-04-20',numero:'F-2026-0202',tva:20}],
+        jalons:[{id:'j1',label:'Obtention du permis de construire',prevue:'2026-10-10'}]}],
+      artisans:[],commandes:[],prospects:[],marches:[],
+      daf:{soldeOuverture:1000,soldeLe:'2026-01-08',operations:[
+        {id:'g1',src:'daf:g1',date:'2026-05-05',type:'recette',categorie:'Honoraires MOE - Phase DET',tiers:'M. Démo',projet:'Bourg Démo',ht:1500,tva:20,payeLe:'2026-05-06'},
+        {id:'r1',src:'daf:r1',date:'2026-09-10',type:'recette',categorie:'Honoraires MOE - Phase PRO/DCE',tiers:'M. Démo',projet:'Bourg Démo',ht:1250,tva:20,payeLe:'2026-09-15',description:'F-2026-0250 - Phase PRO'},
+        {id:'x1',src:'daf:x1',date:'2026-10-20',type:'depense',categorie:'Fournitures de bureau',tiers:'Papeterie Démo',ht:100,tva:20,payeLe:'',echeanceLe:'2026-10-31'}]}};
+    const {ctx,p,erreurs}=await ouvrir(b,{...devices['iPhone 13']},false,D5);
+    let t=await p.textContent('main');
+    chk(/Aussi au journal \(2\)/.test(t)&&/en un seul virement/.test(t),'règlement groupé : « Aussi au journal (2) », la carte du virement');
+    await p.screenshot({path:OUT+'finances_iphone_groupe.png',fullPage:true});
+    await p.click('main .fin-facture:has-text("n° F-2026-0201") >> button:text-is("Ce sont elles")');
+    let d=await dernier(p);
+    chk(d&&d.chantiers[0].honoFactures.every(f=>f.payeeLe==='2026-05-06')&&!d.daf.operations.some(o=>o.id==='g1'),'« Ce sont elles » : les deux factures encaissées, la ligne retirée du journal');
+    await onglet(p,'Prévisionnel');
+    t=await p.textContent('main');
+    chk(/En retard \(\d+\)/.test(t)&&/Comment le lire/.test(t)&&/Recettes d’honoraires au journal seulement \(1\)/.test(t),'prévisionnel : la ligne « En retard », l’aide, la recette à rattacher');
+    await p.click('main tr.fin-retard');await p.waitForTimeout(200);
+    chk(/Des dates déjà passées/.test(await p.textContent('main')),'« En retard » dépliée : ce qu’il faut faire, ligne par ligne');
+    chk(await deborde(p)<=1,'prévisionnel : la page ne déborde pas sur le côté');
+    await p.screenshot({path:OUT+'finances_iphone_prev_retard.png',fullPage:true});
+    await p.click('main button:text-is("Les voir et les rattacher")');
+    await p.click('main button:text-is("Rattacher 1 recette")');
+    d=await dernier(p);
+    chk(d&&d.chantiers[0].honoFactures.some(f=>f.depuisJournal==='daf:r1'&&f.numero==='F-2026-0250'&&f.payeeLe==='2026-09-15')&&!d.daf.operations.some(o=>o.id==='r1'),
+      'rattachée : la recette devient une facture du chantier, encaissée, et quitte le journal');
+    chk(!erreurs.length,'aucune erreur JavaScript (iPhone, prévisionnel) '+erreurs.join(' | '));
+    await ctx.close();
+  }
   await b.close();
   console.log(ko?('\n'+ko+' echec(s)'):'\nTout est bon.');process.exitCode=ko?1:0;
 })().catch(e=>{console.error(e);process.exit(1)});

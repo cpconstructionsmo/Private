@@ -697,7 +697,7 @@ const DAF=classeur([
     &&M.dateCreationCP(M.majDaf(d0,{creationLe:''}))==='2026-01-08','date de création réglable ; vidée, celle d’office revient');
   chk(Math.abs(M.honoFactureHT(kL)-8450)<0.01,'elles restent dans les honoraires facturés du chantier (l’échéancier du contrat les compte)');
   const P=M.previsionnel(M.majDaf(d0,{soldeOuverture:1000,soldeLe:'2026-01-08'}),'2027-01-01',3);
-  chk(!P.mois.some(m=>m.items.some(x=>x.fe&&['a0','a1'].includes(x.fe.id)))&&P.mois[0].items.some(x=>x.fe&&x.fe.id==='a2'),
+  chk(![...P.retard.items,...P.mois.flatMap(m=>m.items)].some(x=>x.fe&&['a0','a1'].includes(x.fe.id))&&P.retard.items.some(x=>x.fe&&x.fe.id==='a2'),
     'prévisionnel : pas d’encaissement attendu pour les factures d’avant la société');
   chk(M.caFactureHT(d0,'2025-01-01','2025-12-31',true)===0,'chiffre d’affaires : pas celui de l’activité précédente');
   const op=(id,extra)=>({id,src:'daf:'+id,type:'recette',tva:20,tiers:'M. Fictif',projet:'Bourg Fictif',...extra});
