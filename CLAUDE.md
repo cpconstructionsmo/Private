@@ -443,7 +443,13 @@ qu'on ait à les redire.
   cochées (`facturationHonoPrevue`, date choisie gardée dans
   `ch.facturationDates`), rétrocessions exigibles puis à la fin du lot
   (`facturationRetroPrevue`), sorties du journal, frais fixes, échéances
-  fiscales ; ce qui n'a pas de date est « à dater », jamais inventé. Le
+  fiscales ; ce qui n'a pas de date est « à dater », jamais inventé.
+  **Prévisionnel retiré de l'écran** à la demande de CP (janvier 2027,
+  « pas au point ») : l'onglet est masqué (`PREVISIONNEL_VISIBLE=false`),
+  les calculs (testés) et l'écran `Previsionnel` (seul son rendu de base
+  reste testé : ses parcours Chromium sont à remettre avec lui) restent ;
+  la carte des recettes à rattacher reste dans Factures émises, les dates
+  de facturation choisies restent dans les données. Le
   tableau DAF est tenu dans l'application (`data.daf` : journal des
   opérations, frais fixes, échéances fiscales, solde du compte à une date,
   provision, objectif, exercice ; catégories `DAF_CATEGORIES`) : solde réel
@@ -529,7 +535,7 @@ qu'on ait à les redire.
   effacer une date déjà posée si elle est celle attendue (`avant`, texte ou
   liste, '' = non réglée), « echeance » corrige la date d'une échéance déjà
   réglée et la ligne reportée qui la porte encore (`deplacer`). Prévisionnel
-  lisible (demande de CP, janvier 2027) : ce qui est en retard va dans une
+  lisible (demande de CP, janvier 2027 ; écran masqué depuis) : ce qui est en retard va dans une
   ligne « En retard » à part (`previsionnel().retard`, compté avant les
   mois, qui ne montrent que le prévu), une facture dont une recette du
   journal est peut-être le règlement n'est pas comptée (`nonComptees`), un
@@ -542,7 +548,8 @@ qu'on ait à les redire.
   journal », jamais encaissée à l'échéance par « Les marquer encaissées ».
   Recettes d'honoraires notées au journal seulement (`recettesARattacher`) :
   rattachées à leur chantier après aperçu (`rattacherRecettes`,
-  `RattacherRecettes`, dans Factures émises et le prévisionnel), elles
+  `RattacherRecettes`, dans Factures émises — et l'écran du prévisionnel,
+  masqué), elles
   deviennent des factures encaissées du chantier (`depuisJournal`) et
   quittent le journal, clé gardée ; le solde ne change pas. Échéance
   fiscale cochée « Réglée » : d'office sa date limite passée, sinon

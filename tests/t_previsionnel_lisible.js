@@ -14,7 +14,7 @@ let REPONSE_CONFIRM=()=>true, QUESTIONS=[];
 const M=charger(['EMPTY','dafDe','majDaf','previsionnel','facturesEmisesCP','facturesEmisesToutes','doublonsJournal','reglementsGroupes',
   'rapprocherGroupeJournal','planEncaissementRetard','recettesAClasser','recettesARattacher','rattacherRecettes','factureDepuisRecette',
   'numeroFactureTexte','honoFactureHT','facturationHonoPrevue','regleDefaut','majRegleEcheance','ecartReleve','soldeAu','opTTC',
-  'lireCorrectionsDaf','analyserCorrectionsDaf','appliquerCorrectionsDaf','FacturesEmises','Previsionnel','EcheancesFiscales','Tresorerie'],
+  'lireCorrectionsDaf','analyserCorrectionsDaf','appliquerCorrectionsDaf','FacturesEmises','Previsionnel','PREVISIONNEL_VISIBLE','EcheancesFiscales','Tresorerie'],
   {confirm:m=>{QUESTIONS.push(m);return REPONSE_CONFIRM(m)}});
 const texte=el=>norm(texteInst(el));
 const JOUR=M.today?M.today():new Date().toISOString().slice(0,10);
@@ -131,7 +131,9 @@ const base=(ops,extra)=>M.majDaf({...M.EMPTY,chantiers:[chA,chB],marches:[],comm
   const Pd=M.previsionnel(M.majDaf(d,{operations:[...M.dafDe(d).operations,rec('s1',{date:'2026-04-25',ht:500,payeLe:'2026-04-28'})]}),jour,6);
   chk(Pd.nonComptees.some(x=>x.fe.id==='h2'&&!x.groupe)&&Pd.retard.items.some(x=>x.fe&&x.fe.id==='h1'),'une recette du montant d’une facture : celle-là non comptée, l’autre attendue (en retard)');
 
-  /* à l'écran */
+  /* à l'écran : retiré de FINANCES (PREVISIONNEL_VISIBLE), l'écran reste dans
+     le code pour être remis une fois au point, il doit donc toujours marcher */
+  chk(M.PREVISIONNEL_VISIBLE===false,'le prévisionnel est retiré de l’écran (pas au point)');
   const tr=TR.create(React.createElement(M.Previsionnel,{data:d,save:()=>{}}));
   const t=texte(tr.root);
   chk(/En retard \(\d+\)/.test(t)&&/Comment le lire/.test(t)&&/Chantiers clos — non comptés/.test(t)&&/Maison Autre/.test(t),'Prévisionnel : la ligne « En retard », l’aide, les chantiers clos');
@@ -172,12 +174,12 @@ const base=(ops,extra)=>M.majDaf({...M.EMPTY,chantiers:[chA,chB],marches:[],comm
   chk(/cite la facture n° F-2026-0102/.test(LD.find(x=>x.op.id==='v1').doute)&&/même montant est déjà sur ce chantier \(n° F-2026-0101/.test(LD.find(x=>x.op.id==='v2').doute),
     'une recette qui cite une facture notée, ou du montant d’une facture du chantier : le doute est dit');
 
-  /* à l'écran, dans le prévisionnel */
+  /* à l'écran, dans Factures émises (le prévisionnel est retiré de l'écran) */
   let cur=d;let tr;QUESTIONS=[];
-  const rendre=()=>React.createElement(M.Previsionnel,{data:cur,save:v=>{cur=typeof v==='function'?v(cur):v;TR.act(()=>tr.update(rendre()))}});
+  const rendre=()=>React.createElement(M.FacturesEmises,{data:cur,save:v=>{cur=typeof v==='function'?v(cur):v;TR.act(()=>tr.update(rendre()))},open:()=>{},avecRetro:true});
   TR.act(()=>{tr=TR.create(rendre())});
   const bouton=re=>tr.root.findAll(n=>n.type==='button'&&re.test(norm(texteInst(n))));
-  chk(/Recettes d’honoraires au journal seulement \(2\)/.test(texte(tr.root)),'Prévisionnel : la carte des recettes à rattacher');
+  chk(/Recettes d’honoraires notées au journal seulement \(2\)/.test(texte(tr.root)),'Factures émises : la carte des recettes à rattacher');
   TR.act(()=>bouton(/^Les voir et les rattacher$/)[0].props.onClick());
   chk(bouton(/^Rattacher 1 recette$/).length===1,'la recette sans chantier reconnu attend son chantier : 1 à rattacher');
   const sel=tr.root.findAll(n=>n.type==='select'&&n.props['aria-label']==='Chantier');

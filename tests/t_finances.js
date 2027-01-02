@@ -281,13 +281,15 @@ const DAF=classeur([
   chk(!/Budget client|Total engagé|Coût de l’ouvrage|Engagé auprès des artisans/.test(ta),'les chiffres des chantiers ont quitté l’onglet');
   TR.act(()=>a.tr.unmount());
   const b=rendre(MOI,d), tb=texte(b.tr.root);
-  chk(/Rétrocession/.test(tb)&&['Factures émises','Prévisionnel','Trésorerie','Journal','Frais fixes','Échéances fiscales'].every(l=>tb.includes(l)),
-    'le compte autorisé : rétrocessions et les six rubriques');
+  const onglets=b.tr.root.findAll(n=>n.type==='button'&&n.props.role==='tab').map(n=>texteInst(n));
+  chk(/Rétrocession/.test(tb)&&['Factures émises','Trésorerie','Journal','Frais fixes','Échéances fiscales'].every(l=>onglets.includes(l)),
+    'le compte autorisé : rétrocessions et les cinq rubriques');
+  chk(onglets.length===5&&!onglets.includes('Prévisionnel'),'le prévisionnel est retiré des rubriques (pas au point)');
   const bouton=re=>b.tr.root.findAll(n=>n.type==='button'&&re.test(texteInst(n)));
   TR.act(()=>bouton(/^Encaissée aujourd’hui$/)[0].props.onClick());
   const payees=b.data.chantiers[0].honoFactures.filter(f=>f.payeeLe===M.today());
   chk(payees.length===1,'« Encaissée aujourd’hui » : la facture prend la date du jour');
-  for(const l of ['Prévisionnel','Trésorerie','Journal','Frais fixes','Échéances fiscales']){
+  for(const l of ['Trésorerie','Journal','Frais fixes','Échéances fiscales']){
     TR.act(()=>bouton(new RegExp('^'+l+'$'))[0].props.onClick());
     const t=texte(b.tr.root);
     chk(t.length>200,'rubrique « '+l+' » : s’affiche');

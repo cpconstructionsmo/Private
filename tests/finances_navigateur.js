@@ -1,7 +1,8 @@
 /* Vérification dans Chromium de l'onglet FINANCES recentré sur les factures
-   émises par CP Constructions : les six rubriques, « Encaissée aujourd'hui »
-   enregistré, une facture de rétrocession ajoutée, une opération au journal,
-   le solde saisi qui fait le prévisionnel, la reprise d'un tableau DAF
+   émises par CP Constructions : les cinq rubriques (le prévisionnel est
+   retiré de l'écran), « Encaissée aujourd'hui » enregistré, une facture de
+   rétrocession ajoutée, une opération au journal, le solde saisi dans la
+   trésorerie, la reprise d'un tableau DAF
    (classeur fictif), et sur iPhone une page qui ne déborde pas sur le côté ;
    sur iPhone encore, les factures d'avant la création de la société mises à
    part, un apport d'affaires noté au journal, une recette à classer et une
@@ -80,7 +81,9 @@ const deborde=p=>p.evaluate(()=>document.documentElement.scrollWidth-document.do
   {
     const {ctx,p,erreurs}=await ouvrir(b,{viewport:{width:1280,height:900}},true);
     const t=await p.textContent('main');
-    chk(['Factures émises','Prévisionnel','Trésorerie','Journal','Frais fixes','Échéances fiscales'].every(l=>t.includes(l)),'les six rubriques');
+    const rub=await p.locator('main [role=tab]').allTextContents();
+    chk(['Factures émises','Trésorerie','Journal','Frais fixes','Échéances fiscales'].every(l=>rub.includes(l)),'les cinq rubriques');
+    chk(rub.length===5&&!rub.includes('Prévisionnel'),'le prévisionnel est retiré des rubriques (pas au point)');
     chk(!/Budget client|Total engagé|Coût de l’ouvrage/.test(t),'plus de chiffres de chantier (budget, engagé, coût de l’ouvrage) dans l’onglet');
     chk(/Rétrocessions/.test(t)&&/exigibles dès maintenant/.test(t),'rétrocessions : dues, facturées, exigibles (l’entreprise a déjà facturé)');
     await p.screenshot({path:OUT+'finances_factures.png',fullPage:true});
@@ -95,20 +98,16 @@ const deborde=p=>p.evaluate(()=>document.documentElement.scrollWidth-document.do
     await p.click('main button:text-is("Enregistrer la facture")');await p.waitForTimeout(400);
     d=await dernier(p);
     chk(d&&d.marches[0].retroFactures&&d.marches[0].retroFactures[0].numero==='R-2027-01'&&d.marches[0].retroFacture===300,'facture de rétrocession enregistrée sur le lot');
-    /* le solde fait le prévisionnel */
-    await onglet(p,'Prévisionnel');
-    chk(/solde à saisir|à saisir/.test(await p.textContent('main')),'prévisionnel sans solde : « à saisir »');
+    /* le solde du compte */
     await onglet(p,'Trésorerie');
+    chk(/solde à saisir/.test(await p.textContent('main')),'trésorerie sans solde : « solde à saisir »');
     await p.fill('main >> text=SOLDE DU COMPTE (€) >> xpath=.. >> input','15000');
     await p.fill('main >> text=AU (DÉBUT DE JOURNÉE) >> xpath=.. >> input',AUJ.slice(0,8)+'01');
     await p.waitForTimeout(400);
     d=await dernier(p);
     chk(d&&d.daf&&d.daf.soldeOuverture===15000,'solde du compte enregistré dans les données de trésorerie');
-    await onglet(p,'Prévisionnel');
-    const tp=await p.textContent('main');
-    chk(!/solde à saisir/.test(tp)&&/Solde fin/.test(tp)&&(await p.locator('main tr.fin-mois').count())===12,'prévisionnel : 12 mois avec le solde de fin de mois');
-    await p.locator('main tr.fin-mois').nth(1).click();await p.waitForTimeout(200);
-    await p.screenshot({path:OUT+'finances_previsionnel.png',fullPage:true});
+    await onglet(p,'Journal');await onglet(p,'Trésorerie');
+    chk(!/solde à saisir/.test(await p.textContent('main')),'trésorerie : le solde saisi est repris');
     /* une opération au journal */
     await onglet(p,'Journal');
     await p.click('main button:text-is("+ Opération")');
@@ -145,10 +144,9 @@ const deborde=p=>p.evaluate(()=>document.documentElement.scrollWidth-document.do
     if(await deborde(p)>1)console.log(await large());
     chk(await deborde(p)<=1,'factures émises : la page ne déborde pas sur le côté');
     await p.screenshot({path:OUT+'finances_iphone.png',fullPage:true});
-    for(const l of ['Prévisionnel','Trésorerie','Journal','Frais fixes','Échéances fiscales']){
+    for(const l of ['Trésorerie','Journal','Frais fixes','Échéances fiscales']){
       await onglet(p,l);if(await deborde(p)>1)console.log(await large());chk(await deborde(p)<=1,'« '+l+' » : la page ne déborde pas sur le côté');
     }
-    await onglet(p,'Prévisionnel');await p.screenshot({path:OUT+'finances_iphone_prev.png',fullPage:true});
     chk(!erreurs.length,'aucune erreur JavaScript (iPhone) '+erreurs.join(' | '));
     await ctx.close();
   }
@@ -201,7 +199,7 @@ const deborde=p=>p.evaluate(()=>document.documentElement.scrollWidth-document.do
     chk(!erreurs.length,'aucune erreur JavaScript (iPhone, corrections) '+erreurs.join(' | '));
     await ctx.close();
   }
-  /* 5. sur un iPhone : règlement groupé, prévisionnel « En retard », recette d'honoraires rattachée */
+  /* 5. sur un iPhone : règlement groupé, recette d'honoraires rattachée (dans Factures émises) */
   {
     const D5={chantiers:[{id:'c5',nom:'Maison Démo',client:'M. Démo',adresse:'Bourg Démo',statut:'travaux',map:{},tva:20,docs:{contrat_moe:{fait:true,date:'2026-02-01'}},honorairesMontant:6000,
         honoFactures:[{id:'y1',montant:1000,date:'2026-04-02',numero:'F-2026-0201',tva:20},{id:'y2',montant:500,date:'2026-04-20',numero:'F-2026-0202',tva:20}],
@@ -218,19 +216,15 @@ const deborde=p=>p.evaluate(()=>document.documentElement.scrollWidth-document.do
     await p.click('main .fin-facture:has-text("n° F-2026-0201") >> button:text-is("Ce sont elles")');
     let d=await dernier(p);
     chk(d&&d.chantiers[0].honoFactures.every(f=>f.payeeLe==='2026-05-06')&&!d.daf.operations.some(o=>o.id==='g1'),'« Ce sont elles » : les deux factures encaissées, la ligne retirée du journal');
-    await onglet(p,'Prévisionnel');
     t=await p.textContent('main');
-    chk(/En retard \(\d+\)/.test(t)&&/Comment le lire/.test(t)&&/Recettes d’honoraires au journal seulement \(1\)/.test(t),'prévisionnel : la ligne « En retard », l’aide, la recette à rattacher');
-    await p.click('main tr.fin-retard');await p.waitForTimeout(200);
-    chk(/Des dates déjà passées/.test(await p.textContent('main')),'« En retard » dépliée : ce qu’il faut faire, ligne par ligne');
-    chk(await deborde(p)<=1,'prévisionnel : la page ne déborde pas sur le côté');
-    await p.screenshot({path:OUT+'finances_iphone_prev_retard.png',fullPage:true});
+    chk(!/Prévisionnel/.test(t)&&/Recettes d’honoraires notées au journal seulement \(1\)/.test(t),'Factures émises : la recette à rattacher ; plus de prévisionnel');
+    chk(await deborde(p)<=1,'factures émises : la page ne déborde pas sur le côté');
     await p.click('main button:text-is("Les voir et les rattacher")');
     await p.click('main button:text-is("Rattacher 1 recette")');
     d=await dernier(p);
     chk(d&&d.chantiers[0].honoFactures.some(f=>f.depuisJournal==='daf:r1'&&f.numero==='F-2026-0250'&&f.payeeLe==='2026-09-15')&&!d.daf.operations.some(o=>o.id==='r1'),
       'rattachée : la recette devient une facture du chantier, encaissée, et quitte le journal');
-    chk(!erreurs.length,'aucune erreur JavaScript (iPhone, prévisionnel) '+erreurs.join(' | '));
+    chk(!erreurs.length,'aucune erreur JavaScript (iPhone, recettes rattachées) '+erreurs.join(' | '));
     await ctx.close();
   }
   await b.close();
